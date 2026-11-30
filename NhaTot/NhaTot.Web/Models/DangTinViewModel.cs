@@ -22,6 +22,7 @@ namespace NhaTot.Web.Models
         public decimal? TienCocVnd { get; set; }
         public int? KyHanThanhToanThang { get; set; }
         public int? ThoiHanHopDongMinThang { get; set; }
+        public bool ReceiveDemandNotifications { get; set; } = false;
 
         // --- 2. THÔNG TIN BẤT ĐỘNG SẢN CHUNG (BatDongSan) ---
         [Required(ErrorMessage = "Vui lòng chọn loại bất động sản.")]

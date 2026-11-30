@@ -63,9 +63,17 @@
         <a href="/BayGia" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
             <i class="bi bi-arrow-left me-1"></i>Quay lại danh sách mục tiêu
         </a>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
             @if (active)
             {
+                <form asp-controller="BayGia" asp-action="ToggleEmail" asp-route-id="@mt.MaMucTieu" method="post" class="d-inline">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="enabled" value="@(mt.EmailNotificationsEnabled ? "false" : "true")" />
+                    <button type="submit" class="btn btn-sm @(mt.EmailNotificationsEnabled ? "btn-outline-success" : "btn-outline-primary") rounded-pill px-3">
+                        <i class="bi @(mt.EmailNotificationsEnabled ? "bi-bell-fill" : "bi-bell-slash") me-1"></i>
+                        @(mt.EmailNotificationsEnabled ? "Đang bật nhận email · Tắt" : "Bật nhận email thông báo")
+                    </button>
+                </form>
                 <form asp-controller="BayGia" asp-action="HuyMucTieu" asp-route-id="@mt.MaMucTieu" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn dừng theo dõi mục tiêu #@mt.MaMucTieu?');">
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3">
@@ -75,6 +83,21 @@
             }
         </div>
     </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+
+    @if (mt.HasActiveCrawlJob)
+    {
+        <div class="alert alert-info rounded-3 shadow-sm mb-3" role="status">
+            <i class="bi bi-arrow-repeat me-2"></i>Đang tự động quét thêm nguồn ngoài cho khu vực và loại BĐS này. Hệ thống sẽ ghép tự động khi có tin được duyệt.
+        </div>
+    }
 
     <!-- Full Target Details Card -->
     <div class="detail-hero-card p-4 mb-4">
@@ -89,6 +112,10 @@
                     </span>
                     <span class="badge rounded-pill @(active ? "bg-primary-subtle text-primary" : "bg-secondary-subtle text-secondary")">
                         @statusText
+                    </span>
+                    <span class="badge rounded-pill @(mt.EmailNotificationsEnabled ? "bg-success-subtle text-success" : "bg-light text-secondary border")">
+                        <i class="bi @(mt.EmailNotificationsEnabled ? "bi-envelope-check" : "bi-envelope-slash") me-1"></i>
+                        @(mt.EmailNotificationsEnabled ? "Nhận email: Bật" : "Nhận email: Tắt")
                     </span>
                 </div>
                 <small class="text-muted">Thông tin nhu cầu bạn đã đặt làm chuẩn đối soát &amp; chấm điểm gợi ý</small>
@@ -161,7 +188,7 @@
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabFacebook" type="button" role="tab">
-                    <i class="bi bi-facebook text-info me-1"></i>Tin cào từ Facebook (&ge; 80%)
+                    <i class="bi bi-globe2 text-info me-1"></i>Nguồn thu thập đã duyệt (&ge; 80%)
                     <span class="badge bg-info-subtle text-info-emphasis rounded-pill ms-1">@Model.TinFacebookTuongDong.Count</span>
                 </button>
             </li>
@@ -229,13 +256,13 @@
                 }
             </div>
 
-            <!-- List 2: Facebook Crawled >= 80% -->
+            <!-- List 2: Crawled & Approved Sources >= 80% -->
             <div class="tab-pane fade" id="tabFacebook" role="tabpanel">
                 @if (!Model.TinFacebookTuongDong.Any())
                 {
                     <div class="p-4 rounded-3 bg-light text-center text-muted small">
-                        <i class="bi bi-facebook me-1 text-primary"></i>
-                        Chưa có bài viết cào từ Facebook đã duyệt đạt ngưỡng tương đồng &ge; 80% với mục tiêu này.
+                        <i class="bi bi-globe2 me-1 text-primary"></i>
+                        Chưa có tin thu thập đã duyệt đạt ngưỡng tương đồng &ge; 80% với mục tiêu này.
                     </div>
                 }
                 else
@@ -250,7 +277,9 @@
                             <div class="col-md-6 col-lg-4">
                                 <article class="rec-card h-100 p-3 d-flex flex-column">
                                     <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                                        <span class="badge rounded-pill bg-primary-subtle text-primary"><i class="bi bi-facebook me-1"></i>Facebook MXH</span>
+                                        <span class="badge rounded-pill @(item.CoLinkMxh ? "bg-primary-subtle text-primary" : "bg-info-subtle text-info-emphasis")">
+                                            <i class="bi @(item.CoLinkMxh ? "bi-share" : "bi-globe2") me-1"></i>@(item.CoLinkMxh ? "MXH" : "Nguồn web")
+                                        </span>
                                         <span class="badge rounded-pill fw-semibold @badgeClass">@score.ToString("0.#")% tương đồng</span>
                                     </div>
                                     <div class="progress mb-2" style="height: 4px;">
@@ -273,9 +302,16 @@
                                             }
                                         </div>
                                     }
-                                    <a href="@item.UrlTinGoc" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm rounded-pill mt-auto w-100 fw-semibold">
-                                        <i class="bi bi-box-arrow-up-right me-1"></i>Mở bài viết Facebook
-                                    </a>
+                                    @if (!string.IsNullOrWhiteSpace(item.UrlTinGoc))
+                                    {
+                                        <a href="@item.UrlTinGoc" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm rounded-pill mt-auto w-100 fw-semibold">
+                                            <i class="bi bi-box-arrow-up-right me-1"></i>@(item.CoLinkMxh ? "Mở bài viết nguồn" : "Xem nguồn tin gốc")
+                                        </a>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-light text-muted border rounded-pill py-2 mt-auto w-100 fw-normal">Chưa có URL nguồn</span>
+                                    }
                                 </article>
                             </div>
                         }

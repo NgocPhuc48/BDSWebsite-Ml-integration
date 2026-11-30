@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using NhaTot.Domain.Entities;
@@ -8,6 +6,9 @@ namespace NhaTot.Web.Services;
 
 public static class SocialBotSchemaInitializer
 {
+    private const string LegacyDisabledMessage =
+        "Lịch thu thập Apify cũ đã được chuyển sang trạng thái ngừng khi nâng cấp. Vui lòng cấu hình nguồn web công khai trước khi bật lại.";
+
     public static async Task InitializeAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
@@ -15,6 +16,8 @@ public static class SocialBotSchemaInitializer
 
         await db.Database.OpenConnectionAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var isSqlServer = (db.Database.ProviderName ?? "").Contains("SqlServer", StringComparison.OrdinalIgnoreCase);
 
         async Task ExecuteAsync(string sql)
         {
@@ -24,7 +27,58 @@ public static class SocialBotSchemaInitializer
             await command.ExecuteNonQueryAsync();
         }
 
-        var isSqlServer = (db.Database.ProviderName ?? "").Contains("SqlServer", StringComparison.OrdinalIgnoreCase);
+        async Task<int> ScalarIntAsync(string sql, params (string Name, object Value)[] parameters)
+        {
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.Transaction = transaction.GetDbTransaction();
+            command.CommandText = sql;
+            foreach (var (name, value) in parameters)
+            {
+                var p = command.CreateParameter();
+                p.ParameterName = name;
+                p.Value = value;
+                command.Parameters.Add(p);
+            }
+            var result = await command.ExecuteScalarAsync();
+            return result is null or DBNull ? 0 : Convert.ToInt32(result);
+        }
+
+        async Task<bool> TableExistsAsync(string tableName)
+        {
+            var sql = isSqlServer
+                ? "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = @tableName"
+                : "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @tableName";
+            return await ScalarIntAsync(sql, ("@tableName", tableName)) > 0;
+        }
+
+        async Task<bool> ColumnExistsAsync(string tableName, string columnName)
+        {
+            var sql = isSqlServer
+                ? "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = @tableName AND COLUMN_NAME = @columnName"
+                : "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @tableName AND COLUMN_NAME = @columnName";
+            return await ScalarIntAsync(sql, ("@tableName", tableName), ("@columnName", columnName)) > 0;
+        }
+
+        async Task EnsureColumnAsync(string tableName, string columnName, string mysqlDefinition, string sqlServerDefinition)
+        {
+            if (await ColumnExistsAsync(tableName, columnName))
+                return;
+
+            var sql = isSqlServer
+                ? $"ALTER TABLE dbo.{tableName} ADD {columnName} {sqlServerDefinition}"
+                : $"ALTER TABLE {tableName} ADD COLUMN {columnName} {mysqlDefinition}";
+            await ExecuteAsync(sql);
+        }
+
+        async Task<bool> IndexExistsAsync(string tableName, string indexName)
+        {
+            var sql = isSqlServer
+                ? "SELECT COUNT(*) FROM sys.indexes WHERE name = @indexName AND object_id = OBJECT_ID(@fullTableName)"
+                : "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @tableName AND INDEX_NAME = @indexName";
+            return isSqlServer
+                ? await ScalarIntAsync(sql, ("@indexName", indexName), ("@fullTableName", $"dbo.{tableName}")) > 0
+                : await ScalarIntAsync(sql, ("@tableName", tableName), ("@indexName", indexName)) > 0;
+        }
 
         if (isSqlServer)
         {
@@ -41,6 +95,7 @@ public static class SocialBotSchemaInitializer
                     Id int NOT NULL PRIMARY KEY,
                     Enabled bit NOT NULL DEFAULT 0,
                     IntervalMinutes int NOT NULL DEFAULT 60,
+                    CooldownMinutes int NOT NULL DEFAULT 15,
                     PostsPerSource int NOT NULL DEFAULT 10,
                     LookbackDays int NOT NULL DEFAULT 1,
                     NextRunUtc datetime2 NULL,
@@ -48,14 +103,208 @@ public static class SocialBotSchemaInitializer
                     ActiveRunId varchar(100) NULL,
                     SourcesJson nvarchar(max) NULL,
                     Status varchar(30) NOT NULL DEFAULT 'IDLE',
-                    LastMessage nvarchar(1000) NULL,
-                    EncryptedApifyToken nvarchar(max) NULL
+                    LastMessage nvarchar(1000) NULL
                 )");
+
+            await EnsureColumnAsync("LichCaoDuLieu", "CooldownMinutes", "int NOT NULL DEFAULT 15", "int NOT NULL DEFAULT 15");
+
+            if (await TableExistsAsync("LichCaoDuLieus"))
+            {
+                await ExecuteAsync(@"
+                    INSERT INTO dbo.LichCaoDuLieu (Id, Enabled, IntervalMinutes, CooldownMinutes, PostsPerSource, LookbackDays, NextRunUtc, LastStartedUtc, ActiveRunId, SourcesJson, Status, LastMessage)
+                    SELECT s.Id, s.Enabled, s.IntervalMinutes, 15, s.PostsPerSource, s.LookbackDays, s.NextRunUtc, s.LastStartedUtc,
+                           LEFT(s.ActiveRunId, 100), s.SourcesJson, LEFT(ISNULL(s.Status, 'IDLE'), 30), LEFT(s.LastMessage, 1000)
+                    FROM dbo.LichCaoDuLieus s
+                    WHERE NOT EXISTS (SELECT 1 FROM dbo.LichCaoDuLieu d WHERE d.Id = s.Id)");
+
+                await ExecuteAsync(@"
+                    UPDATE d
+                    SET d.Enabled = s.Enabled,
+                        d.IntervalMinutes = s.IntervalMinutes,
+                        d.PostsPerSource = s.PostsPerSource,
+                        d.LookbackDays = s.LookbackDays,
+                        d.NextRunUtc = COALESCE(d.NextRunUtc, s.NextRunUtc),
+                        d.LastStartedUtc = COALESCE(d.LastStartedUtc, s.LastStartedUtc),
+                        d.ActiveRunId = COALESCE(d.ActiveRunId, LEFT(s.ActiveRunId, 100)),
+                        d.SourcesJson = COALESCE(d.SourcesJson, s.SourcesJson),
+                        d.Status = LEFT(ISNULL(s.Status, 'IDLE'), 30),
+                        d.LastMessage = LEFT(s.LastMessage, 1000)
+                    FROM dbo.LichCaoDuLieu d
+                    INNER JOIN dbo.LichCaoDuLieus s ON s.Id = d.Id
+                    WHERE d.Id = 1 AND d.Status = 'IDLE' AND d.LastMessage IS NULL
+                      AND (s.LastMessage IS NOT NULL OR ISNULL(s.Status, 'IDLE') <> 'IDLE')");
+
+                await ExecuteAsync("DROP TABLE dbo.LichCaoDuLieus");
+            }
 
             await ExecuteAsync(@"
                 IF NOT EXISTS (SELECT 1 FROM dbo.LichCaoDuLieu WHERE Id = 1)
-                INSERT INTO dbo.LichCaoDuLieu(Id, Enabled, IntervalMinutes, PostsPerSource, LookbackDays, Status)
-                VALUES(1, 0, 60, 10, 1, 'IDLE')");
+                INSERT INTO dbo.LichCaoDuLieu(Id, Enabled, IntervalMinutes, CooldownMinutes, PostsPerSource, LookbackDays, Status)
+                VALUES(1, 0, 60, 15, 10, 1, 'IDLE')");
+
+            if (await ColumnExistsAsync("LichCaoDuLieu", "EncryptedApifyToken"))
+            {
+                await ExecuteAsync($@"
+                    UPDATE dbo.LichCaoDuLieu
+                    SET Enabled = 0,
+                        Status = 'DISABLED_LEGACY',
+                        ActiveRunId = NULL,
+                        SourcesJson = NULL,
+                        EncryptedApifyToken = NULL,
+                        LastMessage = N'{LegacyDisabledMessage}'
+                    WHERE EncryptedApifyToken IS NOT NULL");
+            }
+
+            await ExecuteAsync($@"
+                UPDATE dbo.LichCaoDuLieu
+                SET Enabled = 0,
+                    Status = 'DISABLED_LEGACY',
+                    ActiveRunId = NULL,
+                    SourcesJson = NULL,
+                    LastMessage = N'{LegacyDisabledMessage}'
+                WHERE Status IN ('CONFIG_ERROR', 'START_UNKNOWN', 'STARTING')
+                  AND (LastMessage LIKE N'%Apify%' OR SourcesJson LIKE N'%facebook.com%')");
+
+            await ExecuteAsync($@"
+                UPDATE dbo.LichCaoDuLieu
+                SET Enabled = 0,
+                    Status = 'DISABLED_LEGACY',
+                    ActiveRunId = NULL,
+                    SourcesJson = NULL,
+                    LastMessage = N'{LegacyDisabledMessage}'
+                WHERE Enabled = 1
+                  AND (SourcesJson LIKE N'%facebook.com%'
+                       OR NOT EXISTS (SELECT 1 FROM dbo.NguonDuLieu WHERE TrangThai = 'ACTIVE' AND (DiaChiWebsite IS NULL OR DiaChiWebsite NOT LIKE N'%facebook.com%')))");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID(N'dbo.GoiDichVuNguoiDung', N'U') IS NULL
+                CREATE TABLE dbo.GoiDichVuNguoiDung (
+                    MaGoiNguoiDung bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    MaNguoiDung bigint NOT NULL,
+                    MaGoi varchar(20) NOT NULL DEFAULT 'FREE',
+                    TrangThai varchar(20) NOT NULL DEFAULT 'ACTIVE',
+                    TuDongGiaHan bit NOT NULL DEFAULT 1,
+                    GiaVnd decimal(18, 2) NOT NULL DEFAULT 0,
+                    NgayBatDau datetime2 NOT NULL,
+                    NgayHetHan datetime2 NULL,
+                    NgayTao datetime2 NOT NULL,
+                    NgayCapNhat datetime2 NULL,
+                    CONSTRAINT FK_GoiDichVuNguoiDung_NguoiDung FOREIGN KEY (MaNguoiDung) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                )");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID(N'dbo.CrawlRuns', N'U') IS NULL
+                CREATE TABLE dbo.CrawlRuns (
+                    Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    SourceId int NULL,
+                    TriggerType varchar(30) NOT NULL DEFAULT 'SCHEDULED',
+                    Status varchar(30) NOT NULL DEFAULT 'RUNNING',
+                    StopReason nvarchar(1000) NULL,
+                    DiscoveredCount int NOT NULL DEFAULT 0,
+                    InsertedCount int NOT NULL DEFAULT 0,
+                    UpdatedCount int NOT NULL DEFAULT 0,
+                    DuplicateCount int NOT NULL DEFAULT 0,
+                    ErrorCount int NOT NULL DEFAULT 0,
+                    UserSharedCount int NOT NULL DEFAULT 0,
+                    StartedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                    CompletedAtUtc datetime2 NULL,
+                    CONSTRAINT FK_CrawlRuns_NguonDuLieu FOREIGN KEY (SourceId) REFERENCES dbo.NguonDuLieu(MaNguon)
+                )");
+
+            if (!await IndexExistsAsync("CrawlRuns", "IX_CrawlRuns_SourceId_StartedAtUtc"))
+                await ExecuteAsync("CREATE INDEX IX_CrawlRuns_SourceId_StartedAtUtc ON dbo.CrawlRuns(SourceId, StartedAtUtc)");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID(N'dbo.CrawlJobs', N'U') IS NULL
+                CREATE TABLE dbo.CrawlJobs (
+                    Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    CooldownKey varchar(120) NOT NULL,
+                    ProvinceId int NULL,
+                    WardId int NULL,
+                    PropertyTypeId int NULL,
+                    TransactionType varchar(20) NOT NULL,
+                    Status varchar(30) NOT NULL DEFAULT 'PENDING',
+                    TriggeredByUserId bigint NULL,
+                    TargetId bigint NULL,
+                    SharedRequestCount int NOT NULL DEFAULT 1,
+                    CrawlRunId bigint NULL,
+                    CooldownUntilUtc datetime2 NOT NULL,
+                    CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                    StartedAtUtc datetime2 NULL,
+                    CompletedAtUtc datetime2 NULL,
+                    ErrorMessage nvarchar(1000) NULL,
+                    CONSTRAINT FK_CrawlJobs_TinhThanh FOREIGN KEY (ProvinceId) REFERENCES dbo.TinhThanh(MaTinh),
+                    CONSTRAINT FK_CrawlJobs_PhuongXa FOREIGN KEY (WardId) REFERENCES dbo.PhuongXa(MaPhuongXa),
+                    CONSTRAINT FK_CrawlJobs_LoaiBDS FOREIGN KEY (PropertyTypeId) REFERENCES dbo.LoaiBDS(MaLoaiBDS),
+                    CONSTRAINT FK_CrawlJobs_NguoiDung FOREIGN KEY (TriggeredByUserId) REFERENCES dbo.NguoiDung(MaNguoiDung),
+                    CONSTRAINT FK_CrawlJobs_MucTieuTheoDoiGia FOREIGN KEY (TargetId) REFERENCES dbo.MucTieuTheoDoiGia(MaMucTieu),
+                    CONSTRAINT FK_CrawlJobs_CrawlRuns FOREIGN KEY (CrawlRunId) REFERENCES dbo.CrawlRuns(Id)
+                )");
+
+            if (!await IndexExistsAsync("CrawlJobs", "IX_CrawlJobs_Status_CreatedAtUtc"))
+                await ExecuteAsync("CREATE INDEX IX_CrawlJobs_Status_CreatedAtUtc ON dbo.CrawlJobs(Status, CreatedAtUtc)");
+            if (!await IndexExistsAsync("CrawlJobs", "IX_CrawlJobs_CooldownKey_CooldownUntilUtc"))
+                await ExecuteAsync("CREATE INDEX IX_CrawlJobs_CooldownKey_CooldownUntilUtc ON dbo.CrawlJobs(CooldownKey, CooldownUntilUtc)");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID(N'dbo.MatchResults', N'U') IS NULL
+                CREATE TABLE dbo.MatchResults (
+                    Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    DedupeKey varchar(160) NOT NULL,
+                    RecipientType varchar(20) NOT NULL,
+                    RecipientUserId bigint NOT NULL,
+                    TargetId bigint NULL,
+                    ListingId bigint NULL,
+                    SourceDataId bigint NULL,
+                    LeadId bigint NULL,
+                    SimilarityScore decimal(5, 2) NOT NULL,
+                    MatchedPriceVnd decimal(18, 2) NULL,
+                    MatchReasons nvarchar(1000) NULL,
+                    TargetUrl nvarchar(500) NOT NULL,
+                    SourceUrl nvarchar(1500) NULL,
+                    SourceReceivedAtUtc datetime2 NULL,
+                    ApprovedAtUtc datetime2 NULL,
+                    CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                    CONSTRAINT FK_MatchResults_NguoiDung FOREIGN KEY (RecipientUserId) REFERENCES dbo.NguoiDung(MaNguoiDung),
+                    CONSTRAINT FK_MatchResults_MucTieuTheoDoiGia FOREIGN KEY (TargetId) REFERENCES dbo.MucTieuTheoDoiGia(MaMucTieu),
+                    CONSTRAINT FK_MatchResults_TinDang FOREIGN KEY (ListingId) REFERENCES dbo.TinDang(MaTin),
+                    CONSTRAINT FK_MatchResults_DuLieuThuThap FOREIGN KEY (SourceDataId) REFERENCES dbo.DuLieuThuThap(MaDuLieu),
+                    CONSTRAINT FK_MatchResults_LeadKhachHangNhuCau FOREIGN KEY (LeadId) REFERENCES dbo.LeadKhachHangNhuCau(MaLead)
+                )");
+
+            if (!await IndexExistsAsync("MatchResults", "UX_MatchResults_DedupeKey"))
+                await ExecuteAsync("CREATE UNIQUE INDEX UX_MatchResults_DedupeKey ON dbo.MatchResults(DedupeKey)");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID(N'dbo.EmailOutbox', N'U') IS NULL
+                CREATE TABLE dbo.EmailOutbox (
+                    Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    MatchResultId bigint NOT NULL,
+                    IdempotencyKey varchar(200) NOT NULL,
+                    RecipientType varchar(20) NOT NULL,
+                    RecipientUserId bigint NOT NULL,
+                    RecipientEmail nvarchar(254) NOT NULL,
+                    Subject nvarchar(500) NOT NULL,
+                    BodyHtml nvarchar(max) NOT NULL,
+                    MessageId varchar(255) NOT NULL,
+                    Status varchar(30) NOT NULL DEFAULT 'PENDING',
+                    AttemptCount int NOT NULL DEFAULT 0,
+                    MaxAttempts int NOT NULL DEFAULT 5,
+                    NextAttemptAtUtc datetime2 NULL,
+                    LockedBy varchar(100) NULL,
+                    LockedAtUtc datetime2 NULL,
+                    SmtpAcceptedAtUtc datetime2 NULL,
+                    LastError nvarchar(1000) NULL,
+                    CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                    SentAtUtc datetime2 NULL,
+                    CONSTRAINT FK_EmailOutbox_MatchResults FOREIGN KEY (MatchResultId) REFERENCES dbo.MatchResults(Id),
+                    CONSTRAINT FK_EmailOutbox_NguoiDung FOREIGN KEY (RecipientUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                )");
+
+            if (!await IndexExistsAsync("EmailOutbox", "UX_EmailOutbox_IdempotencyKey"))
+                await ExecuteAsync("CREATE UNIQUE INDEX UX_EmailOutbox_IdempotencyKey ON dbo.EmailOutbox(IdempotencyKey)");
+            if (!await IndexExistsAsync("EmailOutbox", "IX_EmailOutbox_Status_NextAttemptAtUtc"))
+                await ExecuteAsync("CREATE INDEX IX_EmailOutbox_Status_NextAttemptAtUtc ON dbo.EmailOutbox(Status, NextAttemptAtUtc)");
         }
         else
         {
@@ -66,6 +315,7 @@ public static class SocialBotSchemaInitializer
                     Id int NOT NULL PRIMARY KEY,
                     Enabled boolean NOT NULL DEFAULT FALSE,
                     IntervalMinutes int NOT NULL DEFAULT 60,
+                    CooldownMinutes int NOT NULL DEFAULT 15,
                     PostsPerSource int NOT NULL DEFAULT 10,
                     LookbackDays int NOT NULL DEFAULT 1,
                     NextRunUtc datetime NULL,
@@ -73,67 +323,326 @@ public static class SocialBotSchemaInitializer
                     ActiveRunId varchar(100) NULL,
                     SourcesJson longtext NULL,
                     Status varchar(30) NOT NULL DEFAULT 'IDLE',
-                    LastMessage varchar(1000) NULL,
-                    EncryptedApifyToken longtext NULL
+                    LastMessage varchar(1000) NULL
                 ) ENGINE=InnoDB");
 
-            await ExecuteAsync("INSERT IGNORE INTO LichCaoDuLieu(Id, Enabled, IntervalMinutes, PostsPerSource, LookbackDays, Status) VALUES(1, FALSE, 60, 10, 1, 'IDLE')");
-        }
+            await EnsureColumnAsync("LichCaoDuLieu", "CooldownMinutes", "int NOT NULL DEFAULT 15", "int NOT NULL DEFAULT 15");
 
-        async Task EnsureColumnAsync(string columnName, string mysqlDefinition, string sqlServerDefinition)
-        {
-            await using var check = db.Database.GetDbConnection().CreateCommand();
-            check.Transaction = transaction.GetDbTransaction();
-            check.CommandText = isSqlServer
-                ? "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'DuLieuThuThap' AND COLUMN_NAME = @columnName"
-                : "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'DuLieuThuThap' AND COLUMN_NAME = @columnName";
-            var parameter = check.CreateParameter();
-            parameter.ParameterName = "@columnName";
-            parameter.Value = columnName;
-            check.Parameters.Add(parameter);
-            var exists = Convert.ToInt32(await check.ExecuteScalarAsync()) > 0;
-            if (!exists)
+            if (await TableExistsAsync("LichCaoDuLieus"))
             {
-                var sql = isSqlServer
-                    ? $"ALTER TABLE dbo.DuLieuThuThap ADD {columnName} {sqlServerDefinition}"
-                    : $"ALTER TABLE DuLieuThuThap ADD COLUMN {columnName} {mysqlDefinition}";
-                await ExecuteAsync(sql);
+                await ExecuteAsync(@"
+                    INSERT IGNORE INTO LichCaoDuLieu (Id, Enabled, IntervalMinutes, CooldownMinutes, PostsPerSource, LookbackDays, NextRunUtc, LastStartedUtc, ActiveRunId, SourcesJson, Status, LastMessage)
+                    SELECT Id, Enabled, IntervalMinutes, 15, PostsPerSource, LookbackDays, NextRunUtc, LastStartedUtc,
+                           LEFT(ActiveRunId, 100), SourcesJson, LEFT(COALESCE(Status, 'IDLE'), 30), LEFT(LastMessage, 1000)
+                    FROM LichCaoDuLieus");
+
+                await ExecuteAsync(@"
+                    UPDATE LichCaoDuLieu d
+                    INNER JOIN LichCaoDuLieus s ON s.Id = d.Id
+                    SET d.Enabled = s.Enabled,
+                        d.IntervalMinutes = s.IntervalMinutes,
+                        d.PostsPerSource = s.PostsPerSource,
+                        d.LookbackDays = s.LookbackDays,
+                        d.NextRunUtc = COALESCE(d.NextRunUtc, s.NextRunUtc),
+                        d.LastStartedUtc = COALESCE(d.LastStartedUtc, s.LastStartedUtc),
+                        d.ActiveRunId = COALESCE(d.ActiveRunId, LEFT(s.ActiveRunId, 100)),
+                        d.SourcesJson = COALESCE(d.SourcesJson, s.SourcesJson),
+                        d.Status = LEFT(COALESCE(s.Status, 'IDLE'), 30),
+                        d.LastMessage = LEFT(s.LastMessage, 1000)
+                    WHERE d.Id = 1 AND d.Status = 'IDLE' AND d.LastMessage IS NULL
+                      AND (s.LastMessage IS NOT NULL OR COALESCE(s.Status, 'IDLE') <> 'IDLE')");
+
+                await ExecuteAsync("DROP TABLE LichCaoDuLieus");
             }
+
+            await ExecuteAsync("INSERT IGNORE INTO LichCaoDuLieu(Id, Enabled, IntervalMinutes, CooldownMinutes, PostsPerSource, LookbackDays, Status) VALUES(1, FALSE, 60, 15, 10, 1, 'IDLE')");
+
+            if (await ColumnExistsAsync("LichCaoDuLieu", "EncryptedApifyToken"))
+            {
+                await ExecuteAsync($@"
+                    UPDATE LichCaoDuLieu
+                    SET Enabled = FALSE,
+                        Status = 'DISABLED_LEGACY',
+                        ActiveRunId = NULL,
+                        SourcesJson = NULL,
+                        EncryptedApifyToken = NULL,
+                        LastMessage = '{LegacyDisabledMessage}'
+                    WHERE EncryptedApifyToken IS NOT NULL");
+            }
+
+            await ExecuteAsync($@"
+                UPDATE LichCaoDuLieu
+                SET Enabled = FALSE,
+                    Status = 'DISABLED_LEGACY',
+                    ActiveRunId = NULL,
+                    SourcesJson = NULL,
+                    LastMessage = '{LegacyDisabledMessage}'
+                WHERE Status IN ('CONFIG_ERROR', 'START_UNKNOWN', 'STARTING')
+                  AND (LastMessage LIKE '%Apify%' OR SourcesJson LIKE '%facebook.com%')");
+
+            await ExecuteAsync($@"
+                UPDATE LichCaoDuLieu
+                SET Enabled = FALSE,
+                    Status = 'DISABLED_LEGACY',
+                    ActiveRunId = NULL,
+                    SourcesJson = NULL,
+                    LastMessage = '{LegacyDisabledMessage}'
+                WHERE Enabled = TRUE
+                  AND (SourcesJson LIKE '%facebook.com%'
+                       OR NOT EXISTS (SELECT 1 FROM NguonDuLieu WHERE TrangThai = 'ACTIVE' AND (DiaChiWebsite IS NULL OR DiaChiWebsite NOT LIKE '%facebook.com%')))");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS GoiDichVuNguoiDung (
+                    MaGoiNguoiDung bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    MaNguoiDung bigint NOT NULL,
+                    MaGoi varchar(20) NOT NULL DEFAULT 'FREE',
+                    TrangThai varchar(20) NOT NULL DEFAULT 'ACTIVE',
+                    TuDongGiaHan boolean NOT NULL DEFAULT TRUE,
+                    GiaVnd decimal(18, 2) NOT NULL DEFAULT 0,
+                    NgayBatDau datetime NOT NULL,
+                    NgayHetHan datetime NULL,
+                    NgayTao datetime NOT NULL,
+                    NgayCapNhat datetime NULL,
+                    CONSTRAINT FK_GoiDichVuNguoiDung_NguoiDung FOREIGN KEY (MaNguoiDung) REFERENCES NguoiDung(MaNguoiDung)
+                ) ENGINE=InnoDB");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS CrawlRuns (
+                    Id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    SourceId int NULL,
+                    TriggerType varchar(30) NOT NULL DEFAULT 'SCHEDULED',
+                    Status varchar(30) NOT NULL DEFAULT 'RUNNING',
+                    StopReason varchar(1000) NULL,
+                    DiscoveredCount int NOT NULL DEFAULT 0,
+                    InsertedCount int NOT NULL DEFAULT 0,
+                    UpdatedCount int NOT NULL DEFAULT 0,
+                    DuplicateCount int NOT NULL DEFAULT 0,
+                    ErrorCount int NOT NULL DEFAULT 0,
+                    UserSharedCount int NOT NULL DEFAULT 0,
+                    StartedAtUtc datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CompletedAtUtc datetime NULL,
+                    CONSTRAINT FK_CrawlRuns_NguonDuLieu FOREIGN KEY (SourceId) REFERENCES NguonDuLieu(MaNguon)
+                ) ENGINE=InnoDB");
+
+            if (!await IndexExistsAsync("CrawlRuns", "IX_CrawlRuns_SourceId_StartedAtUtc"))
+                await ExecuteAsync("CREATE INDEX IX_CrawlRuns_SourceId_StartedAtUtc ON CrawlRuns(SourceId, StartedAtUtc)");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS CrawlJobs (
+                    Id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    CooldownKey varchar(120) NOT NULL,
+                    ProvinceId int NULL,
+                    WardId int NULL,
+                    PropertyTypeId int NULL,
+                    TransactionType varchar(20) NOT NULL,
+                    Status varchar(30) NOT NULL DEFAULT 'PENDING',
+                    TriggeredByUserId bigint NULL,
+                    TargetId bigint NULL,
+                    SharedRequestCount int NOT NULL DEFAULT 1,
+                    CrawlRunId bigint NULL,
+                    CooldownUntilUtc datetime NOT NULL,
+                    CreatedAtUtc datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    StartedAtUtc datetime NULL,
+                    CompletedAtUtc datetime NULL,
+                    ErrorMessage varchar(1000) NULL,
+                    CONSTRAINT FK_CrawlJobs_TinhThanh FOREIGN KEY (ProvinceId) REFERENCES TinhThanh(MaTinh),
+                    CONSTRAINT FK_CrawlJobs_PhuongXa FOREIGN KEY (WardId) REFERENCES PhuongXa(MaPhuongXa),
+                    CONSTRAINT FK_CrawlJobs_LoaiBDS FOREIGN KEY (PropertyTypeId) REFERENCES LoaiBDS(MaLoaiBDS),
+                    CONSTRAINT FK_CrawlJobs_NguoiDung FOREIGN KEY (TriggeredByUserId) REFERENCES NguoiDung(MaNguoiDung),
+                    CONSTRAINT FK_CrawlJobs_MucTieuTheoDoiGia FOREIGN KEY (TargetId) REFERENCES MucTieuTheoDoiGia(MaMucTieu),
+                    CONSTRAINT FK_CrawlJobs_CrawlRuns FOREIGN KEY (CrawlRunId) REFERENCES CrawlRuns(Id)
+                ) ENGINE=InnoDB");
+
+            if (!await IndexExistsAsync("CrawlJobs", "IX_CrawlJobs_Status_CreatedAtUtc"))
+                await ExecuteAsync("CREATE INDEX IX_CrawlJobs_Status_CreatedAtUtc ON CrawlJobs(Status, CreatedAtUtc)");
+            if (!await IndexExistsAsync("CrawlJobs", "IX_CrawlJobs_CooldownKey_CooldownUntilUtc"))
+                await ExecuteAsync("CREATE INDEX IX_CrawlJobs_CooldownKey_CooldownUntilUtc ON CrawlJobs(CooldownKey, CooldownUntilUtc)");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS MatchResults (
+                    Id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    DedupeKey varchar(160) NOT NULL,
+                    RecipientType varchar(20) NOT NULL,
+                    RecipientUserId bigint NOT NULL,
+                    TargetId bigint NULL,
+                    ListingId bigint NULL,
+                    SourceDataId bigint NULL,
+                    LeadId bigint NULL,
+                    SimilarityScore decimal(5, 2) NOT NULL,
+                    MatchedPriceVnd decimal(18, 2) NULL,
+                    MatchReasons varchar(1000) NULL,
+                    TargetUrl varchar(500) NOT NULL,
+                    SourceUrl varchar(1500) NULL,
+                    SourceReceivedAtUtc datetime NULL,
+                    ApprovedAtUtc datetime NULL,
+                    CreatedAtUtc datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CONSTRAINT FK_MatchResults_NguoiDung FOREIGN KEY (RecipientUserId) REFERENCES NguoiDung(MaNguoiDung),
+                    CONSTRAINT FK_MatchResults_MucTieuTheoDoiGia FOREIGN KEY (TargetId) REFERENCES MucTieuTheoDoiGia(MaMucTieu),
+                    CONSTRAINT FK_MatchResults_TinDang FOREIGN KEY (ListingId) REFERENCES TinDang(MaTin),
+                    CONSTRAINT FK_MatchResults_DuLieuThuThap FOREIGN KEY (SourceDataId) REFERENCES DuLieuThuThap(MaDuLieu),
+                    CONSTRAINT FK_MatchResults_LeadKhachHangNhuCau FOREIGN KEY (LeadId) REFERENCES LeadKhachHangNhuCau(MaLead)
+                ) ENGINE=InnoDB");
+
+            if (!await IndexExistsAsync("MatchResults", "UX_MatchResults_DedupeKey"))
+                await ExecuteAsync("CREATE UNIQUE INDEX UX_MatchResults_DedupeKey ON MatchResults(DedupeKey)");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS EmailOutbox (
+                    Id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    MatchResultId bigint NOT NULL,
+                    IdempotencyKey varchar(200) NOT NULL,
+                    RecipientType varchar(20) NOT NULL,
+                    RecipientUserId bigint NOT NULL,
+                    RecipientEmail varchar(254) NOT NULL,
+                    Subject varchar(500) NOT NULL,
+                    BodyHtml longtext NOT NULL,
+                    MessageId varchar(255) NOT NULL,
+                    Status varchar(30) NOT NULL DEFAULT 'PENDING',
+                    AttemptCount int NOT NULL DEFAULT 0,
+                    MaxAttempts int NOT NULL DEFAULT 5,
+                    NextAttemptAtUtc datetime NULL,
+                    LockedBy varchar(100) NULL,
+                    LockedAtUtc datetime NULL,
+                    SmtpAcceptedAtUtc datetime NULL,
+                    LastError varchar(1000) NULL,
+                    CreatedAtUtc datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    SentAtUtc datetime NULL,
+                    CONSTRAINT FK_EmailOutbox_MatchResults FOREIGN KEY (MatchResultId) REFERENCES MatchResults(Id),
+                    CONSTRAINT FK_EmailOutbox_NguoiDung FOREIGN KEY (RecipientUserId) REFERENCES NguoiDung(MaNguoiDung)
+                ) ENGINE=InnoDB");
+
+            if (!await IndexExistsAsync("EmailOutbox", "UX_EmailOutbox_IdempotencyKey"))
+                await ExecuteAsync("CREATE UNIQUE INDEX UX_EmailOutbox_IdempotencyKey ON EmailOutbox(IdempotencyKey)");
+            if (!await IndexExistsAsync("EmailOutbox", "IX_EmailOutbox_Status_NextAttemptAtUtc"))
+                await ExecuteAsync("CREATE INDEX IX_EmailOutbox_Status_NextAttemptAtUtc ON EmailOutbox(Status, NextAttemptAtUtc)");
         }
 
-        await EnsureColumnAsync("NoiDungGoc", "longtext NULL", "nvarchar(max) NULL");
-        await EnsureColumnAsync("DuLieuGocJson", "longtext NULL", "nvarchar(max) NULL");
-        await EnsureColumnAsync("MaLoaiBdsDaDuyet", "int NULL", "int NULL");
-        await EnsureColumnAsync("MaPhuongXaDaDuyet", "int NULL", "int NULL");
-        await EnsureColumnAsync("LoaiGiaoDichDaDuyet", "varchar(30) NULL", "nvarchar(30) NULL");
-        await EnsureColumnAsync("LoaiNoiDungDaDuyet", "varchar(30) NULL", "nvarchar(30) NULL");
-        await EnsureColumnAsync("GiaRaoVND", "varchar(200) NULL", "nvarchar(200) NULL");
-        await EnsureColumnAsync("GiaMinVND", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
-        await EnsureColumnAsync("GiaMaxVND", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
+        // Extend NguonDuLieu
+        await EnsureColumnAsync("NguonDuLieu", "AllowedDomains", "varchar(1000) NULL", "nvarchar(1000) NULL");
+        await EnsureColumnAsync("NguonDuLieu", "SourceType", "varchar(30) NULL", "varchar(30) NULL");
+        await EnsureColumnAsync("NguonDuLieu", "ParserConfigJson", "longtext NULL", "nvarchar(max) NULL");
+        await EnsureColumnAsync("NguonDuLieu", "MinRequestIntervalSeconds", "int NOT NULL DEFAULT 5", "int NOT NULL DEFAULT 5");
+        await EnsureColumnAsync("NguonDuLieu", "LastCrawledAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("NguonDuLieu", "LastError", "varchar(1000) NULL", "nvarchar(1000) NULL");
+
+        // Extend DuLieuThuThap
+        await EnsureColumnAsync("DuLieuThuThap", "NoiDungGoc", "longtext NULL", "nvarchar(max) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "DuLieuGocJson", "longtext NULL", "nvarchar(max) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "MaLoaiBdsDaDuyet", "int NULL", "int NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "MaPhuongXaDaDuyet", "int NULL", "int NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "LoaiGiaoDichDaDuyet", "varchar(30) NULL", "varchar(30) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "LoaiNoiDungDaDuyet", "varchar(30) NULL", "varchar(30) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "GiaRaoVND", "varchar(200) NULL", "nvarchar(200) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "GiaMinVND", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "GiaMaxVND", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "LastPriceChangeAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "PreviousGiaRaoVND", "varchar(200) NULL", "nvarchar(200) NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "CrawlRunId", "bigint NULL", "bigint NULL");
+        await EnsureColumnAsync("DuLieuThuThap", "CanonicalUrlHash", "char(64) NULL", "char(64) NULL");
 
         if (isSqlServer)
         {
             await ExecuteAsync(@"
                 IF EXISTS (
                     SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
-                    WHERE TABLE_NAME = 'DuLieuThuThap' AND COLUMN_NAME = 'GiaRaoVND' AND DATA_TYPE <> 'nvarchar'
+                    WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'DuLieuThuThap' AND COLUMN_NAME = 'GiaRaoVND' AND DATA_TYPE <> 'nvarchar'
                 )
                 BEGIN
                     ALTER TABLE dbo.DuLieuThuThap ALTER COLUMN GiaRaoVND nvarchar(200) NULL;
                 END");
-        }
 
-        // Đảm bảo loại trừ lẫn nhau: nếu GiaMinVND == GiaMaxVND thì chuyển sang GiaRaoVND và để trống khoảng giá;
-        // nếu có GiaRaoVND cụ thể thì để trống GiaMinVND/GiaMaxVND.
-        if (isSqlServer)
-        {
-            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaRaoVND = CAST(CAST(GiaMinVND AS decimal(18, 0)) AS nvarchar(200)), GiaMinVND = NULL, GiaMaxVND = NULL WHERE GiaMinVND IS NOT NULL AND GiaMaxVND IS NOT NULL AND GiaMinVND = GiaMaxVND");
-            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaMinVND = NULL, GiaMaxVND = NULL WHERE GiaRaoVND IS NOT NULL AND LTRIM(RTRIM(GiaRaoVND)) <> '' AND GiaMinVND IS NOT NULL");
+            await ExecuteAsync(@"
+                IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_DuLieuThuThap_CrawlRuns')
+                    ALTER TABLE dbo.DuLieuThuThap ADD CONSTRAINT FK_DuLieuThuThap_CrawlRuns FOREIGN KEY (CrawlRunId) REFERENCES dbo.CrawlRuns(Id)");
+
+            if (!await IndexExistsAsync("DuLieuThuThap", "UX_DuLieuThuThap_Hash"))
+            {
+                await ExecuteAsync(@"
+                    IF NOT EXISTS (SELECT HashNoiDung FROM dbo.DuLieuThuThap WHERE HashNoiDung IS NOT NULL GROUP BY HashNoiDung HAVING COUNT(*) > 1)
+                        CREATE UNIQUE INDEX UX_DuLieuThuThap_Hash ON dbo.DuLieuThuThap(HashNoiDung) WHERE HashNoiDung IS NOT NULL");
+            }
+            if (!await IndexExistsAsync("DuLieuThuThap", "UX_DuLieuThuThap_SourcePost"))
+            {
+                await ExecuteAsync(@"
+                    IF NOT EXISTS (SELECT MaNguon, MaTinNguon FROM dbo.DuLieuThuThap WHERE MaNguon IS NOT NULL AND MaTinNguon IS NOT NULL GROUP BY MaNguon, MaTinNguon HAVING COUNT(*) > 1)
+                        CREATE UNIQUE INDEX UX_DuLieuThuThap_SourcePost ON dbo.DuLieuThuThap(MaNguon, MaTinNguon) WHERE MaNguon IS NOT NULL AND MaTinNguon IS NOT NULL");
+            }
+            if (!await IndexExistsAsync("DuLieuThuThap", "UX_DuLieuThuThap_SourceUrlHash"))
+            {
+                await ExecuteAsync(@"
+                    IF NOT EXISTS (SELECT MaNguon, CanonicalUrlHash FROM dbo.DuLieuThuThap WHERE MaNguon IS NOT NULL AND CanonicalUrlHash IS NOT NULL GROUP BY MaNguon, CanonicalUrlHash HAVING COUNT(*) > 1)
+                        CREATE UNIQUE INDEX UX_DuLieuThuThap_SourceUrlHash ON dbo.DuLieuThuThap(MaNguon, CanonicalUrlHash) WHERE MaNguon IS NOT NULL AND CanonicalUrlHash IS NOT NULL");
+            }
         }
         else
         {
-            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaRaoVND = CAST(GiaMinVND AS CHAR(200)), GiaMinVND = NULL, GiaMaxVND = NULL WHERE GiaMinVND IS NOT NULL AND GiaMaxVND IS NOT NULL AND GiaMinVND = GiaMaxVND");
-            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaMinVND = NULL, GiaMaxVND = NULL WHERE GiaRaoVND IS NOT NULL AND TRIM(GiaRaoVND) <> '' AND GiaMinVND IS NOT NULL");
+            var isMySqlVarchar = await ScalarIntAsync(@"
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'DuLieuThuThap' AND COLUMN_NAME = 'GiaRaoVND' AND DATA_TYPE = 'varchar' AND COALESCE(CHARACTER_MAXIMUM_LENGTH, 0) >= 200");
+            if (isMySqlVarchar == 0)
+                await ExecuteAsync("ALTER TABLE DuLieuThuThap MODIFY COLUMN GiaRaoVND varchar(200) NULL");
+
+            var hasFk = await ScalarIntAsync(@"
+                SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'DuLieuThuThap' AND CONSTRAINT_NAME = 'FK_DuLieuThuThap_CrawlRuns'");
+            if (hasFk == 0)
+                await ExecuteAsync("ALTER TABLE DuLieuThuThap ADD CONSTRAINT FK_DuLieuThuThap_CrawlRuns FOREIGN KEY (CrawlRunId) REFERENCES CrawlRuns(Id)");
+
+            if (!await IndexExistsAsync("DuLieuThuThap", "UX_DuLieuThuThap_Hash"))
+            {
+                var dupHash = await ScalarIntAsync("SELECT COUNT(*) FROM (SELECT HashNoiDung FROM DuLieuThuThap WHERE HashNoiDung IS NOT NULL GROUP BY HashNoiDung HAVING COUNT(*) > 1) t");
+                if (dupHash == 0)
+                    await ExecuteAsync("CREATE UNIQUE INDEX UX_DuLieuThuThap_Hash ON DuLieuThuThap(HashNoiDung)");
+            }
+            if (!await IndexExistsAsync("DuLieuThuThap", "UX_DuLieuThuThap_SourcePost"))
+            {
+                var dupPost = await ScalarIntAsync("SELECT COUNT(*) FROM (SELECT MaNguon, MaTinNguon FROM DuLieuThuThap WHERE MaNguon IS NOT NULL AND MaTinNguon IS NOT NULL GROUP BY MaNguon, MaTinNguon HAVING COUNT(*) > 1) t");
+                if (dupPost == 0)
+                    await ExecuteAsync("CREATE UNIQUE INDEX UX_DuLieuThuThap_SourcePost ON DuLieuThuThap(MaNguon, MaTinNguon)");
+            }
+            if (!await IndexExistsAsync("DuLieuThuThap", "UX_DuLieuThuThap_SourceUrlHash"))
+            {
+                var dupUrl = await ScalarIntAsync("SELECT COUNT(*) FROM (SELECT MaNguon, CanonicalUrlHash FROM DuLieuThuThap WHERE MaNguon IS NOT NULL AND CanonicalUrlHash IS NOT NULL GROUP BY MaNguon, CanonicalUrlHash HAVING COUNT(*) > 1) t");
+                if (dupUrl == 0)
+                    await ExecuteAsync("CREATE UNIQUE INDEX UX_DuLieuThuThap_SourceUrlHash ON DuLieuThuThap(MaNguon, CanonicalUrlHash)");
+            }
+        }
+
+        // Extend LeadKhachHangNhuCau
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "MaLoaiBDS", "int NULL", "int NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "MaTinh", "int NULL", "int NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "MaQuanHuyen", "int NULL", "int NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "NganSachMinVND", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "NganSachMaxVND", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "DienTichMin", "decimal(12, 2) NULL", "decimal(12, 2) NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "DienTichMax", "decimal(12, 2) NULL", "decimal(12, 2) NULL");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "AllowContactShare", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "ApprovalStatus", "varchar(20) NOT NULL DEFAULT 'PENDING'", "varchar(20) NOT NULL DEFAULT 'PENDING'");
+        await EnsureColumnAsync("LeadKhachHangNhuCau", "CreatedByUserId", "bigint NULL", "bigint NULL");
+
+        // Extend MucTieuTheoDoiGia, TinDang, NguoiDung (all opt-in flags default to 0/false)
+        await EnsureColumnAsync("MucTieuTheoDoiGia", "EmailNotificationsEnabled", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
+        await EnsureColumnAsync("TinDang", "ReceiveDemandNotifications", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
+        await EnsureColumnAsync("TinDang", "ClosedAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("NguoiDung", "EmailNotificationsEnabled", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
+
+        // Đảm bảo loại trừ lẫn nhau trên bài chưa duyệt: nếu GiaMinVND == GiaMaxVND thì chuyển sang GiaRaoVND và để trống khoảng giá;
+        // nếu có GiaRaoVND cụ thể thì để trống GiaMinVND/GiaMaxVND.
+        if (isSqlServer)
+        {
+            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaRaoVND = CAST(CAST(GiaMinVND AS decimal(18, 0)) AS nvarchar(200)), GiaMinVND = NULL, GiaMaxVND = NULL WHERE ISNULL(TrangThaiXuLy, '') <> 'APPROVED' AND GiaMinVND IS NOT NULL AND GiaMaxVND IS NOT NULL AND GiaMinVND = GiaMaxVND");
+            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaMinVND = NULL, GiaMaxVND = NULL WHERE ISNULL(TrangThaiXuLy, '') <> 'APPROVED' AND GiaRaoVND IS NOT NULL AND LTRIM(RTRIM(GiaRaoVND)) <> '' AND GiaMinVND IS NOT NULL");
+
+            await ExecuteAsync(@"
+                IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '007-crawl-notify')
+                    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
+        }
+        else
+        {
+            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaRaoVND = CAST(GiaMinVND AS CHAR(200)), GiaMinVND = NULL, GiaMaxVND = NULL WHERE COALESCE(TrangThaiXuLy, '') <> 'APPROVED' AND GiaMinVND IS NOT NULL AND GiaMaxVND IS NOT NULL AND GiaMinVND = GiaMaxVND");
+            await ExecuteAsync("UPDATE DuLieuThuThap SET GiaMinVND = NULL, GiaMaxVND = NULL WHERE COALESCE(TrangThaiXuLy, '') <> 'APPROVED' AND GiaRaoVND IS NOT NULL AND TRIM(GiaRaoVND) <> '' AND GiaMinVND IS NOT NULL");
+
+            await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
         }
 
         await transaction.CommitAsync();

@@ -18,9 +18,12 @@
 }
 <div class="d-flex flex-wrap justify-content-between gap-3 mb-3">
     <h3>Dữ liệu BĐS đã thu thập</h3>
-    <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
+    <div class="d-flex gap-2">
+        <a asp-action="SocialIntake" class="btn btn-outline-success">Nhập bài MXH (Nhu cầu)</a>
+        <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
+    </div>
 </div>
-<p class="text-muted">100 bài mới nhất. Thông tin được bóc tách bằng quy tắc và cần kiểm duyệt. Trường trống nghĩa là chưa xác định được; giá là giá rao tổng, không phải giá giao dịch.</p>
+<p class="text-muted">Thông tin được bóc tách bằng quy tắc và cần kiểm duyệt. Trường trống nghĩa là chưa xác định được; giá là giá rao tổng, không phải giá giao dịch.</p>
 @if (TempData["ExtractionMessage"] is string message)
 {
     <div class="alert alert-info" role="status">@message</div>
@@ -49,7 +52,15 @@
             var province = item.TinhNguon;
             <tr>
                 <td style="min-width:260px;max-width:460px">
-                    <strong>#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? "Tool Cào Facebook")</strong>
+                    <strong>#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? "Bài do người dùng chia sẻ")</strong>
+                    @if (!string.IsNullOrWhiteSpace(item.LoaiNoiDungDaDuyet))
+                    {
+                        <span class="badge @(item.LoaiNoiDungDaDuyet == "DEMAND" ? "bg-info text-dark" : "bg-light text-dark border") ms-1">@item.LoaiNoiDungDaDuyet</span>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.LoaiGiaoDichDaDuyet))
+                    {
+                        <span class="badge bg-light text-dark border ms-1">@item.LoaiGiaoDichDaDuyet</span>
+                    }
                     <details><summary>@(string.IsNullOrWhiteSpace(cleanTitle) ? item.TieuDe : cleanTitle)</summary><p style="white-space:pre-wrap">@cleanBody</p></details>
                 </td>
                 <td>@(item.LoaiBdsnguon ?? "—")</td>

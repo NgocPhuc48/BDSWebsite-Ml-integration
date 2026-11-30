@@ -25,14 +25,24 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
 
     public static string CanonicalUrl(string value)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            || uri.Scheme != "https" || (uri.Host != "facebook.com" && uri.Host != "www.facebook.com" && uri.Host != "m.facebook.com")) return "";
-        // profile.php dùng query id làm định danh; không gộp các profile khác nhau.
-        var identityQuery = uri.AbsolutePath.Equals("/profile.php", StringComparison.OrdinalIgnoreCase)
-            ? Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query).TryGetValue("id", out var id)
-                ? "?id=" + Uri.EscapeDataString(id.ToString()) : uri.Query
-            : "";
-        return "https://www.facebook.com" + uri.AbsolutePath.TrimEnd('/') + identityQuery;
+        if (!Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return "";
+
+        var host = uri.Host.ToLowerInvariant();
+        if (host is "facebook.com" or "www.facebook.com" or "m.facebook.com")
+        {
+            // profile.php dùng query id làm định danh; không gộp các profile khác nhau.
+            var identityQuery = uri.AbsolutePath.Equals("/profile.php", StringComparison.OrdinalIgnoreCase)
+                ? Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query).TryGetValue("id", out var id)
+                    ? "?id=" + Uri.EscapeDataString(id.ToString()) : uri.Query
+                : "";
+            return "https://www.facebook.com" + uri.AbsolutePath.TrimEnd('/') + identityQuery;
+        }
+
+        var path = uri.AbsolutePath.Length > 1 ? uri.AbsolutePath.TrimEnd('/') : uri.AbsolutePath;
+        var portPart = uri.IsDefaultPort ? "" : $":{uri.Port}";
+        return $"{uri.Scheme.ToLowerInvariant()}://{host}{portPart}{path}{uri.Query}";
     }
 
     public async Task<(int Saved, int Duplicate, int Skipped)> ImportAsync(JsonElement items,
@@ -72,7 +82,7 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
             entity.LichSuXuLyDuLieus.Add(new LichSuXuLyDuLieu
             {
                 BuocXuLy = "CRAWL_IMPORT", KetQua = "SUCCESS", ThoiDiem = DateTime.UtcNow,
-                ChiTiet = $"Lưu bài gốc từ Apify run {runId}; chờ bóc tách thông tin."
+                ChiTiet = $"Lưu bài gốc từ phiên thu thập {runId}; chờ bóc tách thông tin."
             });
             CrawlExtractionService.Apply(entity, locations.Provinces, locations.Wards);
             context.DuLieuThuThaps.Add(entity);
@@ -102,14 +112,7 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
 
             var id = FirstText(item, "postId", "post_id", "id");
             var url = FirstText(item, "postUrl", "post_url", "postLink", "post_link",
-                "permalink", "permalinkUrl", "permalink_url", "webUrl", "url", "link", "facebookUrl", "fbUrl", "shareUrl", "topLevelUrl", "postPermalink");
-            if (url.Length == 0 && id.Length > 0)
-            {
-                var authorId = FirstText(item, "author_user_id", "authorUserId", "authorId", "userId");
-                url = authorId.Length > 0
-                    ? $"https://www.facebook.com/{authorId}/posts/{id}"
-                    : $"https://www.facebook.com/{id}";
-            }
+                "permalink", "permalinkUrl", "permalink_url", "webUrl", "url", "link", "shareUrl", "topLevelUrl", "postPermalink");
             if (id.Length > 200) id = id[..200];
             if (url.Length > 1500) url = url[..1500];
 

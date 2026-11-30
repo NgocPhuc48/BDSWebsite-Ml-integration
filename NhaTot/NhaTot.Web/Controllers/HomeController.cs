@@ -31,7 +31,7 @@ public class HomeController : Controller
             .Include(t => t.MaBdsNavigation)
                 .ThenInclude(b => b!.MaPhuongXaNavigation)
                     .ThenInclude(p => p!.MaQuanHuyenNavigation)
-            .Where(t => t.TrangThai == "APPROVED")
+            .Where(t => t.TrangThai == "APPROVED" && t.ClosedAtUtc == null)
             .AsQueryable();
 
         // --- ÁP DỤNG CÁC BỘ LỌC ĐA TIÊU CHÍ ---
@@ -140,7 +140,7 @@ public class HomeController : Controller
             .Include(t => t.MaBdsNavigation)
                 .ThenInclude(b => b!.MaPhuongXaNavigation)
                     .ThenInclude(p => p!.MaQuanHuyenNavigation)
-            .Where(t => t.TrangThai == "APPROVED" && t.MaBdsNavigation != null)
+            .Where(t => t.TrangThai == "APPROVED" && t.ClosedAtUtc == null && t.MaBdsNavigation != null)
             .AsQueryable();
 
         if (!string.IsNullOrEmpty(loaiGiaoDich)) query = query.Where(t => t.LoaiGiaoDich == loaiGiaoDich);

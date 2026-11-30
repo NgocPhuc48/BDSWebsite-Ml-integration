@@ -2,14 +2,18 @@
 @{ Layout = "_AdminLayout"; ViewData["Title"] = "Kiểm duyệt bài thu thập"; }
 <h3>Kiểm duyệt bài #@Model.Id</h3>
 <a asp-action="DuLieu">Về danh sách</a>
+@if (TempData["IntakeMessage"] is string intakeMsg)
+{
+    <div class="alert alert-info mt-2" role="status">@intakeMsg</div>
+}
 <div class="row g-4 mt-1">
     <div class="col-lg-6">
         <div class="card card-body">
             <h5>Nội dung gốc</h5>
             <p style="white-space:pre-wrap">@Model.RawContent</p>
             <p class="text-muted">Bóc tách ban đầu: @Model.ExtractedType · @Model.ExtractedLocation</p>
-            @if (Uri.TryCreate(Model.OriginalUrl, UriKind.Absolute, out var url) && url.Scheme == "https" && (url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com")))
-            { <a href="@url.AbsoluteUri" target="_blank" rel="noopener noreferrer">Mở bài Facebook gốc</a> }
+            @if (Uri.TryCreate(Model.OriginalUrl, UriKind.Absolute, out var url) && (url.Scheme == "https" || url.Scheme == "http"))
+            { <a href="@url.AbsoluteUri" target="_blank" rel="noopener noreferrer">Mở bài gốc</a> }
         </div>
     </div>
     <div class="col-lg-6">
@@ -24,6 +28,10 @@
                 <option value="">Chọn địa phương</option>
                 <option value="Nghệ An">Nghệ An</option>
                 <option value="Hà Tĩnh">Hà Tĩnh</option>
+            </select>
+            <label asp-for="WardId">Phường / Xã</label>
+            <select asp-for="WardId" asp-items="Model.Wards" class="form-select">
+                <option value="">Chọn phường / xã (tùy chọn)</option>
             </select>
             <label asp-for="ContentType">Nội dung bài</label>
             <select asp-for="ContentType" class="form-select"><option value="OFFER">Chào bán / Cho thuê</option><option value="DEMAND">Nhu cầu cần mua / cần thuê</option></select>
@@ -41,8 +49,8 @@
                     <input asp-for="PriceMax" type="number" min="0.01" max="9999999999999999.99" step="0.01" class="form-control" id="priceMaxInput" />
                 </div>
             </div>
-            <label asp-for="Area">Diện tích (m²)</label><input asp-for="Area" type="number" min="0.01" max="9999999999.99" step="0.01" class="form-control" />
-            <p class="small text-muted">Chỉ bài chào bán/cho thuê đã duyệt được gợi ý cho mục tiêu tương đồng. Bài nhu cầu không được coi là tài sản đang rao. Lưu nháp hoặc từ chối sẽ gỡ bài khỏi gợi ý.</p>
+            <label asp-for="Area">Diện tích (m²) — Tùy chọn với bài nhu cầu (DEMAND)</label><input asp-for="Area" type="number" min="0.01" max="9999999999.99" step="0.01" class="form-control" />
+            <p class="small text-muted">Chỉ bài chào bán/cho thuê (OFFER) đã duyệt mới được gợi ý cho người mua. Bài nhu cầu (DEMAND) đã duyệt được lưu vào LeadKhachHangNhuCau để ghép với tin bán đang bật nhận nhu cầu.</p>
             <div class="d-flex flex-wrap gap-2">
                 <button name="operation" value="NEEDS_REVIEW" class="btn btn-outline-secondary">Lưu nháp</button>
                 <button name="operation" value="APPROVED" class="btn btn-success">Lưu và duyệt</button>

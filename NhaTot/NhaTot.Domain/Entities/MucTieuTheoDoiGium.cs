@@ -29,6 +29,8 @@ public partial class MucTieuTheoDoiGia
 
     public DateTime? NgayHetHan { get; set; }
 
+    public bool EmailNotificationsEnabled { get; set; } = false;
+
     public virtual LoaiBd? MaLoaiBdsNavigation { get; set; }
 
     public virtual NguoiDung? MaNguoiDungNavigation { get; set; }

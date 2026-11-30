@@ -6,6 +6,49 @@ namespace NhaTot.Web.Services;
 
 public sealed class CrawlSuggestionService(NhaTotDbContext context)
 {
+    internal static bool TryNormalizeHttpUrl(string? raw, out string? normalizedUrl, out bool isSocialHost)
+    {
+        normalizedUrl = null;
+        isSocialHost = false;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        normalizedUrl = uri.AbsoluteUri;
+        var host = uri.Host;
+        isSocialHost = host.Contains("facebook.com", StringComparison.OrdinalIgnoreCase)
+            || host.Contains("fb.com", StringComparison.OrdinalIgnoreCase)
+            || host.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase);
+        return true;
+    }
+
+    internal static DateTime ToUtcFromLocalOrUnspecified(DateTime dt) =>
+        dt.Kind switch
+        {
+            DateTimeKind.Utc => dt,
+            DateTimeKind.Local => dt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dt, DateTimeKind.Local).ToUniversalTime()
+        };
+
+    internal static DateTime ToUtcAssumingUtcIfUnspecified(DateTime dt) =>
+        dt.Kind switch
+        {
+            DateTimeKind.Utc => dt,
+            DateTimeKind.Local => dt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+        };
+
+    internal static bool ProvinceMatches(string? targetProvinceName, string? sourceProvinceName)
+    {
+        if (string.IsNullOrWhiteSpace(targetProvinceName) || string.IsNullOrWhiteSpace(sourceProvinceName))
+            return false;
+        var tNorm = BayGiaRecommendationEngine.NormalizeText(targetProvinceName);
+        var sNorm = BayGiaRecommendationEngine.NormalizeText(sourceProvinceName);
+        return !string.IsNullOrEmpty(tNorm) && !string.IsNullOrEmpty(sNorm) && (tNorm.Contains(sNorm) || sNorm.Contains(tNorm));
+    }
+
     public async Task<List<KetQuaKhopItemDto>> FindListingsAsync(int? districtId, int? wardId, int? typeId,
         string transaction, decimal? minimumPrice, decimal? maximumPrice, decimal? minimumArea,
         int? provinceId, IReadOnlyCollection<long> matchedListingIds)
@@ -16,7 +59,8 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
                     join property in context.BatDongSans on post.MaBds equals property.MaBds
                     join ward in context.PhuongXas on property.MaPhuongXa equals ward.MaPhuongXa
                     join type in context.LoaiBds on property.MaLoaiBds equals type.MaLoaiBds
-                    where post.TrangThai == "APPROVED" && (!post.NgayHetHan.HasValue || post.NgayHetHan > now)
+                    where post.TrangThai == "APPROVED" && post.ClosedAtUtc == null
+                        && (!post.NgayHetHan.HasValue || post.NgayHetHan > now)
                         && post.LoaiGiaoDich == transaction && property.MaLoaiBds == typeId
                         && ward.TrangThai == true && type.TrangThai == true
                     select new { Post = post, Property = property, Ward = ward, Type = type };
@@ -61,19 +105,19 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         else if (districtId is > 0) query = query.Where(x => x.Ward != null && x.Ward.MaQuanHuyen == districtId);
         else if (provinceId is > 0) query = query.Where(x =>
             (x.Ward != null && x.Ward.MaQuanHuyenNavigation != null && x.Ward.MaQuanHuyenNavigation.MaTinh == provinceId)
-            || (provinceName != null && x.Post.TinhNguon != null && provinceName.Contains(x.Post.TinhNguon)));
+            || (x.Ward == null && provinceName != null && x.Post.TinhNguon != null));
         else return []; // Không đoán địa phương cho mục tiêu cũ thiếu mã tỉnh.
         var result = new List<KetQuaKhopItemDto>();
         await foreach (var x in query.OrderByDescending(x => x.Post.NgayDangNguon ?? x.Post.NgayThuThap).AsAsyncEnumerable())
         {
             var post = x.Post;
+            if (wardId is null or <= 0 && districtId is null or <= 0 && provinceId is > 0 && x.Ward == null && !ProvinceMatches(provinceName, post.TinhNguon))
+                continue;
             var parsedGia = RealEstateTextExtractor.TryParseGiaRaoVnd(post.GiaRaoVnd);
             var effMin = parsedGia ?? post.GiaMinVnd;
             var effMax = parsedGia ?? post.GiaMaxVnd;
             if (!CrawlSuggestionPolicy.FitsRange(effMin, effMax, post.DienTich, minimumPrice, maximumPrice, minimumArea)) continue;
-            if (!Uri.TryCreate(post.Urltin, UriKind.Absolute, out var url) || (url.Scheme != "https" && url.Scheme != "http")
-                || !(url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com", StringComparison.OrdinalIgnoreCase)
-                     || url.Host == "fb.com" || url.Host.EndsWith(".fb.com", StringComparison.OrdinalIgnoreCase))) continue;
+            TryNormalizeHttpUrl(post.Urltin, out var normalizedUrl, out var isSocialHost);
             var areaLabel = x.Ward != null ? $"{x.Ward.TenPhuongXa}, {post.TinhNguon}" : (post.TinhNguon ?? "Nghệ An / Hà Tĩnh");
             var midPrice = parsedGia ?? (effMin.HasValue && effMax.HasValue ? (effMin.Value + effMax.Value) / 2m : (effMin ?? effMax));
             var basePriceLabel = parsedGia.HasValue
@@ -84,15 +128,190 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             var priceLabel = basePriceLabel
                 + (transaction == "CHO_THUE" && (parsedGia.HasValue || (post.GiaMinVnd.HasValue && post.GiaMaxVnd.HasValue)) ? "/tháng" : "");
             result.Add(new KetQuaKhopItemDto {
-                Id = post.MaDuLieu, NguonTin = "CrawlApproved", TieuDe = post.TieuDe ?? "Bài rao từ Facebook",
+                Id = post.MaDuLieu, NguonTin = "CrawlApproved",
+                TieuDe = string.IsNullOrWhiteSpace(post.TieuDe) ? "Tin thu thập đã duyệt" : post.TieuDe,
                 GiaRaoVnd = midPrice, GiaHienThi = priceLabel,
                 DienTich = post.DienTich, TenLoaiBds = x.Type.TenLoaiBds,
-                TenKhuVuc = areaLabel, UrlTinGoc = url.AbsoluteUri,
-                CoLinkMxh = true, NgayDang = post.NgayDangNguon ?? post.NgayThuThap
+                TenKhuVuc = areaLabel, UrlTinGoc = normalizedUrl,
+                CoLinkMxh = isSocialHost, NgayDang = post.NgayDangNguon ?? post.NgayThuThap
             });
             if (result.Count == 25) break;
         }
         return result;
+    }
+
+    public KetQuaKhopItemDto? EvaluateListingForDemand(
+        BayGiaDemandProfile demand,
+        TinDang t,
+        double minSimilarityPercent = BayGiaRecommendationEngine.DefaultMinSimilarityPercent)
+    {
+        if (demand.PropertyTypeId <= 0 || demand.MaxPrice is <= 0) return null;
+        if (demand.MinPrice.HasValue && demand.MaxPrice.HasValue && demand.MinPrice > demand.MaxPrice) return null;
+        var now = DateTime.Now;
+        if (t.TrangThai != "APPROVED" || t.ClosedAtUtc != null || (t.NgayHetHan.HasValue && t.NgayHetHan.Value <= now))
+            return null;
+        if (!string.Equals(t.LoaiGiaoDich, demand.TransactionType, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var b = t.MaBdsNavigation;
+        if (b == null || b.MaLoaiBds != demand.PropertyTypeId) return null;
+
+        var ward = b.MaPhuongXaNavigation;
+        var dist = ward?.MaQuanHuyenNavigation;
+        var provinceId = dist?.MaTinh;
+        if ((demand.WardId is > 0 && demand.WardId != ward?.MaPhuongXa) ||
+            (demand.DistrictId is > 0 && demand.DistrictId != dist?.MaQuanHuyen) ||
+            (demand.ProvinceId is > 0 && demand.ProvinceId != provinceId))
+            return null;
+
+        var area = b.DienTichDat ?? b.DienTichSuDung;
+        if (!CrawlSuggestionPolicy.Fits(t.GiaRaoVnd, area, demand.MinPrice, demand.MaxPrice, demand.MinArea))
+            return null;
+
+        var nha = b.ChiTietNhas.FirstOrDefault();
+        var dat = b.ChiTietDats.FirstOrDefault();
+        var cand = new BayGiaCandidate(
+            Source: "TinDang",
+            Id: t.MaTin,
+            TransactionType: t.LoaiGiaoDich ?? "BAN",
+            PropertyTypeId: b.MaLoaiBds,
+            PropertyTypeName: b.MaLoaiBdsNavigation?.TenLoaiBds,
+            ProvinceId: provinceId,
+            DistrictId: ward?.MaQuanHuyen,
+            WardId: b.MaPhuongXa,
+            Price: t.GiaRaoVnd,
+            Area: area,
+            Direction: b.Huong,
+            LegalStatus: b.PhapLy,
+            Bedrooms: nha?.SoPhongNgu,
+            FrontageM: dat?.MatTienM,
+            PublishedAt: t.NgayDang);
+
+        var sim = BayGiaRecommendationEngine.CalculateSimilarity(demand, cand);
+        if (sim.ScorePercent < minSimilarityPercent) return null;
+
+        var areaLabel = ward != null
+            ? $"{ward.TenPhuongXa}, {dist?.TenQuanHuyen}"
+            : (b.DiaChiMoTa ?? "Nghệ An / Hà Tĩnh");
+        var giaHienThi = !cand.Price.HasValue || cand.Price.Value <= 0
+            ? "Giá: Liên hệ"
+            : RealEstateTextExtractor.FormatVndReadable(cand.Price.Value) + (cand.TransactionType == "CHO_THUE" ? "/tháng" : "");
+
+        return new KetQuaKhopItemDto
+        {
+            Id = t.MaTin,
+            NguonTin = "TinDang",
+            TieuDe = string.IsNullOrWhiteSpace(t.TieuDe) ? "Tin đăng Nhà Tốt" : t.TieuDe,
+            GiaRaoVnd = cand.Price,
+            GiaHienThi = giaHienThi,
+            DienTich = cand.Area,
+            Huong = cand.Direction,
+            SoPhongNgu = cand.Bedrooms,
+            MatTienM = cand.FrontageM,
+            HinhAnh = t.DanhSachAnhDatDai,
+            TenLoaiBds = b.MaLoaiBdsNavigation?.TenLoaiBds,
+            TenKhuVuc = areaLabel,
+            TenLienHe = t.MaNguoiDangNavigation?.HoTen ?? "Thành viên Nhà Tốt",
+            SoDienThoai = t.MaNguoiDangNavigation?.SoDienThoai,
+            UrlTinGoc = $"/TinDang/ChiTiet/{t.MaTin}",
+            CoLinkMxh = false,
+            NgayDang = t.NgayDang,
+            SourceReceivedAtUtc = t.NgayDang.HasValue ? ToUtcFromLocalOrUnspecified(t.NgayDang.Value) : DateTime.UtcNow,
+            ApprovedAtUtc = t.NgayDuyet.HasValue ? ToUtcFromLocalOrUnspecified(t.NgayDuyet.Value) : DateTime.UtcNow,
+            DoTuongDongPhanTram = sim.ScorePercent,
+            LyDoTuongDong = sim.Reasons
+        };
+    }
+
+    public KetQuaKhopItemDto? EvaluateCrawlDataForDemand(
+        BayGiaDemandProfile demand,
+        DuLieuThuThap post,
+        string? typeName,
+        int? provinceId,
+        int? districtId,
+        string? districtName,
+        string? wardName,
+        string? demandProvinceName = null,
+        double minSimilarityPercent = BayGiaRecommendationEngine.DefaultMinSimilarityPercent)
+    {
+        if (demand.PropertyTypeId <= 0 || demand.MaxPrice is <= 0) return null;
+        if (demand.MinPrice.HasValue && demand.MaxPrice.HasValue && demand.MinPrice > demand.MaxPrice) return null;
+        if (post.TrangThaiXuLy != "APPROVED" || post.LoaiNoiDungDaDuyet != "OFFER") return null;
+        if (!string.Equals(post.LoaiGiaoDichDaDuyet, demand.TransactionType, StringComparison.OrdinalIgnoreCase)) return null;
+        if (post.MaLoaiBdsDaDuyet != demand.PropertyTypeId) return null;
+
+        if (demand.WardId is > 0 && demand.WardId != post.MaPhuongXaDaDuyet) return null;
+        if (demand.DistrictId is > 0 && demand.DistrictId != districtId) return null;
+        if (demand.ProvinceId is > 0)
+        {
+            if (provinceId.HasValue)
+            {
+                if (provinceId.Value != demand.ProvinceId.Value) return null;
+            }
+            else if (!ProvinceMatches(demandProvinceName, post.TinhNguon))
+            {
+                return null;
+            }
+        }
+
+        var parsedGia = RealEstateTextExtractor.TryParseGiaRaoVnd(post.GiaRaoVnd);
+        var effMin = parsedGia ?? post.GiaMinVnd;
+        var effMax = parsedGia ?? post.GiaMaxVnd;
+        if (!CrawlSuggestionPolicy.FitsRange(effMin, effMax, post.DienTich, demand.MinPrice, demand.MaxPrice, demand.MinArea))
+            return null;
+
+        var midPrice = parsedGia ?? (effMin.HasValue && effMax.HasValue ? (effMin.Value + effMax.Value) / 2m : (effMin ?? effMax));
+        var cand = new BayGiaCandidate(
+            Source: "CrawlApproved",
+            Id: post.MaDuLieu,
+            TransactionType: post.LoaiGiaoDichDaDuyet ?? "BAN",
+            PropertyTypeId: post.MaLoaiBdsDaDuyet,
+            PropertyTypeName: typeName,
+            ProvinceId: provinceId ?? demand.ProvinceId,
+            DistrictId: districtId,
+            WardId: post.MaPhuongXaDaDuyet,
+            Price: midPrice,
+            Area: post.DienTich,
+            Direction: null,
+            LegalStatus: null,
+            Bedrooms: null,
+            FrontageM: null,
+            PublishedAt: post.NgayDangNguon ?? post.NgayThuThap);
+
+        var sim = BayGiaRecommendationEngine.CalculateSimilarity(demand, cand);
+        if (sim.ScorePercent < minSimilarityPercent) return null;
+
+        TryNormalizeHttpUrl(post.Urltin, out var normalizedUrl, out var isSocialHost);
+        var priceLabel = parsedGia.HasValue
+            ? RealEstateTextExtractor.FormatVndReadable(parsedGia.Value)
+            : (!string.IsNullOrWhiteSpace(post.GiaRaoVnd)
+                ? post.GiaRaoVnd.Trim()
+                : RealEstateTextExtractor.FormatPriceRange(post.GiaMinVnd, post.GiaMaxVnd));
+        if (demand.TransactionType == "CHO_THUE" && (parsedGia.HasValue || (post.GiaMinVnd.HasValue && post.GiaMaxVnd.HasValue)))
+            priceLabel += "/tháng";
+
+        var areaLabel = wardName != null
+            ? $"{wardName}, {districtName ?? post.TinhNguon}"
+            : (post.TinhNguon ?? "Nghệ An / Hà Tĩnh");
+        var receivedAt = post.NgayThuThap ?? post.NgayDangNguon;
+
+        return new KetQuaKhopItemDto
+        {
+            Id = post.MaDuLieu,
+            NguonTin = "CrawlApproved",
+            TieuDe = string.IsNullOrWhiteSpace(post.TieuDe) ? "Tin thu thập đã duyệt" : post.TieuDe,
+            GiaRaoVnd = midPrice,
+            GiaHienThi = priceLabel,
+            DienTich = post.DienTich,
+            TenLoaiBds = typeName,
+            TenKhuVuc = areaLabel,
+            UrlTinGoc = normalizedUrl,
+            CoLinkMxh = isSocialHost,
+            NgayDang = post.NgayDangNguon ?? post.NgayThuThap,
+            SourceReceivedAtUtc = receivedAt.HasValue ? ToUtcAssumingUtcIfUnspecified(receivedAt.Value) : DateTime.UtcNow,
+            ApprovedAtUtc = DateTime.UtcNow,
+            DoTuongDongPhanTram = sim.ScorePercent,
+            LyDoTuongDong = sim.Reasons
+        };
     }
 
     /// <summary>
@@ -104,24 +323,41 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         double minSimilarityPercent = BayGiaRecommendationEngine.DefaultMinSimilarityPercent,
         int maxPerSource = 24)
     {
-        if (demand.PropertyTypeId <= 0) return ([], []);
+        if (demand.PropertyTypeId <= 0 || demand.MaxPrice is <= 0) return ([], []);
+        if (demand.MinPrice.HasValue && demand.MaxPrice.HasValue && demand.MinPrice > demand.MaxPrice) return ([], []);
 
         var excluded = excludeListingIds ?? Array.Empty<long>();
-        var tinCandidates = new List<BayGiaCandidate>();
-        var fbCandidates = new List<BayGiaCandidate>();
-        var tinLookup = new Dictionary<long, (string Title, string? AreaName, string? TypeName, string? Image, string? ContactName, string? Phone)>();
-        var socialLookup = new Dictionary<long, (string Title, string? AreaName, string? TypeName, string PriceLabel, string Url)>();
+        var now = DateTime.Now;
+        var demandProvinceName = demand.ProvinceId is > 0
+            ? await context.TinhThanhs.AsNoTracking().Where(t => t.MaTinh == demand.ProvinceId).Select(t => t.TenTinh).FirstOrDefaultAsync()
+            : null;
 
-        // 1. Nguồn TinDang đã duyệt (ưu tiên cùng giao dịch & tỉnh nếu có)
+        // 1. Nguồn TinDang đã duyệt (ưu tiên cùng giao dịch & tỉnh/huyện/xã, không giới hạn Take)
         var tinQuery = context.TinDangs.AsNoTracking()
             .Include(t => t.MaNguoiDangNavigation)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaLoaiBdsNavigation)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaPhuongXaNavigation!).ThenInclude(w => w.MaQuanHuyenNavigation)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.ChiTietNhas)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.ChiTietDats)
-            .Where(t => t.TrangThai == "APPROVED" && t.LoaiGiaoDich == demand.TransactionType && t.MaBdsNavigation != null);
+            .Where(t => t.TrangThai == "APPROVED"
+                && t.LoaiGiaoDich == demand.TransactionType
+                && t.MaBdsNavigation != null
+                && t.ClosedAtUtc == null
+                && (t.NgayHetHan == null || t.NgayHetHan > now)
+                && t.MaBdsNavigation.MaLoaiBds == demand.PropertyTypeId
+                && t.GiaRaoVnd != null && t.GiaRaoVnd > 0);
 
-        if (demand.ProvinceId is > 0)
+        if (demand.WardId is > 0)
+        {
+            tinQuery = tinQuery.Where(t => t.MaBdsNavigation!.MaPhuongXa == demand.WardId);
+        }
+        else if (demand.DistrictId is > 0)
+        {
+            tinQuery = tinQuery.Where(t =>
+                t.MaBdsNavigation!.MaPhuongXaNavigation != null &&
+                t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyen == demand.DistrictId);
+        }
+        else if (demand.ProvinceId is > 0)
         {
             tinQuery = tinQuery.Where(t =>
                 t.MaBdsNavigation!.MaPhuongXaNavigation != null &&
@@ -130,56 +366,28 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         }
 
         if (demand.MaxPrice is > 0)
-        {
-            var upperBound = demand.MaxPrice.Value * 1.35m;
-            tinQuery = tinQuery.Where(t => !t.GiaRaoVnd.HasValue || t.GiaRaoVnd <= upperBound);
-        }
+            tinQuery = tinQuery.Where(t => t.GiaRaoVnd <= demand.MaxPrice.Value);
+        if (demand.MinPrice is > 0)
+            tinQuery = tinQuery.Where(t => t.GiaRaoVnd >= demand.MinPrice.Value);
 
         var tinRows = await tinQuery
             .OrderByDescending(t => t.NgayDang)
-            .Take(500)
             .ToListAsync();
 
+        var tinResults = new List<KetQuaKhopItemDto>();
         foreach (var t in tinRows)
         {
             if (excluded.Contains(t.MaTin)) continue;
-            var b = t.MaBdsNavigation!;
-            var ward = b.MaPhuongXaNavigation;
-            var dist = ward?.MaQuanHuyenNavigation;
-            var nha = b.ChiTietNhas.FirstOrDefault();
-            var dat = b.ChiTietDats.FirstOrDefault();
-            var area = b.DienTichDat ?? b.DienTichSuDung;
-
-            tinCandidates.Add(new BayGiaCandidate(
-                Source: "TinDang",
-                Id: t.MaTin,
-                TransactionType: t.LoaiGiaoDich ?? "BAN",
-                PropertyTypeId: b.MaLoaiBds,
-                PropertyTypeName: b.MaLoaiBdsNavigation?.TenLoaiBds,
-                ProvinceId: dist?.MaTinh,
-                DistrictId: ward?.MaQuanHuyen,
-                WardId: b.MaPhuongXa,
-                Price: t.GiaRaoVnd,
-                Area: area,
-                Direction: b.Huong,
-                LegalStatus: b.PhapLy,
-                Bedrooms: nha?.SoPhongNgu,
-                FrontageM: dat?.MatTienM,
-                PublishedAt: t.NgayDang));
-
-            var areaLabel = ward != null
-                ? $"{ward.TenPhuongXa}, {dist?.TenQuanHuyen}"
-                : (b.DiaChiMoTa ?? "Nghệ An / Hà Tĩnh");
-            tinLookup[t.MaTin] = (
-                t.TieuDe ?? "Tin đăng Nhà Tốt",
-                areaLabel,
-                b.MaLoaiBdsNavigation?.TenLoaiBds,
-                t.DanhSachAnhDatDai,
-                t.MaNguoiDangNavigation?.HoTen ?? "Thành viên Nhà Tốt",
-                t.MaNguoiDangNavigation?.SoDienThoai);
+            var dto = EvaluateListingForDemand(demand, t, minSimilarityPercent);
+            if (dto != null) tinResults.Add(dto);
         }
+        tinResults = tinResults
+            .OrderByDescending(x => x.DoTuongDongPhanTram ?? 0)
+            .ThenByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .Take(maxPerSource)
+            .ToList();
 
-        // 2. Nguồn DuLieuThuThap đã duyệt (Facebook MXH hợp lệ)
+        // 2. Nguồn DuLieuThuThap đã duyệt (web công khai + MXH, không lọc theo domain hay Take)
         var socialQuery = from post in context.DuLieuThuThaps.AsNoTracking()
                           join type in context.LoaiBds on post.MaLoaiBdsDaDuyet equals type.MaLoaiBds
                           join w in context.PhuongXas on post.MaPhuongXaDaDuyet equals w.MaPhuongXa into wardGroup
@@ -187,6 +395,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
                           where post.TrangThaiXuLy == "APPROVED"
                               && post.LoaiNoiDungDaDuyet == "OFFER"
                               && post.LoaiGiaoDichDaDuyet == demand.TransactionType
+                              && post.MaLoaiBdsDaDuyet == demand.PropertyTypeId
                           orderby post.NgayDangNguon ?? post.NgayThuThap descending
                           select new
                           {
@@ -199,112 +408,34 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
                               ProvinceId = ward != null && ward.MaQuanHuyenNavigation != null ? ward.MaQuanHuyenNavigation.MaTinh : null
                           };
 
-        var socialRows = await socialQuery.Take(300).ToListAsync();
+        if (demand.WardId is > 0)
+            socialQuery = socialQuery.Where(x => x.WardId == demand.WardId);
+        else if (demand.DistrictId is > 0)
+            socialQuery = socialQuery.Where(x => x.DistrictId == demand.DistrictId);
+        else if (demand.ProvinceId is > 0)
+            socialQuery = socialQuery.Where(x => x.ProvinceId == demand.ProvinceId || (x.WardId == null && x.Post.TinhNguon != null));
+
+        var socialRows = await socialQuery.ToListAsync();
+        var fbResults = new List<KetQuaKhopItemDto>();
         foreach (var x in socialRows)
         {
-            var post = x.Post;
-            if (!Uri.TryCreate(post.Urltin, UriKind.Absolute, out var url) || (url.Scheme != "https" && url.Scheme != "http")
-                || !(url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com", StringComparison.OrdinalIgnoreCase)
-                     || url.Host == "fb.com" || url.Host.EndsWith(".fb.com", StringComparison.OrdinalIgnoreCase)))
-                continue;
-
-            var parsedGia = RealEstateTextExtractor.TryParseGiaRaoVnd(post.GiaRaoVnd);
-            var effMin = parsedGia ?? post.GiaMinVnd;
-            var effMax = parsedGia ?? post.GiaMaxVnd;
-            var midPrice = parsedGia ?? (effMin.HasValue && effMax.HasValue ? (effMin.Value + effMax.Value) / 2m : (effMin ?? effMax));
-            var priceLabel = parsedGia.HasValue
-                ? RealEstateTextExtractor.FormatVndReadable(parsedGia.Value)
-                : (!string.IsNullOrWhiteSpace(post.GiaRaoVnd)
-                    ? post.GiaRaoVnd.Trim()
-                    : RealEstateTextExtractor.FormatPriceRange(post.GiaMinVnd, post.GiaMaxVnd));
-            if (demand.TransactionType == "CHO_THUE" && (parsedGia.HasValue || (post.GiaMinVnd.HasValue && post.GiaMaxVnd.HasValue)))
-                priceLabel += "/tháng";
-
-            var areaLabel = x.WardName != null
-                ? $"{x.WardName}, {x.DistrictName ?? post.TinhNguon}"
-                : (post.TinhNguon ?? "Nghệ An / Hà Tĩnh");
-
-            fbCandidates.Add(new BayGiaCandidate(
-                Source: "CrawlApproved",
-                Id: post.MaDuLieu,
-                TransactionType: post.LoaiGiaoDichDaDuyet ?? "BAN",
-                PropertyTypeId: post.MaLoaiBdsDaDuyet,
-                PropertyTypeName: x.TypeName,
-                ProvinceId: x.ProvinceId,
-                DistrictId: x.DistrictId,
-                WardId: x.WardId,
-                Price: midPrice,
-                Area: post.DienTich,
-                Direction: null,
-                LegalStatus: null,
-                Bedrooms: null,
-                FrontageM: null,
-                PublishedAt: post.NgayDangNguon ?? post.NgayThuThap));
-
-            socialLookup[post.MaDuLieu] = (
-                post.TieuDe ?? "Bài rao từ Facebook",
-                areaLabel,
+            var dto = EvaluateCrawlDataForDemand(
+                demand,
+                x.Post,
                 x.TypeName,
-                priceLabel,
-                url.AbsoluteUri);
+                x.ProvinceId,
+                x.DistrictId,
+                x.DistrictName,
+                x.WardName,
+                demandProvinceName,
+                minSimilarityPercent);
+            if (dto != null) fbResults.Add(dto);
         }
-
-        // 3. Chấm điểm & lọc >= minSimilarityPercent (80%) riêng cho từng nguồn
-        var rankedTin = BayGiaRecommendationEngine.FilterRecommendations(demand, tinCandidates, minSimilarityPercent, maxPerSource);
-        var tinResults = new List<KetQuaKhopItemDto>(rankedTin.Count);
-        foreach (var (c, sim) in rankedTin)
-        {
-            if (!tinLookup.TryGetValue(c.Id, out var tInfo)) continue;
-            string giaHienThi = !c.Price.HasValue || c.Price.Value <= 0
-                ? "Giá: Liên hệ"
-                : RealEstateTextExtractor.FormatVndReadable(c.Price.Value) + (c.TransactionType == "CHO_THUE" ? "/tháng" : "");
-
-            tinResults.Add(new KetQuaKhopItemDto
-            {
-                Id = c.Id,
-                NguonTin = "TinDang",
-                TieuDe = tInfo.Title,
-                GiaRaoVnd = c.Price,
-                GiaHienThi = giaHienThi,
-                DienTich = c.Area,
-                Huong = c.Direction,
-                SoPhongNgu = c.Bedrooms,
-                MatTienM = c.FrontageM,
-                HinhAnh = tInfo.Image,
-                TenLoaiBds = tInfo.TypeName,
-                TenKhuVuc = tInfo.AreaName,
-                TenLienHe = tInfo.ContactName,
-                SoDienThoai = tInfo.Phone,
-                UrlTinGoc = $"/TinDang/ChiTiet/{c.Id}",
-                CoLinkMxh = false,
-                NgayDang = c.PublishedAt,
-                DoTuongDongPhanTram = sim.ScorePercent,
-                LyDoTuongDong = sim.Reasons
-            });
-        }
-
-        var rankedFb = BayGiaRecommendationEngine.FilterRecommendations(demand, fbCandidates, minSimilarityPercent, maxPerSource);
-        var fbResults = new List<KetQuaKhopItemDto>(rankedFb.Count);
-        foreach (var (c, sim) in rankedFb)
-        {
-            if (!socialLookup.TryGetValue(c.Id, out var sInfo)) continue;
-            fbResults.Add(new KetQuaKhopItemDto
-            {
-                Id = c.Id,
-                NguonTin = "CrawlApproved",
-                TieuDe = sInfo.Title,
-                GiaRaoVnd = c.Price,
-                GiaHienThi = sInfo.PriceLabel,
-                DienTich = c.Area,
-                TenLoaiBds = sInfo.TypeName,
-                TenKhuVuc = sInfo.AreaName,
-                UrlTinGoc = sInfo.Url,
-                CoLinkMxh = true,
-                NgayDang = c.PublishedAt,
-                DoTuongDongPhanTram = sim.ScorePercent,
-                LyDoTuongDong = sim.Reasons
-            });
-        }
+        fbResults = fbResults
+            .OrderByDescending(x => x.DoTuongDongPhanTram ?? 0)
+            .ThenByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .Take(maxPerSource)
+            .ToList();
 
         return (tinResults, fbResults);
     }

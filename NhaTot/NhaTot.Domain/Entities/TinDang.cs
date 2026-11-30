@@ -41,6 +41,10 @@ public partial class TinDang
 
     public string? LyDoTuChoi { get; set; }
 
+    public bool ReceiveDemandNotifications { get; set; } = false;
+
+    public DateTime? ClosedAtUtc { get; set; }
+
     public virtual ICollection<BaoCaoTinDang> BaoCaoTinDangs { get; set; } = new List<BaoCaoTinDang>();
 
     public virtual ICollection<LichHen> LichHens { get; set; } = new List<LichHen>();

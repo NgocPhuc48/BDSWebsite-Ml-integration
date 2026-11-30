@@ -4,19 +4,36 @@
 <form asp-action="NhatKyXuLy" method="get" class="row g-2 mb-3">
     <div class="col-md-5"><label for="searchKeyword" class="form-label">Tìm bước xử lý hoặc nội dung</label><input id="searchKeyword" name="searchKeyword" value="@ViewBag.SearchKeyword" class="form-control" /></div>
     <div class="col-md-4"><label for="ketQua" class="form-label">Kết quả</label><select id="ketQua" name="ketQua" class="form-select">
-        @foreach (var status in new[] { "ALL", "SUCCESS", "PARTIAL", "APPROVED", "NEEDS_REVIEW", "REJECTED", "FAILED" })
+        @foreach (var status in new[] { "ALL", "SUCCESS", "PARTIAL", "USER_SHARED", "APPROVED", "NEEDS_REVIEW", "REJECTED", "FAILED", "ERROR" })
         { <option value="@status" selected="@(ViewBag.CurrentKetQua == status)">@(status == "ALL" ? "Tất cả" : status)</option> }
     </select></div>
     <div class="col-md-3 d-flex align-items-end"><button type="submit" class="btn btn-primary">Lọc nhật ký</button></div>
 </form>
-<p class="small text-muted">Hiển thị tối đa 250 bản ghi mới nhất theo bộ lọc.</p>
+<p class="small text-muted">Hiển thị tối đa 250 bản ghi mới nhất theo bộ lọc. Phân biệt rõ nguồn web công khai với bài chia sẻ từ MXH.</p>
 <div class="card table-responsive"><table class="table align-middle mb-0">
-    <thead><tr><th scope="col">Thời gian</th><th scope="col">Nguồn / Bài</th><th scope="col">Bước xử lý</th><th scope="col">Kết quả</th><th scope="col">Chi tiết</th></tr></thead>
+    <thead><tr><th scope="col">Thời gian</th><th scope="col">Xuất xứ / Bài</th><th scope="col">Bước xử lý</th><th scope="col">Kết quả</th><th scope="col">Chi tiết</th></tr></thead>
     <tbody>
     @foreach (var row in Model)
     {
         <tr><td class="text-nowrap">@row.ThoiDiem?.ToString("dd/MM/yyyy HH:mm:ss")</td>
-            <td>@row.MaDuLieuNavigation?.MaNguonNavigation?.TenNguon <a asp-action="Duyet" asp-route-id="@row.MaDuLieu">#@row.MaDuLieu</a></td>
+            <td>
+                @if (row.MaDuLieuNavigation?.MaNguonNavigation != null)
+                {
+                    <span class="badge bg-light text-dark border">@row.MaDuLieuNavigation.MaNguonNavigation.TenNguon</span>
+                }
+                else if (row.MaDuLieu.HasValue)
+                {
+                    <span class="badge bg-info-subtle text-info border">Bài do người dùng chia sẻ (MXH / USER_SHARED)</span>
+                }
+                else
+                {
+                    <span class="badge bg-warning-subtle text-warning border">Crawler Web</span>
+                }
+                @if (row.MaDuLieu.HasValue)
+                {
+                    <a asp-action="Duyet" asp-route-id="@row.MaDuLieu" class="ms-1">#@row.MaDuLieu</a>
+                }
+            </td>
             <td>@row.BuocXuLy</td><td>@row.KetQua</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">@row.ChiTiet</td></tr>
     }
     @if (!Model.Any()) { <tr><td colspan="5" class="text-center text-muted py-4">Chưa có nhật ký theo bộ lọc.</td></tr> }

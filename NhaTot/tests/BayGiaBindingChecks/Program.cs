@@ -29,7 +29,8 @@ foreach (var price in new[] { "1000000000", "0", "abc" })
     var values = new Dictionary<string, StringValues> {
         ["FormTao.MaLoaiBds"] = "1", ["FormTao.MaTinh"] = "1", ["FormTao.MaQuanHuyen"] = "2",
         ["FormTao.NganSachMaxVnd"] = price, ["FormTao.DienTichMin"] = "80",
-        ["FormTao.SoPhongNgu"] = "3", ["FormTao.PhapLy"] = "Sổ đỏ", ["FormTao.LoaiGiaoDich"] = "BAN"
+        ["FormTao.SoPhongNgu"] = "3", ["FormTao.PhapLy"] = "Sổ đỏ", ["FormTao.LoaiGiaoDich"] = "BAN",
+        ["FormTao.EmailNotificationsEnabled"] = "true"
     };
     var metadata = scope.ServiceProvider.GetRequiredService<IModelMetadataProvider>().GetMetadataForType(typeof(TaoMucTieuBayGiaViewModel));
     var binder = scope.ServiceProvider.GetRequiredService<IModelBinderFactory>().CreateBinder(new ModelBinderFactoryContext { Metadata = metadata, BindingInfo = binding, CacheToken = parameter });
@@ -40,7 +41,7 @@ foreach (var price in new[] { "1000000000", "0", "abc" })
     scope.ServiceProvider.GetRequiredService<IObjectModelValidator>().Validate(action, null, "FormTao", model);
     if (price == "1000000000")
     {
-        if (!action.ModelState.IsValid || model.NganSachMaxVnd != 1000000000m || model.DienTichMin != 80 || model.SoPhongNgu != 3 || model.PhapLy != "Sổ đỏ")
+        if (!action.ModelState.IsValid || model.NganSachMaxVnd != 1000000000m || model.DienTichMin != 80 || model.SoPhongNgu != 3 || model.PhapLy != "Sổ đỏ" || !model.EmailNotificationsEnabled)
             throw new Exception("Valid prefixed form lost values or failed validation");
     }
     else if (action.ModelState.IsValid) throw new Exception("Invalid price accepted");
@@ -134,8 +135,154 @@ if (File.Exists(chiTietViewPath) && File.Exists(bangMucTieuViewPath))
     var tableHtml = File.ReadAllText(bangMucTieuViewPath);
     if (!ctHtml.Contains("TinDangTuongDong", StringComparison.Ordinal) || !ctHtml.Contains("TinFacebookTuongDong", StringComparison.Ordinal))
         throw new Exception("ChiTiet.cshtml missing TinDangTuongDong or TinFacebookTuongDong sections.");
+    if (!ctHtml.Contains("ToggleEmail", StringComparison.Ordinal))
+        throw new Exception("ChiTiet.cshtml missing ToggleEmail action form.");
     if (!tableHtml.Contains("/BayGia/ChiTiet/", StringComparison.Ordinal))
         throw new Exception("_BangMucTieu.cshtml does not link to /BayGia/ChiTiet/.");
 }
 
 Console.WriteLine($"Passed BayGia ChiTiet functional tests: action verified, fbMatch={fbFiltered[0].Similarity.ScorePercent}% (>=80%), view links verified.");
+
+// --- M3 Extensions: Seller Demand Binding, Policy Strictness, 80.0% vs 79.9%, Auth Contracts & Static Guards ---
+if (new TaoMucTieuBayGiaViewModel().EmailNotificationsEnabled)
+    throw new Exception("TaoMucTieuBayGiaViewModel.EmailNotificationsEnabled must default to false.");
+if (new DangTinViewModel().ReceiveDemandNotifications)
+    throw new Exception("DangTinViewModel.ReceiveDemandNotifications must default to false.");
+
+foreach (var optInFlag in new[] { "true", "false" })
+{
+    using var scope = provider.CreateScope();
+    var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+    var action = new ActionContext(http, new RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
+    var formValues = new Dictionary<string, StringValues>
+    {
+        ["TieuDe"] = "Bán nhà Cửa Lò",
+        ["MoTa"] = "Nhà 2 tầng mặt đường",
+        ["GiaRaoVnd"] = "2800000000",
+        ["LoaiGiaoDich"] = "BAN",
+        ["MaLoaiBds"] = "1",
+        ["MaPhuongXa"] = "1",
+        ["DienTichDatM2"] = "120",
+        ["ReceiveDemandNotifications"] = optInFlag
+    };
+    var metadata = scope.ServiceProvider.GetRequiredService<IModelMetadataProvider>().GetMetadataForType(typeof(DangTinViewModel));
+    var binder = scope.ServiceProvider.GetRequiredService<IModelBinderFactory>().CreateBinder(new ModelBinderFactoryContext { Metadata = metadata });
+    var ctx = DefaultModelBindingContext.CreateBindingContext(action,
+        new FormValueProvider(BindingSource.Form, new FormCollection(formValues), CultureInfo.InvariantCulture), metadata, new BindingInfo(), "");
+    await binder.BindModelAsync(ctx);
+    var model = (DangTinViewModel)ctx.Result.Model!;
+    scope.ServiceProvider.GetRequiredService<IObjectModelValidator>().Validate(action, null, "", model);
+    if (!action.ModelState.IsValid || model.ReceiveDemandNotifications != bool.Parse(optInFlag))
+        throw new Exception($"DangTinViewModel binding failed for ReceiveDemandNotifications={optInFlag}");
+}
+
+// Strict budget & optional area policy
+if (NhaTot.Web.Services.CrawlSuggestionPolicy.Fits(1_050_000_000m, 100m, null, 1_000_000_000m, null))
+    throw new Exception("CrawlSuggestionPolicy.Fits must reject over-budget (1.05B > 1.0B).");
+if (!NhaTot.Web.Services.CrawlSuggestionPolicy.Fits(900_000_000m, null, null, 1_000_000_000m, null))
+    throw new Exception("CrawlSuggestionPolicy.Fits must allow null area when minimumArea is null.");
+if (NhaTot.Web.Services.CrawlSuggestionPolicy.Fits(900_000_000m, null, null, 1_000_000_000m, 80m))
+    throw new Exception("CrawlSuggestionPolicy.Fits must reject null area when minimumArea > 0.");
+if (NhaTot.Web.Services.CrawlSuggestionPolicy.Fits(900_000_000m, 100m, 1_200_000_000m, 1_000_000_000m, null))
+    throw new Exception("CrawlSuggestionPolicy.Fits must reject MinPrice > MaxPrice.");
+if (NhaTot.Web.Services.CrawlSuggestionPolicy.FitsRange(1_050_000_000m, 1_100_000_000m, null, null, 1_000_000_000m, null))
+    throw new Exception("CrawlSuggestionPolicy.FitsRange must enforce strict budget without 1.1x multiplier.");
+if (!NhaTot.Web.Services.CrawlSuggestionPolicy.FitsRange(900_000_000m, 1_000_000_000m, null, 800_000_000m, 1_000_000_000m, null))
+    throw new Exception("CrawlSuggestionPolicy.FitsRange must allow null area when minimumArea is null.");
+
+// Exact 80.0% vs 79.9% similarity boundary
+var boundaryDemand = new NhaTot.Web.Services.BayGiaDemandProfile(
+    "BAN", 9, "Đất nền", 1, 1, 1, null, 1_000_000_000m, 100m, null, null, 2, null);
+var cand80 = new NhaTot.Web.Services.BayGiaCandidate(
+    "TinDang", 901, "BAN", 9, "Đất nền", 1, 1, 1, 1_200_000_000m, 100m, null, null, 2, null, DateTime.UtcNow);
+var cand799 = cand80 with { Id = 902, Price = 1_201_000_000m };
+var score80 = NhaTot.Web.Services.BayGiaRecommendationEngine.CalculateSimilarity(boundaryDemand, cand80).ScorePercent;
+var score799 = NhaTot.Web.Services.BayGiaRecommendationEngine.CalculateSimilarity(boundaryDemand, cand799).ScorePercent;
+if (score80 != 80.0 || score799 != 79.9)
+    throw new Exception($"Boundary scores unexpected: score80={score80}, score799={score799}");
+var boundaryFiltered = NhaTot.Web.Services.BayGiaRecommendationEngine.FilterRecommendations(boundaryDemand, new[] { cand799, cand80 });
+if (boundaryFiltered.Count != 1 || boundaryFiltered[0].Candidate.Id != 901)
+    throw new Exception("FilterRecommendations failed exact 80.0% vs 79.9% boundary check.");
+
+// Controller & Auth contract checks
+void AssertAction(Type ctrl, string methodName, Type httpAttr, bool requireAuthorize, bool requireAntiForgery)
+{
+    var m = ctrl.GetMethod(methodName) ?? throw new Exception($"{ctrl.Name}.{methodName} missing");
+    if (!m.GetCustomAttributes(httpAttr, false).Any())
+        throw new Exception($"{ctrl.Name}.{methodName} missing [{httpAttr.Name}]");
+    if (requireAuthorize && !m.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Any()
+        && !ctrl.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Any())
+        throw new Exception($"{ctrl.Name}.{methodName} missing [Authorize]");
+    if (requireAntiForgery && !m.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).Any())
+        throw new Exception($"{ctrl.Name}.{methodName} missing [ValidateAntiForgeryToken]");
+}
+
+AssertAction(typeof(BayGiaController), nameof(BayGiaController.ToggleEmail), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(BayGiaController), nameof(BayGiaController.HuyMucTieu), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(TinDangController), nameof(TinDangController.ToggleReceiveDemand), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(TinDangController), nameof(TinDangController.CloseListing), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(TinDangController), nameof(TinDangController.NhuCau), typeof(HttpGetAttribute), true, false);
+
+var kiemDuyetCtor = typeof(NhaTot.Web.Areas.Admin.Controllers.KiemDuyetTinController).GetConstructors().FirstOrDefault()
+    ?? throw new Exception("KiemDuyetTinController constructor missing");
+if (!kiemDuyetCtor.GetParameters().Any(p => p.ParameterType == typeof(NhaTot.Web.Services.Contracts.IMatchingNotificationService)))
+    throw new Exception("KiemDuyetTinController must inject IMatchingNotificationService");
+
+// Static regression & hygiene guards (when run from repo root)
+var webRoot = Path.Combine(Directory.GetCurrentDirectory(), "NhaTot.Web");
+if (Directory.Exists(webRoot))
+{
+    var forbiddenPatterns = new[] { "0988888888", "0945112233", "https://facebook.com" };
+    var m3Paths = new[]
+    {
+        Path.Combine(webRoot, "Services", "CrawlSuggestionService.cs"),
+        Path.Combine(webRoot, "Services", "MatchingNotificationService.cs"),
+        Path.Combine(webRoot, "Controllers", "BayGiaController.cs"),
+        Path.Combine(webRoot, "Areas", "Admin", "Controllers", "BayGiaController.cs"),
+        Path.Combine(webRoot, "Controllers", "TinDangController.cs"),
+        Path.Combine(webRoot, "Views", "BayGia", "ChiTiet.cshtml"),
+        Path.Combine(webRoot, "Views", "BayGia", "_GoiYMxh.cshtml"),
+        Path.Combine(webRoot, "Views", "BayGia", "_BangMucTieu.cshtml"),
+        Path.Combine(webRoot, "Views", "BayGia", "Index.cshtml"),
+        Path.Combine(webRoot, "Views", "TinDang", "DangTin.cshtml"),
+        Path.Combine(webRoot, "Views", "TinDang", "NhuCau.cshtml"),
+        Path.Combine(webRoot, "Views", "NguoiDung", "QuanLyTin.cshtml")
+    };
+    foreach (var path in m3Paths)
+    {
+        if (!File.Exists(path)) throw new Exception($"Expected M3 file missing: {path}");
+        var content = File.ReadAllText(path);
+        foreach (var bad in forbiddenPatterns)
+        {
+            if (content.Contains(bad, StringComparison.OrdinalIgnoreCase))
+                throw new Exception($"Forbidden placeholder '{bad}' found in {path}");
+        }
+    }
+
+    var suggestionCs = File.ReadAllText(Path.Combine(webRoot, "Services", "CrawlSuggestionService.cs"));
+    var adminBayGiaCs = File.ReadAllText(Path.Combine(webRoot, "Areas", "Admin", "Controllers", "BayGiaController.cs"));
+    var publicBayGiaCs = File.ReadAllText(Path.Combine(webRoot, "Controllers", "BayGiaController.cs"));
+    foreach (var bad in new[] { ".Take(300)", ".Take(500)", "DuLieuGocJson == null", "Bài rao từ Facebook" })
+    {
+        if (suggestionCs.Contains(bad, StringComparison.Ordinal) || adminBayGiaCs.Contains(bad, StringComparison.Ordinal))
+            throw new Exception($"Legacy matching bug pattern '{bad}' detected");
+    }
+    if (publicBayGiaCs.Contains(".Take(50)", StringComparison.Ordinal))
+        throw new Exception("BayGiaController still contains .Take(50) cap");
+    if (adminBayGiaCs.Contains("LeadKhachHangNhuCaus", StringComparison.Ordinal))
+        throw new Exception("Admin BayGiaController must not mix LeadKhachHangNhuCaus into supply match counts");
+
+    var dangTinCshtml = File.ReadAllText(Path.Combine(webRoot, "Views", "TinDang", "DangTin.cshtml"));
+    var quanLyTinCshtml = File.ReadAllText(Path.Combine(webRoot, "Views", "NguoiDung", "QuanLyTin.cshtml"));
+    var nhuCauCshtml = File.ReadAllText(Path.Combine(webRoot, "Views", "TinDang", "NhuCau.cshtml"));
+    if (!dangTinCshtml.Contains("ReceiveDemandNotifications", StringComparison.Ordinal))
+        throw new Exception("DangTin.cshtml missing ReceiveDemandNotifications");
+    if (!quanLyTinCshtml.Contains("ToggleReceiveDemand", StringComparison.Ordinal)
+        || !quanLyTinCshtml.Contains("CloseListing", StringComparison.Ordinal)
+        || !quanLyTinCshtml.Contains("/TinDang/NhuCau/", StringComparison.Ordinal))
+        throw new Exception("QuanLyTin.cshtml missing seller demand/close controls");
+    if (!nhuCauCshtml.Contains("AllowContactShare", StringComparison.Ordinal))
+        throw new Exception("NhuCau.cshtml missing AllowContactShare handling");
+}
+
+Console.WriteLine("Passed M3 binding, policy strictness, 80.0%/79.9% boundary, controller auth contracts, and static regression guards.");

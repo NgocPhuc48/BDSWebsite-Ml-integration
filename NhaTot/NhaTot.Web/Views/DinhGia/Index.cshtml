@@ -1,9 +1,12 @@
 @model NhaTot.Web.Models.DinhGiaInputModel
 @using NhaTot.Domain.Entities
+@using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Định giá AI & Dự báo xu hướng giá BĐS";
     var activeModel = ViewBag.ActiveModel as PhienBanMoHinh;
     var activeEval = ViewBag.ActiveEval as KetQuaDanhGiaMoHinh;
+    var planStatus = ViewBag.PlanStatus as UserPlanStatusDto;
+    var lichSu = ViewBag.LichSuDinhGia as List<LichSuDinhGia>;
 }
 
 <style>
@@ -110,6 +113,34 @@
                         <a href="/Admin/MlOps" class="btn btn-sm btn-outline-primary rounded-pill fw-semibold">
                             <i class="bi bi-sliders me-1"></i>Quản lý MLOps
                         </a>
+                    }
+                </div>
+
+                <!-- Subscription Quota Strip -->
+                <div class="px-4 px-md-5 py-2 bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                    @if (planStatus != null)
+                    {
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="badge @(planStatus.IsPro ? "bg-primary" : "bg-secondary") rounded-pill px-2 py-1">@planStatus.PlanName</span>
+                            <span class="text-secondary" id="aiQuotaText">
+                                Còn <strong>@planStatus.AiRemaining/@planStatus.AiLimitPerMonth</strong> lượt định giá AI trong tháng
+                            </span>
+                            @if (!planStatus.CanViewFullAnalytics)
+                            {
+                                <span class="text-muted">· Bản Free ẩn <code>DoTinCay</code>, <code>CanhBao</code> chi tiết &amp; lịch sử</span>
+                            }
+                        </div>
+                        <a href="/GoiDichVu" class="btn btn-sm @(planStatus.IsPro ? "btn-outline-primary" : "btn-primary") rounded-pill fw-semibold">
+                            <i class="bi bi-stars me-1"></i>@(planStatus.IsPro ? "Quản lý gói Pro" : "Nâng cấp Pro (40 lượt/tháng)")
+                        </a>
+                    }
+                    else
+                    {
+                        <span class="text-muted">Gói Free tặng <strong>1 lượt</strong> Định giá AI/tháng sau khi đăng nhập.</span>
+                        <div class="d-flex gap-2">
+                            <a href="/TaiKhoan/DangNhap?returnUrl=/DinhGia" class="btn btn-sm btn-outline-primary rounded-pill fw-semibold">Đăng nhập</a>
+                            <a href="/GoiDichVu" class="btn btn-sm btn-primary rounded-pill fw-semibold">Xem gói Free / Pro</a>
+                        </div>
                     }
                 </div>
 
@@ -261,8 +292,11 @@
                             </div>
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <span id="badgeDoTinCay" class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2 fw-semibold d-none">
-                                    Độ phù hợp test: <strong id="txtConfidencePct">—</strong>
+                                    Độ tin cậy: <strong id="txtConfidencePct">—</strong>
                                 </span>
+                                <a id="badgeDoTinCayLocked" href="/GoiDichVu" class="badge bg-warning-subtle text-dark border border-warning-subtle px-3 py-2 fw-semibold text-decoration-none d-none">
+                                    <i class="bi bi-lock-fill me-1"></i>Mở khóa Độ tin cậy &amp; Cảnh báo với Pro
+                                </a>
                                 <span class="badge bg-success-subtle text-success border border-success px-3 py-2 fw-semibold">
                                     <i class="bi bi-cpu me-1"></i>Nguồn: <strong id="txtDoTinCai">—</strong>
                                 </span>
@@ -325,6 +359,59 @@
                             </div>
                         </div>
                     </div>
+
+                    @if (planStatus?.CanViewFullAnalytics == true)
+                    {
+                        <div class="mt-4 pt-4 border-top">
+                            <h5 class="fw-bold text-dark mb-3">
+                                <i class="bi bi-clock-history text-primary me-2"></i>Lịch sử định giá gần đây (Pro)
+                            </h5>
+                            @if (lichSu != null && lichSu.Count > 0)
+                            {
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-hover align-middle mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>Thời gian</th>
+                                                <th>Loại BĐS</th>
+                                                <th>Phường/Xã</th>
+                                                <th class="text-end">Diện tích</th>
+                                                <th class="text-end">Giá dự đoán</th>
+                                                <th class="text-end">Độ tin cậy</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var ls in lichSu)
+                                            {
+                                                <tr>
+                                                    <td class="small text-muted">@ls.ThoiGianDinhGia?.ToString("dd/MM/yyyy HH:mm")</td>
+                                                    <td class="fw-semibold">@(ls.MaLoaiBdsNavigation?.TenLoaiBds ?? "—")</td>
+                                                    <td>@(ls.MaPhuongXaNavigation?.TenPhuongXa ?? "—")</td>
+                                                    <td class="text-end">@(ls.DienTich?.ToString("N0") ?? "—") m²</td>
+                                                    <td class="text-end fw-bold text-danger">@((ls.GiaDuDoanVnd ?? 0).ToString("N0")) đ</td>
+                                                    <td class="text-end">@(ls.DoTinCay.HasValue ? $"{ls.DoTinCay.Value:0.#}%" : "—")</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="text-muted small mb-0">Bạn chưa có lịch sử định giá nào.</p>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="mt-4 p-3 rounded-4 bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="small text-secondary">
+                                <i class="bi bi-lock-fill text-warning me-1"></i>
+                                <strong>Lịch sử định giá, DoTinCay &amp; CanhBao chi tiết</strong> chỉ mở cho gói <strong>Pro (100.000đ/tháng)</strong>.
+                            </div>
+                            <a href="/GoiDichVu" class="btn btn-sm btn-primary rounded-pill fw-semibold">Nâng cấp Pro</a>
+                        </div>
+                    }
                 </div>
             </div>
         </div>
@@ -486,10 +573,31 @@
 
                 const data = await res.json();
 
+                msgEl.innerHTML = '';
                 msgEl.textContent = data.message || '';
+                if (!data.success && data.requireLogin) {
+                    const link = document.createElement('a');
+                    link.href = '/TaiKhoan/DangNhap?returnUrl=/DinhGia';
+                    link.className = 'btn btn-sm btn-primary rounded-pill ms-2';
+                    link.textContent = 'Đăng nhập ngay';
+                    msgEl.appendChild(link);
+                } else if (!data.success && data.requireUpgrade) {
+                    const link = document.createElement('a');
+                    link.href = data.upgradeUrl || '/GoiDichVu';
+                    link.className = 'btn btn-sm btn-primary rounded-pill ms-2';
+                    link.textContent = 'Nâng cấp Pro';
+                    msgEl.appendChild(link);
+                }
                 msgEl.className = 'alert mt-4 rounded-3 ' + (data.success ? 'alert-info' : 'alert-warning');
 
                 if (!data.success) return;
+
+                if (data.aiRemaining != null && data.aiLimit != null) {
+                    const quotaEl = document.getElementById('aiQuotaText');
+                    if (quotaEl) {
+                        quotaEl.innerHTML = `Còn <strong>${data.aiRemaining}/${data.aiLimit}</strong> lượt định giá AI trong tháng`;
+                    }
+                }
 
                 ketQuaBox.classList.remove('d-none');
                 document.getElementById('txtGiaDuDoanShort').innerText = formatShortVnd(data.giaDuDoanVnd);
@@ -502,11 +610,14 @@
                 document.getElementById('txtDoTinCai').innerText = data.tenMoHinh || 'Chưa có mô hình';
 
                 const badgeConf = document.getElementById('badgeDoTinCay');
-                if (data.doTinCayPhanTram != null) {
+                const badgeLocked = document.getElementById('badgeDoTinCayLocked');
+                if (data.isPro && data.doTinCayPhanTram != null) {
                     document.getElementById('txtConfidencePct').innerText = data.doTinCayPhanTram + '%';
                     badgeConf.classList.remove('d-none');
+                    badgeLocked?.classList.add('d-none');
                 } else {
                     badgeConf.classList.add('d-none');
+                    if (badgeLocked) badgeLocked.classList.toggle('d-none', !!data.isPro);
                 }
 
                 const hasForecast = Array.isArray(data.danhSachDuBao6Thang) && data.danhSachDuBao6Thang.length > 0;

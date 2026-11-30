@@ -29,6 +29,7 @@ namespace NhaTot.Web.Areas.Admin.Controllers
                 .Include(m => m.MaLoaiBdsNavigation)
                 .Include(m => m.MaQuanHuyenNavigation)
                 .Include(m => m.MaPhuongXaNavigation)
+                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
                 .AsQueryable();
 
             if (!string.IsNullOrEmpty(trangThai) && trangThai != "ALL")
@@ -63,7 +64,10 @@ namespace NhaTot.Web.Areas.Admin.Controllers
                 }
 
                 // Đếm số lượng tin khớp hiện có
-                int soTinKhop = await DemSoTinKhopAsync(m.MaQuanHuyen, m.MaPhuongXa, m.MaLoaiBds, m.LoaiGiaoDich, m.GiaMongMuonVnd);
+                var resolvedProvinceId = m.MaTinh
+                    ?? m.MaQuanHuyenNavigation?.MaTinh
+                    ?? m.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+                int soTinKhop = await DemSoTinKhopAsync(resolvedProvinceId, m.MaQuanHuyen, m.MaPhuongXa, m.MaLoaiBds, m.LoaiGiaoDich, m.GiaMongMuonVnd);
 
                 items.Add(new AdminMucTieuItemDto
                 {
@@ -111,6 +115,9 @@ namespace NhaTot.Web.Areas.Admin.Controllers
 
             // Tìm các mục tiêu đang theo dõi mà đã quá NgayHetHan
             var targetsQuaHan = await _context.MucTieuTheoDoiGias
+                .Include(m => m.MaQuanHuyenNavigation)
+                .Include(m => m.MaPhuongXaNavigation)
+                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
                 .Where(m => (m.TrangThai == "DANG_THEO_DOI" || m.TrangThai == "ACTIVE") && m.NgayHetHan.HasValue && m.NgayHetHan.Value <= now)
                 .ToListAsync();
 
@@ -126,7 +133,10 @@ namespace NhaTot.Web.Areas.Admin.Controllers
 
             foreach (var m in targetsQuaHan)
             {
-                int soTinKhop = await DemSoTinKhopAsync(m.MaQuanHuyen, m.MaPhuongXa, m.MaLoaiBds, m.LoaiGiaoDich, m.GiaMongMuonVnd);
+                var resolvedProvinceId = m.MaTinh
+                    ?? m.MaQuanHuyenNavigation?.MaTinh
+                    ?? m.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+                int soTinKhop = await DemSoTinKhopAsync(resolvedProvinceId, m.MaQuanHuyen, m.MaPhuongXa, m.MaLoaiBds, m.LoaiGiaoDich, m.GiaMongMuonVnd);
 
                 if (soTinKhop == 0)
                 {
@@ -182,16 +192,21 @@ namespace NhaTot.Web.Areas.Admin.Controllers
             return RedirectToAction("Index");
         }
 
-        // Đếm số lượng tin khớp (TinDang + LeadMXH)
-        private async Task<int> DemSoTinKhopAsync(int? maQuanHuyen, int? maPhuongXa, int? maLoaiBds, string? loaiGiaoDich, decimal? maxGia)
+        // Đếm số lượng tin khớp nguồn cung (TinDang đã duyệt + DuLieuThuThap OFFER đã duyệt)
+        private async Task<int> DemSoTinKhopAsync(int? maTinh, int? maQuanHuyen, int? maPhuongXa, int? maLoaiBds, string? loaiGiaoDich, decimal? maxGia)
         {
-            decimal? nguongGia = maxGia.HasValue && maxGia.Value > 0 ? maxGia.Value * 1.1m : null;
+            var now = DateTime.Now;
+            decimal? nguongGia = maxGia.HasValue && maxGia.Value > 0 ? maxGia.Value : null;
 
-            // 1. TinDang
+            // 1. TinDang đã duyệt, chưa đóng, còn hạn
             var tinDangQuery = _context.TinDangs
+                .AsNoTracking()
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.MaPhuongXaNavigation)
-                .Where(t => t.TrangThai == "APPROVED");
+                        .ThenInclude(p => p!.MaQuanHuyenNavigation)
+                .Where(t => t.TrangThai == "APPROVED"
+                    && t.ClosedAtUtc == null
+                    && (!t.NgayHetHan.HasValue || t.NgayHetHan > now));
 
             if (!string.IsNullOrEmpty(loaiGiaoDich))
                 tinDangQuery = tinDangQuery.Where(t => t.LoaiGiaoDich == loaiGiaoDich);
@@ -203,54 +218,71 @@ namespace NhaTot.Web.Areas.Admin.Controllers
                 tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaPhuongXa == maPhuongXa);
             else if (maQuanHuyen.HasValue && maQuanHuyen > 0)
                 tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaPhuongXaNavigation != null && t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyen == maQuanHuyen);
+            else if (maTinh.HasValue && maTinh > 0)
+                tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null
+                    && t.MaBdsNavigation.MaPhuongXaNavigation != null
+                    && t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation != null
+                    && t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation.MaTinh == maTinh);
 
             if (nguongGia.HasValue)
             {
-                tinDangQuery = tinDangQuery.Where(t => !t.GiaRaoVnd.HasValue || t.GiaRaoVnd <= 0 || t.GiaRaoVnd <= nguongGia.Value);
+                tinDangQuery = tinDangQuery.Where(t => t.GiaRaoVnd.HasValue && t.GiaRaoVnd.Value > 0 && t.GiaRaoVnd <= nguongGia.Value);
             }
 
             int countTinDang = await tinDangQuery.CountAsync();
 
-            // 2. LeadMXH
-            var leadQuery = _context.LeadKhachHangNhuCaus
-                .Include(l => l.MaDuLieuNavigation)
-                .Include(l => l.MaPhuongXaNavigation)
-                .Where(l => l.MaDuLieuNavigation == null || l.MaDuLieuNavigation.DuLieuGocJson == null)
-                .AsQueryable();
+            // 2. DuLieuThuThap OFFER đã duyệt (bao gồm cả bản ghi có DuLieuGocJson != null)
+            string? provinceName = maTinh is > 0
+                ? await _context.TinhThanhs.AsNoTracking().Where(t => t.MaTinh == maTinh).Select(t => t.TenTinh).FirstOrDefaultAsync()
+                : null;
+
+            var crawlQuery = from post in _context.DuLieuThuThaps.AsNoTracking()
+                             join w in _context.PhuongXas on post.MaPhuongXaDaDuyet equals w.MaPhuongXa into wardGroup
+                             from ward in wardGroup.DefaultIfEmpty()
+                             where post.TrangThaiXuLy == "APPROVED" && post.LoaiNoiDungDaDuyet == "OFFER"
+                             select new
+                             {
+                                 post.GiaRaoVnd,
+                                 post.GiaMinVnd,
+                                 post.GiaMaxVnd,
+                                 post.DienTich,
+                                 post.MaLoaiBdsDaDuyet,
+                                 post.LoaiGiaoDichDaDuyet,
+                                 post.MaPhuongXaDaDuyet,
+                                 post.TinhNguon,
+                                 DistrictId = ward != null ? ward.MaQuanHuyen : (int?)null,
+                                 ProvinceId = ward != null && ward.MaQuanHuyenNavigation != null ? ward.MaQuanHuyenNavigation.MaTinh : (int?)null
+                             };
 
             if (!string.IsNullOrEmpty(loaiGiaoDich))
-                leadQuery = leadQuery.Where(l => l.LoaiGiaoDich == loaiGiaoDich || l.LoaiGiaoDich == null);
+                crawlQuery = crawlQuery.Where(x => x.LoaiGiaoDichDaDuyet == loaiGiaoDich);
+
+            if (maLoaiBds.HasValue && maLoaiBds > 0)
+                crawlQuery = crawlQuery.Where(x => x.MaLoaiBdsDaDuyet == maLoaiBds);
 
             if (maPhuongXa.HasValue && maPhuongXa > 0)
-                leadQuery = leadQuery.Where(l => l.MaPhuongXa == maPhuongXa);
+                crawlQuery = crawlQuery.Where(x => x.MaPhuongXaDaDuyet == maPhuongXa);
             else if (maQuanHuyen.HasValue && maQuanHuyen > 0)
-                leadQuery = leadQuery.Where(l => l.MaPhuongXaNavigation != null && l.MaPhuongXaNavigation.MaQuanHuyen == maQuanHuyen);
+                crawlQuery = crawlQuery.Where(x => x.DistrictId == maQuanHuyen);
+            else if (maTinh.HasValue && maTinh > 0)
+                crawlQuery = crawlQuery.Where(x => x.ProvinceId == maTinh || (x.MaPhuongXaDaDuyet == null && x.TinhNguon != null));
 
-            int countLead;
-            if (nguongGia.HasValue)
+            var crawlRows = await crawlQuery.ToListAsync();
+            int countCrawl = crawlRows.Count(x =>
             {
-                var leadPrices = await leadQuery
-                    .Select(l => new
-                    {
-                        GiaRao = l.MaDuLieuNavigation != null ? l.MaDuLieuNavigation.GiaRaoVnd : null,
-                        GiaMin = l.MaDuLieuNavigation != null ? l.MaDuLieuNavigation.GiaMinVnd : null
-                    })
-                    .ToListAsync();
-
-                countLead = leadPrices.Count(x =>
+                if (maPhuongXa is null or <= 0 && maQuanHuyen is null or <= 0 && maTinh is > 0 && x.ProvinceId == null
+                    && !NhaTot.Web.Services.CrawlSuggestionService.ProvinceMatches(provinceName, x.TinhNguon))
                 {
-                    var parsed = NhaTot.Web.Services.RealEstateTextExtractor.TryParseGiaRaoVnd(x.GiaRao);
-                    return (!parsed.HasValue && !x.GiaMin.HasValue)
-                        || (parsed.HasValue && parsed.Value <= nguongGia.Value)
-                        || (!parsed.HasValue && x.GiaMin <= nguongGia.Value);
-                });
-            }
-            else
-            {
-                countLead = await leadQuery.CountAsync();
-            }
+                    return false;
+                }
 
-            return countTinDang + countLead;
+                var parsed = NhaTot.Web.Services.RealEstateTextExtractor.TryParseGiaRaoVnd(x.GiaRaoVnd);
+                var effMin = parsed ?? x.GiaMinVnd;
+                var effMax = parsed ?? x.GiaMaxVnd;
+                return NhaTot.Web.Services.CrawlSuggestionPolicy.FitsRange(effMin, effMax, x.DienTich, null, nguongGia, null);
+            });
+
+            return countTinDang + countCrawl;
         }
     }
 }

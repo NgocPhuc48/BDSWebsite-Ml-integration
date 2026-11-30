@@ -3,6 +3,7 @@
 @{
     ViewData["Title"] = "Bẫy Giá Bất Động Sản - Săn tin hời & Gợi ý tương đồng";
     bool showCreateForm = !Model.DanhSachMucTieu.Any() || TempData["ErrorMessage"] != null;
+    var planStatus = ViewBag.PlanStatus as UserPlanStatusDto;
 }
 
 <style>
@@ -73,6 +74,18 @@
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
+            @if (planStatus != null)
+            {
+                <a href="/GoiDichVu" class="text-decoration-none d-inline-flex align-items-center px-3 py-2 bg-light border rounded-pill" title="Giới hạn mục tiêu Bẫy giá theo gói">
+                    <span class="badge @(planStatus.IsPro ? "bg-primary" : "bg-secondary") rounded-pill me-2">@planStatus.PlanCode</span>
+                    <span class="small text-dark fw-semibold">@planStatus.ActiveBayGiaCount / @planStatus.MaxActiveBayGia mục tiêu</span>
+                    @if (!planStatus.IsPro)
+                    {
+                        <span class="ms-2 small fw-semibold text-primary">Nâng cấp Pro</span>
+                    }
+                </a>
+            }
+
             <div class="d-inline-flex align-items-center px-3 py-2 bg-light border rounded-pill">
                 <i class="bi bi-wallet2 text-warning me-2"></i>
                 <span class="small text-muted me-1">Ví:</span>
@@ -95,6 +108,14 @@
     {
         <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm" role="alert">
             <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+
+    @if (TempData["CrawlQueued"] as bool? == true)
+    {
+        <div class="alert alert-info alert-dismissible fade show rounded-3 shadow-sm" role="status">
+            <i class="bi bi-arrow-repeat me-2"></i>Đang tự động quét thêm nguồn ngoài cho mục tiêu bạn vừa tạo.
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     }
@@ -182,6 +203,15 @@
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold text-secondary">Giá trần tối đa mong muốn (VNĐ) <span class="text-danger">*</span></label>
                         <input asp-for="FormTao.NganSachMaxVnd" type="number" step="1000000" class="form-control baygia-input fw-semibold text-danger" placeholder="VD: 2500000000" required />
+                    </div>
+
+                    <div class="col-12">
+                        <div class="form-check form-switch mt-1">
+                            <input asp-for="FormTao.EmailNotificationsEnabled" class="form-check-input" />
+                            <label asp-for="FormTao.EmailNotificationsEnabled" class="form-check-label small fw-semibold text-dark">
+                                Nhận email tự động khi có tin bán phù hợp mới (hoặc sau khi nguồn ngoài được duyệt)
+                            </label>
+                        </div>
                     </div>
                 </div>
 

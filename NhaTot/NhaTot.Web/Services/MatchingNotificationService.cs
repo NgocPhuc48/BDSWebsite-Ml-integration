@@ -1,0 +1,400 @@
+using System.Data;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using NhaTot.Domain.Entities;
+using NhaTot.Web.Models;
+using NhaTot.Web.Services.Contracts;
+
+namespace NhaTot.Web.Services;
+
+public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggestionService suggestions,
+    ICrawlJobQueueService queue, IEmailOutboxService outbox, IConfiguration configuration) : IMatchingNotificationService
+{
+    public Task<BuyerMatchEvaluationResult> EvaluateNewBuyerTargetAsync(long targetId, CancellationToken ct = default) =>
+        EvaluateAsync(targetId, true, ct);
+
+    private async Task<BayGiaDemandProfile?> BuildDemandProfileAsync(MucTieuTheoDoiGia target, string? typeName, CancellationToken ct)
+    {
+        if (target.MaNguoiDung is not long user || target.MaLoaiBds is not int type)
+            return null;
+
+        var targetCreated = target.NgayTao ?? DateTime.Now;
+        var detailCandidates = await db.NhuCauTimKiems.AsNoTracking()
+            .Where(n => n.MaNguoiDung == user &&
+                        n.MaLoaiBds == type &&
+                        (n.LoaiGiaoDich == null || n.LoaiGiaoDich == target.LoaiGiaoDich) &&
+                        (n.MaPhuongXa == target.MaPhuongXa || (!n.MaPhuongXa.HasValue && !target.MaPhuongXa.HasValue)))
+            .ToListAsync(ct);
+
+        var detail = detailCandidates
+            .OrderBy(n => Math.Abs(((n.NgayTao ?? targetCreated) - targetCreated).TotalSeconds))
+            .ThenByDescending(n => n.MaNhuCau)
+            .FirstOrDefault();
+
+        TieuChiBayGiaDetailDto? criteria = null;
+        if (!string.IsNullOrWhiteSpace(detail?.TieuChiThem))
+        {
+            try
+            {
+                criteria = JsonSerializer.Deserialize<TieuChiBayGiaDetailDto>(
+                    detail.TieuChiThem,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch { }
+        }
+
+        return new BayGiaDemandProfile(
+            target.LoaiGiaoDich ?? "BAN",
+            type,
+            typeName,
+            target.MaTinh,
+            target.MaQuanHuyen,
+            target.MaPhuongXa,
+            detail?.NganSachMinVnd,
+            target.GiaMongMuonVnd,
+            detail?.DienTichMin ?? criteria?.DienTichMin,
+            criteria?.Huong,
+            criteria?.PhapLy,
+            criteria?.SoPhongNgu,
+            criteria?.MatTienMinM);
+    }
+
+    private async Task<BuyerMatchEvaluationResult> EvaluateAsync(long id, bool queueIfEmpty, CancellationToken ct)
+    {
+        var target = await db.MucTieuTheoDoiGias.AsNoTracking().FirstOrDefaultAsync(t => t.MaMucTieu == id, ct);
+        if (target?.MaNguoiDung is not long user || target.MaLoaiBds is not int type ||
+            target.TrangThai != "DANG_THEO_DOI" || (target.NgayHetHan.HasValue && target.NgayHetHan <= DateTime.Now))
+            return new(id, 0, 0, false, null, "Mục tiêu không hoạt động.");
+
+        var typeName = await db.LoaiBds.AsNoTracking()
+            .Where(l => l.MaLoaiBds == type)
+            .Select(l => l.TenLoaiBds)
+            .FirstOrDefaultAsync(ct);
+
+        var demand = await BuildDemandProfileAsync(target, typeName, ct);
+        if (demand == null)
+            return new(id, 0, 0, false, null, "Mục tiêu không hoạt động.");
+
+        var hits = await suggestions.FindRecommendedBySourceAsync(demand, maxPerSource: int.MaxValue);
+        var count = 0;
+        var sent = 0;
+        foreach (var hit in hits.SystemListings.Concat(hits.FacebookPosts))
+        {
+            count++;
+            var internalListing = hit.NguonTin == "TinDang";
+            var match = new MatchResult {
+                DedupeKey = $"buyer:{user}:{id}:{hit.NguonTin}:{hit.Id}", TargetId = id,
+                RecipientUserId = user, RecipientType = "BUYER", ListingId = internalListing ? hit.Id : null,
+                SourceDataId = internalListing ? null : hit.Id, SimilarityScore = (decimal)(hit.DoTuongDongPhanTram ?? 0),
+                MatchedPriceVnd = hit.GiaRaoVnd, MatchReasons = string.Join(", ", hit.LyDoTuongDong ?? []),
+                SourceUrl = hit.UrlTinGoc, TargetUrl = $"/BayGia/ChiTiet/{id}",
+                SourceReceivedAtUtc = hit.SourceReceivedAtUtc ?? DateTime.UtcNow,
+                ApprovedAtUtc = hit.ApprovedAtUtc ?? DateTime.UtcNow,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            if (await SaveAsync(match, target.EmailNotificationsEnabled, hit.TieuDe ?? "Tin phù hợp", ct)) sent++;
+        }
+        if (count == 0 && queueIfEmpty)
+        {
+            var job = await queue.EnqueueOnDemandAsync(target.MaTinh, target.MaPhuongXa, type, demand.TransactionType, user, id, ct);
+            return new(id, 0, 0, true, job.JobId, job.Message);
+        }
+        return new(id, count, sent, false, null, $"Tìm thấy {count} tin phù hợp.");
+    }
+
+    public async Task OnCrawlDataApprovedAsync(long rawDataId, CancellationToken ct = default)
+    {
+        var post = await db.DuLieuThuThaps.AsNoTracking().FirstOrDefaultAsync(x => x.MaDuLieu == rawDataId, ct);
+        if (post?.TrangThaiXuLy != "APPROVED" || post.LoaiNoiDungDaDuyet != "OFFER" || post.MaLoaiBdsDaDuyet is not int typeId)
+            return;
+
+        var tx = string.IsNullOrWhiteSpace(post.LoaiGiaoDichDaDuyet) ? "BAN" : post.LoaiGiaoDichDaDuyet.Trim();
+        var typeName = await db.LoaiBds.AsNoTracking()
+            .Where(l => l.MaLoaiBds == typeId)
+            .Select(l => l.TenLoaiBds)
+            .FirstOrDefaultAsync(ct);
+
+        int? wardId = post.MaPhuongXaDaDuyet;
+        int? districtId = null;
+        int? provinceId = null;
+        string? wardName = null;
+        string? districtName = null;
+
+        if (wardId is > 0)
+        {
+            var wardInfo = await db.PhuongXas.AsNoTracking()
+                .Where(w => w.MaPhuongXa == wardId.Value)
+                .Select(w => new
+                {
+                    w.TenPhuongXa,
+                    w.MaQuanHuyen,
+                    DistrictName = w.MaQuanHuyenNavigation != null ? w.MaQuanHuyenNavigation.TenQuanHuyen : null,
+                    ProvinceId = w.MaQuanHuyenNavigation != null ? w.MaQuanHuyenNavigation.MaTinh : null
+                })
+                .FirstOrDefaultAsync(ct);
+            if (wardInfo != null)
+            {
+                wardName = wardInfo.TenPhuongXa;
+                districtId = wardInfo.MaQuanHuyen;
+                districtName = wardInfo.DistrictName;
+                provinceId = wardInfo.ProvinceId;
+            }
+        }
+
+        var provinceMap = await db.TinhThanhs.AsNoTracking()
+            .Where(t => t.TenTinh != null)
+            .ToDictionaryAsync(t => t.MaTinh, t => t.TenTinh!, ct);
+
+        if (!provinceId.HasValue && !string.IsNullOrWhiteSpace(post.TinhNguon))
+        {
+            provinceId = provinceMap.FirstOrDefault(kv => CrawlSuggestionService.ProvinceMatches(kv.Value, post.TinhNguon)).Key;
+            if (provinceId == 0) provinceId = null;
+        }
+
+        var now = DateTime.Now;
+        var targets = await db.MucTieuTheoDoiGias.AsNoTracking()
+            .Where(t => t.TrangThai == "DANG_THEO_DOI"
+                && (!t.NgayHetHan.HasValue || t.NgayHetHan > now)
+                && t.MaNguoiDung != null
+                && t.MaLoaiBds == typeId
+                && (t.LoaiGiaoDich ?? "BAN") == tx)
+            .ToListAsync(ct);
+
+        foreach (var target in targets)
+        {
+            if (target.MaNguoiDung is not long user) continue;
+            var demand = await BuildDemandProfileAsync(target, typeName, ct);
+            if (demand == null) continue;
+
+            string? demandProvinceName = demand.ProvinceId.HasValue && provinceMap.TryGetValue(demand.ProvinceId.Value, out var pName) ? pName : null;
+            var hit = suggestions.EvaluateCrawlDataForDemand(
+                demand, post, typeName, provinceId, districtId, districtName, wardName, demandProvinceName);
+            if (hit == null) continue;
+
+            var match = new MatchResult
+            {
+                DedupeKey = $"buyer:{user}:{target.MaMucTieu}:CrawlApproved:{post.MaDuLieu}",
+                TargetId = target.MaMucTieu,
+                RecipientUserId = user,
+                RecipientType = "BUYER",
+                SourceDataId = post.MaDuLieu,
+                SimilarityScore = (decimal)(hit.DoTuongDongPhanTram ?? 0),
+                MatchedPriceVnd = hit.GiaRaoVnd,
+                MatchReasons = string.Join(", ", hit.LyDoTuongDong ?? []),
+                SourceUrl = hit.UrlTinGoc,
+                TargetUrl = $"/BayGia/ChiTiet/{target.MaMucTieu}",
+                SourceReceivedAtUtc = hit.SourceReceivedAtUtc ?? DateTime.UtcNow,
+                ApprovedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            await SaveAsync(match, target.EmailNotificationsEnabled, hit.TieuDe ?? "Tin phù hợp", ct);
+        }
+    }
+
+    public async Task OnListingApprovedOrOptedInAsync(long listingId, CancellationToken ct = default)
+    {
+        var now = DateTime.Now;
+        var listing = await db.TinDangs.AsNoTracking()
+            .Include(t => t.MaNguoiDangNavigation)
+            .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaLoaiBdsNavigation)
+            .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaPhuongXaNavigation!).ThenInclude(w => w.MaQuanHuyenNavigation)
+            .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.ChiTietNhas)
+            .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.ChiTietDats)
+            .FirstOrDefaultAsync(t => t.MaTin == listingId && t.TrangThai == "APPROVED" &&
+                t.ClosedAtUtc == null && (t.NgayHetHan == null || t.NgayHetHan > now), ct);
+        if (listing?.MaBdsNavigation is not {} property) return;
+
+        var tx = string.IsNullOrWhiteSpace(listing.LoaiGiaoDich) ? "BAN" : listing.LoaiGiaoDich.Trim();
+        var typeName = property.MaLoaiBdsNavigation?.TenLoaiBds;
+        var targets = await db.MucTieuTheoDoiGias.AsNoTracking()
+            .Where(t => t.TrangThai == "DANG_THEO_DOI"
+                && (!t.NgayHetHan.HasValue || t.NgayHetHan > now)
+                && t.MaNguoiDung != null
+                && t.MaLoaiBds == property.MaLoaiBds
+                && (t.LoaiGiaoDich ?? "BAN") == tx)
+            .ToListAsync(ct);
+
+        foreach (var target in targets)
+        {
+            if (target.MaNguoiDung is not long user) continue;
+            var demand = await BuildDemandProfileAsync(target, typeName, ct);
+            if (demand == null) continue;
+
+            var hit = suggestions.EvaluateListingForDemand(demand, listing);
+            if (hit == null) continue;
+
+            var match = new MatchResult
+            {
+                DedupeKey = $"buyer:{user}:{target.MaMucTieu}:TinDang:{listing.MaTin}",
+                TargetId = target.MaMucTieu,
+                RecipientUserId = user,
+                RecipientType = "BUYER",
+                ListingId = listing.MaTin,
+                SimilarityScore = (decimal)(hit.DoTuongDongPhanTram ?? 0),
+                MatchedPriceVnd = hit.GiaRaoVnd,
+                MatchReasons = string.Join(", ", hit.LyDoTuongDong ?? []),
+                SourceUrl = hit.UrlTinGoc,
+                TargetUrl = $"/BayGia/ChiTiet/{target.MaMucTieu}",
+                SourceReceivedAtUtc = hit.SourceReceivedAtUtc ?? DateTime.UtcNow,
+                ApprovedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            await SaveAsync(match, target.EmailNotificationsEnabled, hit.TieuDe ?? "Tin phù hợp", ct);
+        }
+
+        if (!listing.ReceiveDemandNotifications || listing.MaNguoiDang is not long seller || listing.GiaRaoVnd is not > 0) return;
+        var ward = property.MaPhuongXaNavigation;
+        var area = property.DienTichDat ?? property.DienTichSuDung;
+        var leads = await db.LeadKhachHangNhuCaus.AsNoTracking().Include(l => l.MaDuLieuNavigation)
+            .Where(l => l.ApprovalStatus == "APPROVED"
+                && (l.MaDuLieu == null || (l.MaDuLieuNavigation != null && l.MaDuLieuNavigation.TrangThaiXuLy == "APPROVED" && l.MaDuLieuNavigation.LoaiNoiDungDaDuyet == "DEMAND"))
+                && l.MaLoaiBds == property.MaLoaiBds
+                && (l.LoaiGiaoDich == null || l.LoaiGiaoDich == tx)
+                && (l.NganSachMinVnd != null || l.NganSachMaxVnd != null)
+                && (l.NganSachMinVnd == null || l.NganSachMinVnd <= listing.GiaRaoVnd)
+                && (l.NganSachMaxVnd == null || l.NganSachMaxVnd >= listing.GiaRaoVnd)).ToListAsync(ct);
+
+        foreach (var lead in leads)
+        {
+            if (!LeadMatchesListing(lead, property, ward, area)) continue;
+            await SaveSellerMatchAsync(seller, listing, lead, ct);
+        }
+    }
+
+    public async Task OnDemandLeadApprovedAsync(long leadId, CancellationToken ct = default)
+    {
+        var lead = await db.LeadKhachHangNhuCaus.AsNoTracking()
+            .Include(l => l.MaDuLieuNavigation)
+            .FirstOrDefaultAsync(l => l.MaLead == leadId, ct);
+        if (lead?.ApprovalStatus != "APPROVED") return;
+        if (lead.MaDuLieu != null && (lead.MaDuLieuNavigation == null || lead.MaDuLieuNavigation.TrangThaiXuLy != "APPROVED" || lead.MaDuLieuNavigation.LoaiNoiDungDaDuyet != "DEMAND"))
+            return;
+        if (lead.MaPhuongXa == null && lead.MaQuanHuyen == null && lead.MaTinh == null) return;
+        if (lead.NganSachMinVnd == null && lead.NganSachMaxVnd == null) return;
+
+        var now = DateTime.Now;
+        var listings = await db.TinDangs.AsNoTracking()
+            .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaPhuongXaNavigation!).ThenInclude(w => w.MaQuanHuyenNavigation)
+            .Where(t => t.ReceiveDemandNotifications
+                && t.TrangThai == "APPROVED"
+                && t.ClosedAtUtc == null
+                && (t.NgayHetHan == null || t.NgayHetHan > now)
+                && t.MaNguoiDang != null
+                && t.GiaRaoVnd != null && t.GiaRaoVnd > 0
+                && t.MaBdsNavigation != null
+                && t.MaBdsNavigation.MaLoaiBds == lead.MaLoaiBds
+                && (lead.LoaiGiaoDich == null || t.LoaiGiaoDich == lead.LoaiGiaoDich)
+                && (lead.NganSachMinVnd == null || t.GiaRaoVnd >= lead.NganSachMinVnd)
+                && (lead.NganSachMaxVnd == null || t.GiaRaoVnd <= lead.NganSachMaxVnd))
+            .ToListAsync(ct);
+
+        foreach (var listing in listings)
+        {
+            if (listing.MaBdsNavigation is not {} property || listing.MaNguoiDang is not long seller) continue;
+            var ward = property.MaPhuongXaNavigation;
+            var area = property.DienTichDat ?? property.DienTichSuDung;
+            if (!LeadMatchesListing(lead, property, ward, area)) continue;
+            await SaveSellerMatchAsync(seller, listing, lead, ct);
+        }
+    }
+
+    internal static bool LeadMatchesListing(LeadKhachHangNhuCau lead, BatDongSan property, PhuongXa? ward, decimal? area)
+    {
+        if (lead.MaPhuongXa == null && lead.MaQuanHuyen == null && lead.MaTinh == null) return false;
+        if ((lead.MaPhuongXa.HasValue && lead.MaPhuongXa != property.MaPhuongXa) ||
+            (lead.MaQuanHuyen.HasValue && lead.MaQuanHuyen != ward?.MaQuanHuyen) ||
+            (lead.MaTinh.HasValue && lead.MaTinh != ward?.MaQuanHuyenNavigation?.MaTinh))
+            return false;
+        if (lead.DienTichMin.HasValue && !(area >= lead.DienTichMin)) return false;
+        if (lead.DienTichMax.HasValue && !(area <= lead.DienTichMax)) return false;
+        return true;
+    }
+
+    private Task<bool> SaveSellerMatchAsync(long sellerUserId, TinDang listing, LeadKhachHangNhuCau lead, CancellationToken ct)
+    {
+        var rawUrl = lead.MaDuLieuNavigation?.Urltin ?? lead.LinkProfileMxh;
+        CrawlSuggestionService.TryNormalizeHttpUrl(rawUrl, out var validUrl, out _);
+        var receivedAt = lead.MaDuLieuNavigation?.NgayThuThap ?? lead.NgayQuet;
+        var sourceReceivedUtc = receivedAt.HasValue
+            ? CrawlSuggestionService.ToUtcAssumingUtcIfUnspecified(receivedAt.Value)
+            : DateTime.UtcNow;
+
+        var reasons = new List<string> { "Cùng loại bất động sản", "Đúng địa bàn", "Giá bán nằm trong ngân sách khách hàng" };
+        if (lead.DienTichMin.HasValue || lead.DienTichMax.HasValue) reasons.Add("Đạt yêu cầu diện tích");
+
+        var match = new MatchResult
+        {
+            DedupeKey = $"seller:{sellerUserId}:{listing.MaTin}:{lead.MaLead}",
+            RecipientUserId = sellerUserId,
+            RecipientType = "SELLER",
+            ListingId = listing.MaTin,
+            LeadId = lead.MaLead,
+            SourceDataId = lead.MaDuLieu,
+            SourceReceivedAtUtc = sourceReceivedUtc,
+            ApprovedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = DateTime.UtcNow,
+            TargetUrl = $"/TinDang/NhuCau/{listing.MaTin}",
+            SourceUrl = validUrl,
+            SimilarityScore = 100,
+            MatchReasons = string.Join(", ", reasons),
+            MatchedPriceVnd = listing.GiaRaoVnd
+        };
+        return SaveAsync(match, true, "Có nhu cầu mua phù hợp với tin của bạn", ct);
+    }
+
+    private async Task<bool> SaveAsync(MatchResult match, bool optedIn, string title, CancellationToken ct)
+    {
+        await using var transaction = db.Database.CurrentTransaction == null ?
+            await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
+
+        var exists = await db.MatchResults.AsNoTracking().AnyAsync(m => m.DedupeKey == match.DedupeKey, ct);
+        if (exists)
+        {
+            if (transaction != null) await transaction.RollbackAsync(ct);
+            return false;
+        }
+
+        try
+        {
+            db.MatchResults.Add(match);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (transaction != null)
+        {
+            await transaction.RollbackAsync(ct);
+            db.Entry(match).State = EntityState.Detached;
+            return false;
+        }
+
+        var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == match.RecipientUserId, ct);
+        var queued = false;
+        if (optedIn && user.EmailNotificationsEnabled && !string.IsNullOrWhiteSpace(user.Email))
+        {
+            var baseUrl = configuration["PublicBaseUrl"]?.TrimEnd('/') ?? "";
+            var encode = HtmlEncoder.Default;
+            var targetHref = encode.Encode(baseUrl + match.TargetUrl);
+            var reasonsText = encode.Encode(match.MatchReasons ?? "");
+            string body;
+            if (match.RecipientType == "BUYER")
+            {
+                var priceText = match.MatchedPriceVnd is > 0
+                    ? RealEstateTextExtractor.FormatVndReadable(match.MatchedPriceVnd.Value)
+                    : "Liên hệ";
+                body = $"<p><strong>{encode.Encode(title)}</strong></p>" +
+                       $"<p>Giá: <strong>{encode.Encode(priceText)}</strong> &middot; Độ tương đồng: {match.SimilarityScore:0.#}%</p>" +
+                       $"<p>Lý do khớp: {reasonsText}</p>" +
+                       $"<p><a href=\"{targetHref}\">Xem kết quả phù hợp</a></p>";
+            }
+            else
+            {
+                body = $"<p><strong>{encode.Encode(title)}</strong></p>" +
+                       $"<p>Lý do khớp: {reasonsText}</p>" +
+                       $"<p><a href=\"{targetHref}\">Xem danh sách nhu cầu của tin đăng</a></p>";
+            }
+            queued = (await outbox.EnqueueMatchEmailAsync(match, user.Email, title, body, ct)).CreatedNew;
+        }
+        if (transaction != null) await transaction.CommitAsync(ct);
+        return queued;
+    }
+}

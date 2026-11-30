@@ -16,7 +16,23 @@ CREATE TABLE dbo.NguoiDung (
     VaiTro INT, -- 1: User, 2: Broker, 3: Consultant, 4: Admin
     TrangThai VARCHAR(20),
     NgayTao DATETIME2,
-    NgayCapNhat DATETIME2
+    NgayCapNhat DATETIME2,
+    EmailNotificationsEnabled BIT NOT NULL DEFAULT 0
+);
+GO
+
+CREATE TABLE dbo.GoiDichVuNguoiDung (
+    MaGoiNguoiDung BIGINT IDENTITY(1,1) PRIMARY KEY,
+    MaNguoiDung BIGINT NOT NULL,
+    MaGoi VARCHAR(20) NOT NULL DEFAULT 'FREE',
+    TrangThai VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    TuDongGiaHan BIT NOT NULL DEFAULT 1,
+    GiaVnd DECIMAL(18,2) NOT NULL DEFAULT 0,
+    NgayBatDau DATETIME2 NOT NULL,
+    NgayHetHan DATETIME2 NULL,
+    NgayTao DATETIME2 NOT NULL,
+    NgayCapNhat DATETIME2 NULL,
+    CONSTRAINT FK_GoiDichVuNguoiDung_NguoiDung FOREIGN KEY (MaNguoiDung) REFERENCES dbo.NguoiDung(MaNguoiDung)
 );
 GO
 
@@ -149,6 +165,8 @@ CREATE TABLE dbo.TinDang (
     NgayDuyet DATETIME2,
     MaNguoiDuyet BIGINT,
     LyDoTuChoi NVARCHAR(500),
+    ReceiveDemandNotifications BIT NOT NULL DEFAULT 0,
+    ClosedAtUtc DATETIME2 NULL,
     CONSTRAINT FK_TinDang_BatDongSan FOREIGN KEY (MaBDS) REFERENCES dbo.BatDongSan(MaBDS),
     CONSTRAINT FK_TinDang_NguoiDang FOREIGN KEY (MaNguoiDang) REFERENCES dbo.NguoiDung(MaNguoiDung),
     CONSTRAINT FK_TinDang_NguoiDuyet FOREIGN KEY (MaNguoiDuyet) REFERENCES dbo.NguoiDung(MaNguoiDung)
@@ -255,6 +273,7 @@ CREATE TABLE dbo.MucTieuTheoDoiGia (
     TrangThai VARCHAR(20),
     NgayTao DATETIME2,
     NgayHetHan DATETIME2,
+    EmailNotificationsEnabled BIT NOT NULL DEFAULT 0,
     CONSTRAINT FK_MucTieuTheoDoiGia_NguoiDung FOREIGN KEY (MaNguoiDung) REFERENCES dbo.NguoiDung(MaNguoiDung),
     CONSTRAINT FK_MucTieuTheoDoiGia_TinhThanh FOREIGN KEY (MaTinh) REFERENCES dbo.TinhThanh(MaTinh),
     CONSTRAINT FK_MucTieuTheoDoiGia_QuanHuyen FOREIGN KEY (MaQuanHuyen) REFERENCES dbo.QuanHuyen(MaQuanHuyen),
@@ -330,8 +349,34 @@ CREATE TABLE dbo.NguonDuLieu (
     DiaChiWebsite NVARCHAR(1000),
     PhamViSuDung NVARCHAR(500),
     GhiChuGiayPhep NVARCHAR(1000),
-    TrangThai VARCHAR(20)
+    TrangThai VARCHAR(20),
+    AllowedDomains NVARCHAR(1000) NULL,
+    SourceType VARCHAR(30) NULL,
+    ParserConfigJson NVARCHAR(MAX) NULL,
+    MinRequestIntervalSeconds INT NOT NULL DEFAULT 5,
+    LastCrawledAtUtc DATETIME2 NULL,
+    LastError NVARCHAR(1000) NULL
 );
+GO
+
+CREATE TABLE dbo.CrawlRuns (
+    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    SourceId INT NULL,
+    TriggerType VARCHAR(30) NOT NULL DEFAULT 'SCHEDULED',
+    Status VARCHAR(30) NOT NULL DEFAULT 'RUNNING',
+    StopReason NVARCHAR(1000) NULL,
+    DiscoveredCount INT NOT NULL DEFAULT 0,
+    InsertedCount INT NOT NULL DEFAULT 0,
+    UpdatedCount INT NOT NULL DEFAULT 0,
+    DuplicateCount INT NOT NULL DEFAULT 0,
+    ErrorCount INT NOT NULL DEFAULT 0,
+    UserSharedCount INT NOT NULL DEFAULT 0,
+    StartedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CompletedAtUtc DATETIME2 NULL,
+    CONSTRAINT FK_CrawlRuns_NguonDuLieu FOREIGN KEY (SourceId) REFERENCES dbo.NguonDuLieu(MaNguon)
+);
+GO
+CREATE INDEX IX_CrawlRuns_SourceId_StartedAtUtc ON dbo.CrawlRuns(SourceId, StartedAtUtc);
 GO
 
 CREATE TABLE dbo.DuLieuThuThap (
@@ -349,7 +394,7 @@ CREATE TABLE dbo.DuLieuThuThap (
     LoaiBDSNguon NVARCHAR(150),
     TinhNguon NVARCHAR(150),
     PhuongXaNguon NVARCHAR(150),
-    GiaRaoVND DECIMAL(18,2) NULL, -- Lưu khi bài đăng có giá cụ thể (lúc này GiaMinVND & GiaMaxVND = NULL)
+    GiaRaoVND NVARCHAR(200) NULL, -- Lưu chuỗi giá cụ thể từ bài gốc hoặc chuẩn hóa (lúc này GiaMinVND & GiaMaxVND = NULL)
     GiaMinVND DECIMAL(18,2) NULL, -- Lưu khoảng giá tối thiểu ước tính (ví dụ 1 tỷ 7xx -> 1,701,000,000)
     GiaMaxVND DECIMAL(18,2) NULL, -- Lưu khoảng giá tối đa ước tính (ví dụ 1 tỷ 7xx -> 1,799,000,000)
     DienTich DECIMAL(12,2),
@@ -357,10 +402,19 @@ CREATE TABLE dbo.DuLieuThuThap (
     NgayDangNguon DATETIME2,
     NgayThuThap DATETIME2,
     TrangThaiXuLy VARCHAR(20),
+    LastPriceChangeAtUtc DATETIME2 NULL,
+    PreviousGiaRaoVND NVARCHAR(200) NULL,
+    CrawlRunId BIGINT NULL,
+    CanonicalUrlHash CHAR(64) NULL,
     CONSTRAINT FK_DuLieuThuThap_NguonDuLieu FOREIGN KEY (MaNguon) REFERENCES dbo.NguonDuLieu(MaNguon),
     CONSTRAINT FK_DuLieuThuThap_LoaiBDS FOREIGN KEY (MaLoaiBdsDaDuyet) REFERENCES dbo.LoaiBDS(MaLoaiBDS),
-    CONSTRAINT FK_DuLieuThuThap_PhuongXa FOREIGN KEY (MaPhuongXaDaDuyet) REFERENCES dbo.PhuongXa(MaPhuongXa)
+    CONSTRAINT FK_DuLieuThuThap_PhuongXa FOREIGN KEY (MaPhuongXaDaDuyet) REFERENCES dbo.PhuongXa(MaPhuongXa),
+    CONSTRAINT FK_DuLieuThuThap_CrawlRuns FOREIGN KEY (CrawlRunId) REFERENCES dbo.CrawlRuns(Id)
 );
+GO
+CREATE UNIQUE INDEX UX_DuLieuThuThap_Hash ON dbo.DuLieuThuThap(HashNoiDung) WHERE HashNoiDung IS NOT NULL;
+CREATE UNIQUE INDEX UX_DuLieuThuThap_SourcePost ON dbo.DuLieuThuThap(MaNguon, MaTinNguon) WHERE MaNguon IS NOT NULL AND MaTinNguon IS NOT NULL;
+CREATE UNIQUE INDEX UX_DuLieuThuThap_SourceUrlHash ON dbo.DuLieuThuThap(MaNguon, CanonicalUrlHash) WHERE MaNguon IS NOT NULL AND CanonicalUrlHash IS NOT NULL;
 GO
 
 CREATE TABLE dbo.LichSuXuLyDuLieu (
@@ -385,8 +439,22 @@ CREATE TABLE dbo.LeadKhachHangNhuCau (
     MaPhuongXa INT,
     LoaiGiaoDich VARCHAR(10),
     NgayQuet DATETIME2,
+    MaLoaiBDS INT NULL,
+    MaTinh INT NULL,
+    MaQuanHuyen INT NULL,
+    NganSachMinVND DECIMAL(18,2) NULL,
+    NganSachMaxVND DECIMAL(18,2) NULL,
+    DienTichMin DECIMAL(12,2) NULL,
+    DienTichMax DECIMAL(12,2) NULL,
+    AllowContactShare BIT NOT NULL DEFAULT 0,
+    ApprovalStatus VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    CreatedByUserId BIGINT NULL,
     CONSTRAINT FK_LeadKhachHangNhuCau_DuLieuThuThap FOREIGN KEY (MaDuLieu) REFERENCES dbo.DuLieuThuThap(MaDuLieu),
-    CONSTRAINT FK_LeadKhachHangNhuCau_PhuongXa FOREIGN KEY (MaPhuongXa) REFERENCES dbo.PhuongXa(MaPhuongXa)
+    CONSTRAINT FK_LeadKhachHangNhuCau_PhuongXa FOREIGN KEY (MaPhuongXa) REFERENCES dbo.PhuongXa(MaPhuongXa),
+    CONSTRAINT FK_LeadKhachHangNhuCau_LoaiBDS FOREIGN KEY (MaLoaiBDS) REFERENCES dbo.LoaiBDS(MaLoaiBDS),
+    CONSTRAINT FK_LeadKhachHangNhuCau_TinhThanh FOREIGN KEY (MaTinh) REFERENCES dbo.TinhThanh(MaTinh),
+    CONSTRAINT FK_LeadKhachHangNhuCau_QuanHuyen FOREIGN KEY (MaQuanHuyen) REFERENCES dbo.QuanHuyen(MaQuanHuyen),
+    CONSTRAINT FK_LeadKhachHangNhuCau_CreatedByUser FOREIGN KEY (CreatedByUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
 );
 GO
 
@@ -394,6 +462,7 @@ CREATE TABLE dbo.LichCaoDuLieu (
     Id INT NOT NULL PRIMARY KEY,
     Enabled BIT NOT NULL DEFAULT 0,
     IntervalMinutes INT NOT NULL DEFAULT 60,
+    CooldownMinutes INT NOT NULL DEFAULT 15,
     PostsPerSource INT NOT NULL DEFAULT 10,
     LookbackDays INT NOT NULL DEFAULT 1,
     NextRunUtc DATETIME2 NULL,
@@ -401,9 +470,92 @@ CREATE TABLE dbo.LichCaoDuLieu (
     ActiveRunId VARCHAR(100) NULL,
     SourcesJson NVARCHAR(MAX) NULL,
     Status VARCHAR(30) NOT NULL DEFAULT 'IDLE',
-    LastMessage NVARCHAR(1000) NULL,
-    EncryptedApifyToken NVARCHAR(MAX) NULL
+    LastMessage NVARCHAR(1000) NULL
 );
+GO
+
+CREATE TABLE dbo.CrawlJobs (
+    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    CooldownKey VARCHAR(120) NOT NULL,
+    ProvinceId INT NULL,
+    WardId INT NULL,
+    PropertyTypeId INT NULL,
+    TransactionType VARCHAR(20) NOT NULL,
+    Status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+    TriggeredByUserId BIGINT NULL,
+    TargetId BIGINT NULL,
+    SharedRequestCount INT NOT NULL DEFAULT 1,
+    CrawlRunId BIGINT NULL,
+    CooldownUntilUtc DATETIME2 NOT NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    StartedAtUtc DATETIME2 NULL,
+    CompletedAtUtc DATETIME2 NULL,
+    ErrorMessage NVARCHAR(1000) NULL,
+    CONSTRAINT FK_CrawlJobs_TinhThanh FOREIGN KEY (ProvinceId) REFERENCES dbo.TinhThanh(MaTinh),
+    CONSTRAINT FK_CrawlJobs_PhuongXa FOREIGN KEY (WardId) REFERENCES dbo.PhuongXa(MaPhuongXa),
+    CONSTRAINT FK_CrawlJobs_LoaiBDS FOREIGN KEY (PropertyTypeId) REFERENCES dbo.LoaiBDS(MaLoaiBDS),
+    CONSTRAINT FK_CrawlJobs_NguoiDung FOREIGN KEY (TriggeredByUserId) REFERENCES dbo.NguoiDung(MaNguoiDung),
+    CONSTRAINT FK_CrawlJobs_MucTieuTheoDoiGia FOREIGN KEY (TargetId) REFERENCES dbo.MucTieuTheoDoiGia(MaMucTieu),
+    CONSTRAINT FK_CrawlJobs_CrawlRuns FOREIGN KEY (CrawlRunId) REFERENCES dbo.CrawlRuns(Id)
+);
+GO
+CREATE INDEX IX_CrawlJobs_Status_CreatedAtUtc ON dbo.CrawlJobs(Status, CreatedAtUtc);
+CREATE INDEX IX_CrawlJobs_CooldownKey_CooldownUntilUtc ON dbo.CrawlJobs(CooldownKey, CooldownUntilUtc);
+GO
+
+CREATE TABLE dbo.MatchResults (
+    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    DedupeKey VARCHAR(160) NOT NULL,
+    RecipientType VARCHAR(20) NOT NULL,
+    RecipientUserId BIGINT NOT NULL,
+    TargetId BIGINT NULL,
+    ListingId BIGINT NULL,
+    SourceDataId BIGINT NULL,
+    LeadId BIGINT NULL,
+    SimilarityScore DECIMAL(5,2) NOT NULL,
+    MatchedPriceVnd DECIMAL(18,2) NULL,
+    MatchReasons NVARCHAR(1000) NULL,
+    TargetUrl NVARCHAR(500) NOT NULL,
+    SourceUrl NVARCHAR(1500) NULL,
+    SourceReceivedAtUtc DATETIME2 NULL,
+    ApprovedAtUtc DATETIME2 NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_MatchResults_NguoiDung FOREIGN KEY (RecipientUserId) REFERENCES dbo.NguoiDung(MaNguoiDung),
+    CONSTRAINT FK_MatchResults_MucTieuTheoDoiGia FOREIGN KEY (TargetId) REFERENCES dbo.MucTieuTheoDoiGia(MaMucTieu),
+    CONSTRAINT FK_MatchResults_TinDang FOREIGN KEY (ListingId) REFERENCES dbo.TinDang(MaTin),
+    CONSTRAINT FK_MatchResults_DuLieuThuThap FOREIGN KEY (SourceDataId) REFERENCES dbo.DuLieuThuThap(MaDuLieu),
+    CONSTRAINT FK_MatchResults_LeadKhachHangNhuCau FOREIGN KEY (LeadId) REFERENCES dbo.LeadKhachHangNhuCau(MaLead)
+);
+GO
+CREATE UNIQUE INDEX UX_MatchResults_DedupeKey ON dbo.MatchResults(DedupeKey);
+GO
+
+CREATE TABLE dbo.EmailOutbox (
+    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    MatchResultId BIGINT NOT NULL,
+    IdempotencyKey VARCHAR(200) NOT NULL,
+    RecipientType VARCHAR(20) NOT NULL,
+    RecipientUserId BIGINT NOT NULL,
+    RecipientEmail NVARCHAR(254) NOT NULL,
+    Subject NVARCHAR(500) NOT NULL,
+    BodyHtml NVARCHAR(MAX) NOT NULL,
+    MessageId VARCHAR(255) NOT NULL,
+    Status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+    AttemptCount INT NOT NULL DEFAULT 0,
+    MaxAttempts INT NOT NULL DEFAULT 5,
+    NextAttemptAtUtc DATETIME2 NULL,
+    LockedBy VARCHAR(100) NULL,
+    LockedAtUtc DATETIME2 NULL,
+    SmtpAcceptedAtUtc DATETIME2 NULL,
+    LastError NVARCHAR(1000) NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    SentAtUtc DATETIME2 NULL,
+    CONSTRAINT FK_EmailOutbox_MatchResults FOREIGN KEY (MatchResultId) REFERENCES dbo.MatchResults(Id),
+    CONSTRAINT FK_EmailOutbox_NguoiDung FOREIGN KEY (RecipientUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+);
+GO
+CREATE UNIQUE INDEX UX_EmailOutbox_IdempotencyKey ON dbo.EmailOutbox(IdempotencyKey);
+CREATE INDEX IX_EmailOutbox_Status_NextAttemptAtUtc ON dbo.EmailOutbox(Status, NextAttemptAtUtc);
 GO
 
 CREATE TABLE dbo.SocialBotSchemaVersions (

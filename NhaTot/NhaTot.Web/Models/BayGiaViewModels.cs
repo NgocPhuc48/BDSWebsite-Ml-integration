@@ -6,6 +6,7 @@ namespace NhaTot.Web.Models
 {
     public class TaoMucTieuBayGiaViewModel
     {
+        public bool EmailNotificationsEnabled { get; set; }
         public int? MaTinh { get; set; }
 
         public int? MaQuanHuyen { get; set; }
@@ -94,6 +95,8 @@ namespace NhaTot.Web.Models
         public string? UrlTinGoc { get; set; } // Link chi tiết bài đăng hoặc Link Profile/Group FB
         public bool CoLinkMxh { get; set; }
         public DateTime? NgayDang { get; set; }
+        public DateTime? SourceReceivedAtUtc { get; set; }
+        public DateTime? ApprovedAtUtc { get; set; }
         public double? DoTuongDongPhanTram { get; set; }
         public List<string> LyDoTuongDong { get; set; } = new List<string>();
     }
@@ -111,6 +114,8 @@ namespace NhaTot.Web.Models
         public int? SoPhongNgu { get; set; }
         public decimal? PhiDaTruDiem { get; set; }
         public string? TrangThai { get; set; }
+        public bool EmailNotificationsEnabled { get; set; }
+        public bool HasActiveCrawlJob { get; set; }
         public DateTime? NgayTao { get; set; }
         public DateTime? NgayHetHan { get; set; }
         public bool DaHetHan { get; set; }

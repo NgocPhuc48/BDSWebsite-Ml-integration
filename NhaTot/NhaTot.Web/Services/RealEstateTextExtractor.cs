@@ -10,6 +10,25 @@ public sealed record ExtractedProperty(decimal? ExactPrice, decimal? PriceMin, d
     public bool Complete => (ExactPrice.HasValue || (PriceMin.HasValue && PriceMax.HasValue)) && Area.HasValue && Type != null && Province != null && Ward != null;
 }
 
+public sealed record DetailedExtractedProperty(
+    decimal? ExactPrice,
+    decimal? PriceMin,
+    decimal? PriceMax,
+    decimal? Area,
+    string? Type,
+    string? Province,
+    string? Ward,
+    string? ContentType,
+    string? TransactionType)
+{
+    public bool Complete =>
+        (ExactPrice.HasValue || (PriceMin.HasValue && PriceMax.HasValue))
+        && Type != null
+        && Province != null
+        && (string.Equals(ContentType, "DEMAND", StringComparison.OrdinalIgnoreCase)
+            || (Area.HasValue && Ward != null));
+}
+
 /// <summary>Tiền xử lý văn bản BĐS: làm sạch icon/emoji, trích xuất địa chỉ, khoảng giá (GiaMinVND - GiaMaxVND), diện tích và loại BĐS.</summary>
 public static class RealEstateTextExtractor
 {
@@ -269,7 +288,56 @@ public static class RealEstateTextExtractor
         return (null, null);
     }
 
-    public static ExtractedProperty Extract(string content, IReadOnlyList<string> provinces, IReadOnlyList<WardCandidate> wards)
+    private static string StripWardPrefix(string normalizedWard)
+    {
+        if (normalizedWard.StartsWith("phuong ", StringComparison.Ordinal)) return normalizedWard[7..].Trim();
+        if (normalizedWard.StartsWith("thi tran ", StringComparison.Ordinal)) return normalizedWard[9..].Trim();
+        if (normalizedWard.StartsWith("xa ", StringComparison.Ordinal)) return normalizedWard[3..].Trim();
+        return normalizedWard.Trim();
+    }
+
+    private static (string? ContentType, string? TransactionType) ClassifyContentAndTransaction(string normalizedText)
+    {
+        var demandMatch = Regex.Match(
+            normalizedText,
+            @"\b(can\s+(?:tim\s+)?mua|tim\s+mua|muon\s+mua|nhu\s+cau\s+mua|can\s+(?:tim\s+)?thue|tim\s+thue|muon\s+thue|nhu\s+cau\s+thue|khach\s+(?:tim|can\s+(?:mua|thue)))\b",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+        var offerMatch = Regex.Match(
+            normalizedText,
+            @"\b(can\s+ban|chinh\s+chu\s+ban|ban\s+(?:dat|nha|can\s+ho|chung\s+cu|biet\s+thu|lo|nhanh|gap)|gia\s+ban|gia\s+chao|chot\s+gia|cho\s+thue|sang\s+nhuong)\b",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+        string? contentType = null;
+        if (demandMatch.Success && !offerMatch.Success)
+            contentType = "DEMAND";
+        else if (offerMatch.Success && !demandMatch.Success)
+            contentType = "OFFER";
+        else if (demandMatch.Success && offerMatch.Success)
+            contentType = demandMatch.Index <= offerMatch.Index ? "DEMAND" : "OFFER";
+
+        var rentMatch = Regex.Match(
+            normalizedText,
+            @"\b(cho\s+thue|can\s+(?:tim\s+)?thue|tim\s+thue|muon\s+thue|nhu\s+cau\s+thue|gia\s+thue|phong\s+tro|nha\s+tro)\b",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+        var saleMatch = Regex.Match(
+            normalizedText,
+            @"(?:(?<!\b(?:van|co|phien|xuat)\s+)\bban\b(?!\s+(?:quyen|than|tin)\b)|\b(?:can\s+(?:tim\s+)?mua|tim\s+mua|muon\s+mua|nhu\s+cau\s+mua|chuyen\s+nhuong|so\s+do|so\s+hong)\b)",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+        string? transactionType = null;
+        if (rentMatch.Success && !saleMatch.Success)
+            transactionType = "CHO_THUE";
+        else if (saleMatch.Success && !rentMatch.Success)
+            transactionType = "BAN";
+        else if (rentMatch.Success && saleMatch.Success)
+            transactionType = saleMatch.Index <= rentMatch.Index ? "BAN" : "CHO_THUE";
+
+        return (contentType, transactionType);
+    }
+
+    public static DetailedExtractedProperty ExtractDetailed(string content, IReadOnlyList<string> provinces, IReadOnlyList<WardCandidate> wards)
     {
         var cleanContent = CleanIcons(content);
         var text = Normalize(cleanContent).Replace('²', '2');
@@ -286,8 +354,8 @@ public static class RealEstateTextExtractor
             ("Biệt thự", new[] { "biet thu" }),
             ("Chung cư", new[] { "chung cu" }),
             ("Căn hộ", new[] { "can ho" }),
-            ("Đất nền", new[] { "ban dat", "mua dat", "lo dat", "dat nen", "dat tho cu", "dat dau gia" }),
-            ("Nhà", new[] { "ban nha", "mua nha", "thue nha", "nha pho", "nha rieng", "nha 2 tang", "nha 3 tang", "nha cap 4" })
+            ("Đất nền", new[] { "ban dat", "mua dat", "thue dat", "lo dat", "dat nen", "dat tho cu", "dat dau gia", "dat o", "dat mat duong" }),
+            ("Nhà", new[] { "ban nha", "mua nha", "thue nha", "nha pho", "nha rieng", "nha 2 tang", "nha 3 tang", "nha cap 4", "nha o" })
         }.Where(t => t.Item2.Any(p => Contains(text, p))).Select(t => t.Item1).FirstOrDefault();
 
         var foundProvinces = provinces.Where(p => Contains(text, Regex.Replace(Normalize(p),
@@ -295,21 +363,66 @@ public static class RealEstateTextExtractor
         var province = foundProvinces.Length == 1 ? foundProvinces[0] : null;
         if (province == null)
         {
-            if (Contains(text, "nghe an") || Contains(text, "tp vinh") || Contains(text, "thanh pho vinh") || Contains(text, "cua lo"))
-                province = "Nghệ An";
-            else if (Contains(text, "ha tinh") || Contains(text, "hong linh") || Contains(text, "ky anh"))
-                province = "Hà Tĩnh";
+            if (Contains(text, "nghe an") || Contains(text, "tp vinh") || Contains(text, "thanh pho vinh")
+                || Contains(text, "cua lo") || Contains(text, "dien chau") || Contains(text, "nghi loc")
+                || Contains(text, "hung nguyen") || Contains(text, "quynh luu") || Contains(text, "nam dan")
+                || Contains(text, "do luong") || Contains(text, "thai hoa") || Contains(text, "hoang mai"))
+                province = provinces.FirstOrDefault(p => Normalize(p).Contains("nghe an", StringComparison.Ordinal)) ?? "Nghệ An";
+            else if (Contains(text, "ha tinh") || Contains(text, "tp ha tinh") || Contains(text, "thanh pho ha tinh")
+                || Contains(text, "hong linh") || Contains(text, "ky anh") || Contains(text, "thach ha")
+                || Contains(text, "can loc") || Contains(text, "duc tho") || Contains(text, "nghi xuan")
+                || Contains(text, "cam xuyen"))
+                province = provinces.FirstOrDefault(p => Normalize(p).Contains("ha tinh", StringComparison.Ordinal)) ?? "Hà Tĩnh";
         }
 
-        var foundWards = wards.Where(w => province != null && w.Province == province)
-            .Where(w =>
+        var provinceNorm = province == null ? null : Normalize(province);
+        var provinceWards = provinceNorm == null
+            ? Array.Empty<WardCandidate>()
+            : wards.Where(w => string.Equals(Normalize(w.Province ?? ""), provinceNorm, StringComparison.Ordinal)).Distinct().ToArray();
+
+        var foundWards = provinceWards.Where(w =>
+        {
+            var name = Normalize(w.Name);
+            var bare = StripWardPrefix(name);
+            return Contains(text, name.StartsWith("phuong ") || name.StartsWith("xa ") || name.StartsWith("thi tran ")
+                ? name : "phuong " + bare)
+                || Contains(text, "xa " + bare)
+                || Contains(text, "thi tran " + bare);
+        }).ToArray();
+
+        if (foundWards.Length == 0)
+        {
+            var unprefixed = provinceWards.Where(w =>
             {
-                var name = Normalize(w.Name);
-                return Contains(text, name.StartsWith("phuong ") || name.StartsWith("xa ") || name.StartsWith("thi tran ")
-                    ? name : "phuong " + name) || Contains(text, "xa " + name);
-            }).Distinct().ToArray();
+                var bare = StripWardPrefix(Normalize(w.Name));
+                return bare.Length >= 4 && Contains(text, bare);
+            }).ToArray();
+            if (unprefixed.Length == 1)
+            {
+                foundWards = unprefixed;
+            }
+            else if (unprefixed.Length > 1)
+            {
+                var maxLen = unprefixed.Max(w => StripWardPrefix(Normalize(w.Name)).Length);
+                var longest = unprefixed
+                    .Where(w => StripWardPrefix(Normalize(w.Name)).Length == maxLen)
+                    .GroupBy(w => StripWardPrefix(Normalize(w.Name)))
+                    .Select(g => g.First())
+                    .ToArray();
+                if (longest.Length == 1)
+                    foundWards = longest;
+            }
+        }
+
         var ward = foundWards.Length == 1 ? foundWards[0].Name : null;
-        return new(exactPrice, priceMin, priceMax, area, detectedType, province, ward);
+        var (contentType, transactionType) = ClassifyContentAndTransaction(text);
+        return new(exactPrice, priceMin, priceMax, area, detectedType, province, ward, contentType, transactionType);
+    }
+
+    public static ExtractedProperty Extract(string content, IReadOnlyList<string> provinces, IReadOnlyList<WardCandidate> wards)
+    {
+        var d = ExtractDetailed(content, provinces, wards);
+        return new(d.ExactPrice, d.PriceMin, d.PriceMax, d.Area, d.Type, d.Province, d.Ward);
     }
 
     /// <summary>Chuyển GiaRaoVND dạng chuỗi (số hoặc mô tả ngắn như "2.5 tỷ") về số VNĐ nếu phân tích được.</summary>

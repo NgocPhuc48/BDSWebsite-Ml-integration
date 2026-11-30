@@ -7,12 +7,28 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h3 class="fw-bold mb-1">Quản lý tin đăng của bạn</h3>
-            <p class="text-muted small mb-0">Theo dõi trạng thái, lượt xem và thông tin các bất động sản đã đăng</p>
+            <p class="text-muted small mb-0">Theo dõi trạng thái, nhu cầu tìm mua phù hợp và thông tin các bất động sản đã đăng</p>
         </div>
         <a href="/TinDang/DangTin" class="btn btn-primary fw-semibold rounded-pill px-4">
             <i class="bi bi-plus-lg me-1"></i>Đăng tin mới
         </a>
     </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
 
     @if (!Model.Any())
     {
@@ -57,7 +73,11 @@
                                     @((item.GiaRaoVnd ?? 0).ToString("N0")) đ
                                 </td>
                                 <td>
-                                    @if (item.TrangThai == "APPROVED")
+                                    @if (item.ClosedAtUtc.HasValue)
+                                    {
+                                        <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-2 py-1">Đã đóng</span>
+                                    }
+                                    else if (item.TrangThai == "APPROVED")
                                     {
                                         <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">Đã duyệt</span>
                                     }
@@ -72,9 +92,30 @@
                                 </td>
                                 <td>@(item.NgayDang?.ToString("dd/MM/yyyy") ?? "--")</td>
                                 <td class="text-end pe-4">
-                                    <a href="/TinDang/ChiTiet/@item.MaTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
-                                        Xem
-                                    </a>
+                                    <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+                                        <a href="/TinDang/ChiTiet/@item.MaTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+                                            Xem
+                                        </a>
+                                        <a href="/TinDang/NhuCau/@item.MaTin" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                            Nhu cầu
+                                        </a>
+                                        @if (!item.ClosedAtUtc.HasValue)
+                                        {
+                                            <form asp-controller="TinDang" asp-action="ToggleReceiveDemand" asp-route-id="@item.MaTin" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="enabled" value="@(item.ReceiveDemandNotifications ? "false" : "true")" />
+                                                <button type="submit" class="btn btn-sm @(item.ReceiveDemandNotifications ? "btn-success" : "btn-outline-success") rounded-pill px-3">
+                                                    @(item.ReceiveDemandNotifications ? "Nhận nhu cầu: Bật" : "Bật nhận nhu cầu")
+                                                </button>
+                                            </form>
+                                            <form asp-controller="TinDang" asp-action="CloseListing" asp-route-id="@item.MaTin" method="post" class="d-inline" onsubmit="return confirm('Đóng tin đăng #@item.MaTin?');">
+                                                @Html.AntiForgeryToken()
+                                                <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3">
+                                                    Đóng tin
+                                                </button>
+                                            </form>
+                                        }
+                                    </div>
                                 </td>
                             </tr>
                         }

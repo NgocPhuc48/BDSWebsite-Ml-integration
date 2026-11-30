@@ -12,6 +12,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
+using NhaTot.Web.Services;
+using NhaTot.Web.Services.Contracts;
 
 namespace NhaTot.Web.Controllers
 {
@@ -19,11 +21,22 @@ namespace NhaTot.Web.Controllers
     {
         private readonly NhaTotDbContext _context;
         private readonly IWebHostEnvironment _webHostEnvironment;
+        private readonly IMatchingNotificationService _matching;
 
-        public TinDangController(NhaTotDbContext context, IWebHostEnvironment webHostEnvironment)
+        public TinDangController(
+            NhaTotDbContext context,
+            IWebHostEnvironment webHostEnvironment,
+            IMatchingNotificationService matching)
         {
             _context = context;
             _webHostEnvironment = webHostEnvironment;
+            _matching = matching;
+        }
+
+        private bool TryGetCurrentUserId(out long userId)
+        {
+            var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            return long.TryParse(claim, out userId) && userId > 0;
         }
 
         // GET: /TinDang/ChiTiet/5
@@ -83,7 +96,7 @@ namespace NhaTot.Web.Controllers
             }
 
             var tinLienQuan = await _context.TinDangs
-                .Where(t => t.MaTin != id && t.TrangThai == "APPROVED")
+                .Where(t => t.MaTin != id && t.TrangThai == "APPROVED" && t.ClosedAtUtc == null && (!t.NgayHetHan.HasValue || t.NgayHetHan > DateTime.Now))
                 .OrderByDescending(t => t.NgayDang)
                 .Take(4)
                 .Select(t => new TinDangItemDto
@@ -136,8 +149,8 @@ namespace NhaTot.Web.Controllers
             }
 
             // Lấy ID người dùng từ Identity Claims
-            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            long currentUserId = long.TryParse(userIdClaim, out var id) ? id : 1;
+            if (!TryGetCurrentUserId(out var currentUserId))
+                return Challenge();
 
             // Xử lý lưu các tập tin hình ảnh upload
             List<string> imagePaths = new List<string>();
@@ -319,14 +332,230 @@ namespace NhaTot.Web.Controllers
                 DanhSachAnhDatDai = imagePaths.Count > 0 ? string.Join(",", imagePaths) : null,
                 DanhSachAnhSoDoSoHong = soDoPaths.Count > 0 ? string.Join(",", soDoPaths) : null,
                 NgayDang = DateTime.Now,
-                TrangThai = "PENDING"
+                TrangThai = "PENDING",
+                ReceiveDemandNotifications = model.ReceiveDemandNotifications
             };
 
             _context.TinDangs.Add(tinDang);
+            if (model.ReceiveDemandNotifications)
+            {
+                var account = await _context.NguoiDungs.FindAsync(currentUserId);
+                if (account != null) account.EmailNotificationsEnabled = true;
+            }
             await _context.SaveChangesAsync();
 
             TempData["SuccessMessage"] = "Đăng tin thành công! Tin của bạn đang chờ duyệt.";
             return RedirectToAction("ChiTiet", "TinDang", new { id = tinDang.MaTin });
+        }
+
+        // POST: /TinDang/ToggleReceiveDemand/5
+        [HttpPost]
+        [Authorize]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ToggleReceiveDemand(long id, bool? enabled, CancellationToken ct = default)
+        {
+            if (!TryGetCurrentUserId(out var currentUserId))
+                return Challenge();
+
+            var tin = await _context.TinDangs.FirstOrDefaultAsync(t => t.MaTin == id, ct);
+            if (tin == null) return NotFound();
+            if (tin.MaNguoiDang != currentUserId) return StatusCode(StatusCodes.Status403Forbidden);
+
+            bool next = enabled ?? !tin.ReceiveDemandNotifications;
+            tin.ReceiveDemandNotifications = next;
+
+            if (next)
+            {
+                var account = await _context.NguoiDungs.FindAsync([currentUserId], ct);
+                if (account != null) account.EmailNotificationsEnabled = true;
+            }
+
+            await _context.SaveChangesAsync(ct);
+
+            if (next && tin.TrangThai == "APPROVED" && tin.ClosedAtUtc == null)
+            {
+                await _matching.OnListingApprovedOrOptedInAsync(tin.MaTin, ct);
+            }
+
+            TempData["SuccessMessage"] = next
+                ? "Đã bật nhận thông báo nhu cầu mua phù hợp cho tin đăng."
+                : "Đã tắt nhận thông báo nhu cầu mua cho tin đăng.";
+            return RedirectToAction("QuanLyTin", "NguoiDung");
+        }
+
+        // POST: /TinDang/CloseListing/5
+        [HttpPost]
+        [Authorize]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> CloseListing(long id, CancellationToken ct = default)
+        {
+            if (!TryGetCurrentUserId(out var currentUserId))
+                return Challenge();
+
+            var tin = await _context.TinDangs.FirstOrDefaultAsync(t => t.MaTin == id, ct);
+            if (tin == null) return NotFound();
+            if (tin.MaNguoiDang != currentUserId) return StatusCode(StatusCodes.Status403Forbidden);
+
+            tin.ClosedAtUtc ??= DateTime.UtcNow;
+            tin.ReceiveDemandNotifications = false;
+            await _context.SaveChangesAsync(ct);
+
+            TempData["SuccessMessage"] = "Đã đóng tin đăng.";
+            return RedirectToAction("QuanLyTin", "NguoiDung");
+        }
+
+        // GET: /TinDang/NhuCau/5
+        [HttpGet]
+        [Authorize]
+        public async Task<IActionResult> NhuCau(long id, CancellationToken ct = default)
+        {
+            if (!TryGetCurrentUserId(out var currentUserId))
+                return Challenge();
+
+            var tin = await _context.TinDangs
+                .AsNoTracking()
+                .Include(t => t.MaBdsNavigation)
+                    .ThenInclude(b => b!.MaLoaiBdsNavigation)
+                .Include(t => t.MaBdsNavigation)
+                    .ThenInclude(b => b!.MaPhuongXaNavigation)
+                        .ThenInclude(w => w!.MaQuanHuyenNavigation)
+                            .ThenInclude(q => q!.MaTinhNavigation)
+                .FirstOrDefaultAsync(t => t.MaTin == id, ct);
+
+            if (tin == null) return NotFound();
+            if (tin.MaNguoiDang != currentUserId) return StatusCode(StatusCodes.Status403Forbidden);
+
+            var property = tin.MaBdsNavigation;
+            var ward = property?.MaPhuongXaNavigation;
+            var district = ward?.MaQuanHuyenNavigation;
+            var province = district?.MaTinhNavigation;
+
+            var matchedRows = await _context.MatchResults
+                .AsNoTracking()
+                .Include(m => m.LeadNavigation!)
+                    .ThenInclude(l => l.MaDuLieuNavigation)
+                .Where(m => m.ListingId == id && m.RecipientType == "SELLER" && m.LeadId != null)
+                .OrderByDescending(m => m.CreatedAtUtc)
+                .ToListAsync(ct);
+
+            var leadsById = new Dictionary<long, SellerDemandLeadItemDto>();
+
+            foreach (var m in matchedRows)
+            {
+                if (m.LeadNavigation is not { } lead) continue;
+                if (!string.Equals(lead.ApprovalStatus, "APPROVED", StringComparison.OrdinalIgnoreCase)) continue;
+                if (leadsById.ContainsKey(lead.MaLead)) continue;
+                leadsById[lead.MaLead] = BuildSellerLeadDto(lead, m.Id, m.MatchReasons, m.CreatedAtUtc);
+            }
+
+            // Bổ sung các LeadKhachHangNhuCau APPROVED khớp điều kiện (bao gồm trường hợp dữ liệu được duyệt/nạp trực tiếp vào DB)
+            if (property != null && tin.GiaRaoVnd is > 0)
+            {
+                var tx = string.IsNullOrWhiteSpace(tin.LoaiGiaoDich) ? "BAN" : tin.LoaiGiaoDich.Trim();
+                var area = property.DienTichDat ?? property.DienTichSuDung;
+
+                var eligibleLeads = await _context.LeadKhachHangNhuCaus
+                    .AsNoTracking()
+                    .Include(l => l.MaDuLieuNavigation)
+                    .Where(l => l.ApprovalStatus == "APPROVED"
+                        && (l.MaDuLieu == null || (l.MaDuLieuNavigation != null && l.MaDuLieuNavigation.TrangThaiXuLy == "APPROVED" && l.MaDuLieuNavigation.LoaiNoiDungDaDuyet == "DEMAND"))
+                        && l.MaLoaiBds == property.MaLoaiBds
+                        && (l.LoaiGiaoDich == null || l.LoaiGiaoDich == tx)
+                        && (l.NganSachMinVnd != null || l.NganSachMaxVnd != null)
+                        && (l.NganSachMinVnd == null || l.NganSachMinVnd <= tin.GiaRaoVnd)
+                        && (l.NganSachMaxVnd == null || l.NganSachMaxVnd >= tin.GiaRaoVnd))
+                    .OrderByDescending(l => l.NgayQuet)
+                    .ToListAsync(ct);
+
+                foreach (var lead in eligibleLeads)
+                {
+                    if (leadsById.ContainsKey(lead.MaLead)) continue;
+                    if (!MatchingNotificationService.LeadMatchesListing(lead, property, ward, area)) continue;
+                    leadsById[lead.MaLead] = BuildSellerLeadDto(lead, null, "Cùng loại bất động sản, địa bàn và ngân sách", lead.NgayQuet);
+                }
+            }
+
+            var areaParts = new[] { ward?.TenPhuongXa, district?.TenQuanHuyen, province?.TenTinh }
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .ToArray();
+
+            var vm = new SellerDemandListViewModel
+            {
+                MaTin = tin.MaTin,
+                TieuDeTin = tin.TieuDe ?? $"Tin đăng #{tin.MaTin}",
+                LoaiGiaoDich = tin.LoaiGiaoDich ?? "BAN",
+                GiaRaoVnd = tin.GiaRaoVnd,
+                TenLoaiBds = property?.MaLoaiBdsNavigation?.TenLoaiBds,
+                TenKhuVuc = areaParts.Length > 0 ? string.Join(", ", areaParts) : property?.DiaChiMoTa,
+                TrangThaiTin = tin.TrangThai,
+                ReceiveDemandNotifications = tin.ReceiveDemandNotifications,
+                ClosedAtUtc = tin.ClosedAtUtc,
+                Leads = leadsById.Values.OrderByDescending(l => l.NgayTao ?? DateTime.MinValue).ToList()
+            };
+
+            return View(vm);
+        }
+
+        private static SellerDemandLeadItemDto BuildSellerLeadDto(
+            LeadKhachHangNhuCau lead,
+            long? matchResultId,
+            string? matchReasons,
+            DateTime? timestamp)
+        {
+            var rawUrl = lead.MaDuLieuNavigation?.Urltin ?? lead.LinkProfileMxh;
+            CrawlSuggestionService.TryNormalizeHttpUrl(rawUrl, out var validUrl, out _);
+
+            string budgetLabel;
+            if (lead.NganSachMinVnd.HasValue && lead.NganSachMaxVnd.HasValue)
+            {
+                budgetLabel = lead.NganSachMinVnd.Value == lead.NganSachMaxVnd.Value
+                    ? RealEstateTextExtractor.FormatVndReadable(lead.NganSachMinVnd.Value)
+                    : $"{RealEstateTextExtractor.FormatVndReadable(lead.NganSachMinVnd.Value)} – {RealEstateTextExtractor.FormatVndReadable(lead.NganSachMaxVnd.Value)}";
+            }
+            else if (lead.NganSachMaxVnd.HasValue)
+            {
+                budgetLabel = $"Tối đa {RealEstateTextExtractor.FormatVndReadable(lead.NganSachMaxVnd.Value)}";
+            }
+            else if (lead.NganSachMinVnd.HasValue)
+            {
+                budgetLabel = $"Từ {RealEstateTextExtractor.FormatVndReadable(lead.NganSachMinVnd.Value)}";
+            }
+            else
+            {
+                budgetLabel = "Thỏa thuận";
+            }
+
+            string? areaLabel = (lead.DienTichMin, lead.DienTichMax) switch
+            {
+                (not null, not null) => $"{lead.DienTichMin:0.##} – {lead.DienTichMax:0.##} m²",
+                (not null, null) => $"≥ {lead.DienTichMin:0.##} m²",
+                (null, not null) => $"≤ {lead.DienTichMax:0.##} m²",
+                _ => null
+            };
+
+            // Enforce AllowContactShare in Controller before passing to Razor
+            var displayName = lead.AllowContactShare
+                ? (string.IsNullOrWhiteSpace(lead.TenKhachHang) ? "Khách hàng tìm mua" : lead.TenKhachHang.Trim())
+                : "Người mua ẩn thông tin liên hệ";
+            var displayPhone = lead.AllowContactShare && !string.IsNullOrWhiteSpace(lead.SoDienThoai)
+                ? lead.SoDienThoai.Trim()
+                : null;
+
+            return new SellerDemandLeadItemDto
+            {
+                MaLead = lead.MaLead,
+                MatchResultId = matchResultId,
+                TenKhachHangHienThi = displayName,
+                SoDienThoaiHienThi = displayPhone,
+                AllowContactShare = lead.AllowContactShare,
+                NguonHienThi = string.IsNullOrWhiteSpace(lead.NguonMxh) ? "Nhu cầu đã duyệt" : lead.NguonMxh.Trim(),
+                UrlNguon = validUrl,
+                NoiDungNhuCau = lead.NoiDungNhuCau,
+                NganSachHienThi = budgetLabel,
+                DienTichHienThi = areaLabel,
+                LyDoKhop = matchReasons,
+                NgayTao = timestamp
+            };
         }
 
         // POST: /TinDang/DatLichHen

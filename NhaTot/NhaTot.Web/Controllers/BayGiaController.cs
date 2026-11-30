@@ -17,12 +17,20 @@ namespace NhaTot.Web.Controllers
     {
         private readonly NhaTotDbContext _context;
         private readonly NhaTot.Web.Services.CrawlSuggestionService _suggestions;
+        private readonly NhaTot.Web.Services.SubscriptionService _subscription;
+        private readonly NhaTot.Web.Services.Contracts.IMatchingNotificationService _matching;
         private const decimal TIEN_COC_BAY_GIA = 100000m; // 100.000 đ tạm giữ cọc cho mỗi mục tiêu theo dõi bẫy giá
 
-        public BayGiaController(NhaTotDbContext context, NhaTot.Web.Services.CrawlSuggestionService suggestions)
+        public BayGiaController(
+            NhaTotDbContext context,
+            NhaTot.Web.Services.CrawlSuggestionService suggestions,
+            NhaTot.Web.Services.SubscriptionService subscription,
+            NhaTot.Web.Services.Contracts.IMatchingNotificationService matching)
         {
             _context = context;
             _suggestions = suggestions;
+            _subscription = subscription;
+            _matching = matching;
         }
 
         private long GetCurrentUserId()
@@ -39,6 +47,7 @@ namespace NhaTot.Web.Controllers
             // Lấy thông tin ví hoặc tạo mới nếu chưa có
             var vi = await LayHoacTaoViAsync(userId);
             decimal soDu = vi.SoDuDiem ?? 0;
+            ViewBag.PlanStatus = await _subscription.GetUserPlanStatusAsync(userId);
 
             // Load danh sách danh mục hỗ trợ cascade chọn
             var tinhThanhs = await _context.TinhThanhs.Where(t => t.TrangThai == true).ToListAsync();
@@ -55,6 +64,20 @@ namespace NhaTot.Web.Controllers
                 .Where(m => m.MaNguoiDung == userId)
                 .OrderByDescending(m => m.NgayTao)
                 .ToListAsync();
+
+            var userTargetIds = mucTieus.Select(m => m.MaMucTieu).ToList();
+            var activeCrawlJobs = await _context.CrawlJobs.AsNoTracking()
+                .Where(j => j.Status == "PENDING" || j.Status == "RUNNING")
+                .Select(j => new { j.TargetId, j.CooldownKey })
+                .ToListAsync();
+            var activeCrawlTargetIds = activeCrawlJobs
+                .Where(j => j.TargetId.HasValue && userTargetIds.Contains(j.TargetId.Value))
+                .Select(j => j.TargetId!.Value)
+                .ToHashSet();
+            var activeCrawlKeys = activeCrawlJobs
+                .Where(j => !string.IsNullOrWhiteSpace(j.CooldownKey))
+                .Select(j => j.CooldownKey)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             // Lấy các NhuCauTimKiem của user
             var nhuCaus = await _context.NhuCauTimKiems
@@ -173,12 +196,12 @@ namespace NhaTot.Web.Controllers
                     catch { }
                 }
 
-                string loaiGiaoDich = m.LoaiGiaoDich ?? "BAN";
-                var danhSachKhop = await TimKiemKetQuaKhopAsync(m.MaQuanHuyen, m.MaPhuongXa, m.MaLoaiBds, loaiGiaoDich, minGia, maxGia, tieuChiDetail);
-
                 var resolvedProvinceId = m.MaTinh
                     ?? m.MaQuanHuyenNavigation?.MaTinh
                     ?? m.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+
+                string loaiGiaoDich = m.LoaiGiaoDich ?? "BAN";
+                var danhSachKhop = await TimKiemKetQuaKhopAsync(resolvedProvinceId, m.MaQuanHuyen, m.MaPhuongXa, m.MaLoaiBds, loaiGiaoDich, minGia, maxGia, tieuChiDetail);
 
                 var demand = new NhaTot.Web.Services.BayGiaDemandProfile(
                     TransactionType: loaiGiaoDich,
@@ -246,6 +269,13 @@ namespace NhaTot.Web.Controllers
                     }
                 }
 
+                var cooldownKey = string.Join(
+                    ":",
+                    resolvedProvinceId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
+                    m.MaPhuongXa?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
+                    m.MaLoaiBds?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
+                    loaiGiaoDich.Trim().ToUpperInvariant());
+
                 var itemDto = new MucTieuTheoDoiChiTietDto
                 {
                     MaMucTieu = m.MaMucTieu,
@@ -259,6 +289,8 @@ namespace NhaTot.Web.Controllers
                     SoPhongNgu = tieuChiDetail.SoPhongNgu,
                     PhiDaTruDiem = m.TienCocDiem,
                     TrangThai = trangThaiHienTai,
+                    EmailNotificationsEnabled = m.EmailNotificationsEnabled,
+                    HasActiveCrawlJob = activeCrawlTargetIds.Contains(m.MaMucTieu) || (danhSachKhop.Count == 0 && activeCrawlKeys.Contains(cooldownKey)),
                     NgayTao = m.NgayTao,
                     NgayHetHan = m.NgayHetHan,
                     DaHetHan = daHetHan,
@@ -296,6 +328,7 @@ namespace NhaTot.Web.Controllers
             if (m == null) return NotFound();
 
             var vi = await LayHoacTaoViAsync(m.MaNguoiDung ?? userId);
+            ViewBag.PlanStatus = await _subscription.GetUserPlanStatusAsync(userId);
             var tinhMap = await _context.TinhThanhs.AsNoTracking()
                 .ToDictionaryAsync(t => t.MaTinh, t => t.TenTinh ?? "");
 
@@ -369,7 +402,16 @@ namespace NhaTot.Web.Controllers
                 MinBedrooms: tieuChiDetail.SoPhongNgu,
                 MinFrontageM: tieuChiDetail.MatTienMinM);
 
-            var (tinDangList, fbList) = await _suggestions.FindRecommendedBySourceAsync(demand);
+            var (tinDangList, fbList) = await _suggestions.FindRecommendedBySourceAsync(demand, maxPerSource: int.MaxValue);
+            var cooldownKey = string.Join(
+                ":",
+                resolvedProvinceId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
+                m.MaPhuongXa?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
+                m.MaLoaiBds?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
+                loaiGiaoDich.Trim().ToUpperInvariant());
+            var hasActiveCrawlJob = await _context.CrawlJobs.AsNoTracking()
+                .AnyAsync(j => (j.TargetId == m.MaMucTieu || j.CooldownKey == cooldownKey)
+                    && (j.Status == "PENDING" || j.Status == "RUNNING"));
 
             var dto = new MucTieuTheoDoiChiTietDto
             {
@@ -384,6 +426,8 @@ namespace NhaTot.Web.Controllers
                 SoPhongNgu = tieuChiDetail.SoPhongNgu,
                 PhiDaTruDiem = m.TienCocDiem,
                 TrangThai = m.TrangThai ?? "DANG_THEO_DOI",
+                EmailNotificationsEnabled = m.EmailNotificationsEnabled,
+                HasActiveCrawlJob = hasActiveCrawlJob,
                 NgayTao = m.NgayTao,
                 NgayHetHan = m.NgayHetHan,
                 DaHetHan = m.NgayHetHan.HasValue && DateTime.Now >= m.NgayHetHan.Value,
@@ -437,7 +481,15 @@ namespace NhaTot.Web.Controllers
                 TempData["ErrorMessage"] = "Vui lòng chọn loại BĐS và địa phương hợp lệ, cùng tỉnh/huyện.";
                 return RedirectToAction(nameof(Index));
             }
+
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+            var plan = await _subscription.GetUserPlanStatusAsync(userId);
+            if (plan.ActiveBayGiaCount >= plan.MaxActiveBayGia)
+            {
+                TempData["ErrorMessage"] = $"Gói {plan.PlanName} cho phép chạy song song tối đa {plan.MaxActiveBayGia} mục tiêu Bẫy giá (đang chạy {plan.ActiveBayGiaCount}). Nâng cấp gói Pro để chạy song song tối đa {NhaTot.Web.Services.SubscriptionService.ProMaxActiveBayGia} mục tiêu.";
+                return RedirectToAction("Index", "GoiDichVu");
+            }
 
             // 1. Kiểm tra số dư ví tài khoản
             var vi = await LayHoacTaoViAsync(userId);
@@ -482,6 +534,7 @@ namespace NhaTot.Web.Controllers
                 LoaiGiaoDich = model.LoaiGiaoDich ?? "BAN",
                 GiaMongMuonVnd = model.NganSachMaxVnd,
                 TienCocDiem = TIEN_COC_BAY_GIA,
+                EmailNotificationsEnabled = model.EmailNotificationsEnabled,
                 TrangThai = "DANG_THEO_DOI",
                 NgayTao = ngayTao,
                 NgayHetHan = ngayTao.AddMonths(1) // Theo dõi trong 1 tháng
@@ -528,10 +581,50 @@ namespace NhaTot.Web.Controllers
             _context.NhuCauTimKiems.Add(nhuCau);
 
             await _context.SaveChangesAsync();
+            if (model.EmailNotificationsEnabled)
+            {
+                var account = await _context.NguoiDungs.FindAsync(userId);
+                if (account != null) account.EmailNotificationsEnabled = true;
+                await _context.SaveChangesAsync();
+            }
             await transaction.CommitAsync();
 
-            TempData["SuccessMessage"] = $"Kích hoạt Bẫy Giá thành công! Đã tạm giữ cọc {TIEN_COC_BAY_GIA:N0} đ từ ví. Thời hạn theo dõi: 1 tháng.";
+            var evaluation = await _matching.EvaluateNewBuyerTargetAsync(mucTieu.MaMucTieu, HttpContext.RequestAborted);
+
+            if (evaluation.CrawlQueued)
+            {
+                TempData["CrawlQueued"] = true;
+            }
+            TempData["SuccessMessage"] = $"Kích hoạt Bẫy Giá thành công! Đã tạm giữ cọc {TIEN_COC_BAY_GIA:N0} đ từ ví. Thời hạn theo dõi: 1 tháng. {evaluation.UserStatusMessage}";
             return RedirectToAction("Index", new { targetId = mucTieu.MaMucTieu });
+        }
+
+        // POST: /BayGia/ToggleEmail/5
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ToggleEmail(long id, bool? enabled, bool? emailNotificationsEnabled)
+        {
+            long userId = GetCurrentUserId();
+            if (userId <= 0) return Challenge();
+
+            var target = await _context.MucTieuTheoDoiGias.FirstOrDefaultAsync(m => m.MaMucTieu == id);
+            if (target == null) return NotFound();
+            if (target.MaNguoiDung != userId) return StatusCode(Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden);
+
+            bool next = enabled ?? emailNotificationsEnabled ?? !target.EmailNotificationsEnabled;
+            target.EmailNotificationsEnabled = next;
+
+            if (next)
+            {
+                var account = await _context.NguoiDungs.FindAsync(userId);
+                if (account != null) account.EmailNotificationsEnabled = true;
+            }
+
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = next
+                ? "Đã bật nhận email thông báo khi có tin phù hợp mới cho mục tiêu này."
+                : "Đã tắt nhận email thông báo cho mục tiêu này.";
+            return RedirectToAction(nameof(ChiTiet), new { id });
         }
 
         // POST: /BayGia/HuyMucTieu/5
@@ -540,39 +633,48 @@ namespace NhaTot.Web.Controllers
         public async Task<IActionResult> HuyMucTieu(long id)
         {
             long userId = GetCurrentUserId();
-            var target = await _context.MucTieuTheoDoiGias.FirstOrDefaultAsync(m => m.MaMucTieu == id && m.MaNguoiDung == userId);
-            if (target != null)
-            {
-                target.TrangThai = "CLOSED";
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = "Đã dừng theo dõi mục tiêu bẫy giá này.";
-            }
+            if (userId <= 0) return Challenge();
+
+            var target = await _context.MucTieuTheoDoiGias.FirstOrDefaultAsync(m => m.MaMucTieu == id);
+            if (target == null) return NotFound();
+            if (target.MaNguoiDung != userId) return StatusCode(Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden);
+
+            target.TrangThai = "CLOSED";
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = "Đã dừng theo dõi mục tiêu bẫy giá này.";
 
             return RedirectToAction("Index");
         }
 
         // --- HÀM THUẬT TOÁN TỰ ĐỘNG TÌM KIẾM VÀ GHÉP KẾT QUẢ KHỚP MỤC TIÊU ---
         private async Task<List<KetQuaKhopItemDto>> TimKiemKetQuaKhopAsync(
-            int? maQuanHuyen, int? maPhuongXa, int? maLoaiBds, string? loaiGiaoDich,
+            int? maTinh, int? maQuanHuyen, int? maPhuongXa, int? maLoaiBds, string? loaiGiaoDich,
             decimal? minGia, decimal? maxGia, TieuChiBayGiaDetailDto tieuChi)
         {
             var ketQuaList = new List<KetQuaKhopItemDto>();
+            var now = DateTime.Now;
 
-            // Tính ngưỡng giá trần: GiaRaoVND <= GiaMongMuonVND * 1.1 (hoặc giá Liên hệ)
-            decimal? nguongGiaTran = maxGia.HasValue && maxGia.Value > 0 ? maxGia.Value * 1.1m : null;
+            if (!maxGia.HasValue || maxGia.Value <= 0 || (minGia.HasValue && minGia.Value > maxGia.Value))
+            {
+                return ketQuaList;
+            }
 
-            // 1. Tìm trong TinDang trên hệ thống NhaTot
+            // 1. Tìm trong TinDang trên hệ thống NhaTot (chỉ tin đang mở, còn hạn, ngân sách chặt)
             var tinDangQuery = _context.TinDangs
+                .AsNoTracking()
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.MaLoaiBdsNavigation)
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.MaPhuongXaNavigation)
+                        .ThenInclude(p => p!.MaQuanHuyenNavigation)
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.ChiTietNhas)
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.ChiTietDats)
                 .Include(t => t.MaNguoiDangNavigation)
-                .Where(t => t.TrangThai == "APPROVED");
+                .Where(t => t.TrangThai == "APPROVED"
+                    && t.ClosedAtUtc == null
+                    && (!t.NgayHetHan.HasValue || t.NgayHetHan > now));
 
             // Khớp Loại giao dịch (BAN hoặc CHO_THUE)
             if (!string.IsNullOrEmpty(loaiGiaoDich))
@@ -586,7 +688,7 @@ namespace NhaTot.Web.Controllers
                 tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaLoaiBds == maLoaiBds);
             }
 
-            // Khớp Khu vực (Quận / Phường)
+            // Khớp Khu vực (Phường / Quận / Tỉnh)
             if (maPhuongXa.HasValue && maPhuongXa > 0)
             {
                 tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaPhuongXa == maPhuongXa);
@@ -595,19 +697,23 @@ namespace NhaTot.Web.Controllers
             {
                 tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaPhuongXaNavigation != null && t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyen == maQuanHuyen);
             }
-
-            // Khớp Giá: GiaRaoVND <= GiaMongMuonVND * 1.1 HOẶC NULL/<= 0 (Giá: Liên hệ)
-            if (nguongGiaTran.HasValue)
+            else if (maTinh.HasValue && maTinh > 0)
             {
-                tinDangQuery = tinDangQuery.Where(t =>
-                    !t.GiaRaoVnd.HasValue ||
-                    t.GiaRaoVnd.Value <= 0 ||
-                    (t.GiaRaoVnd.Value <= nguongGiaTran.Value && (!minGia.HasValue || t.GiaRaoVnd.Value >= minGia.Value)));
+                tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null
+                    && t.MaBdsNavigation.MaPhuongXaNavigation != null
+                    && t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation != null
+                    && t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation.MaTinh == maTinh);
             }
+
+            // Khớp Giá chặt: 0 < GiaRaoVND <= NganSachMaxVnd (và >= NganSachMinVnd nếu có)
+            tinDangQuery = tinDangQuery.Where(t =>
+                t.GiaRaoVnd.HasValue
+                && t.GiaRaoVnd.Value > 0
+                && t.GiaRaoVnd.Value <= maxGia.Value
+                && (!minGia.HasValue || t.GiaRaoVnd.Value >= minGia.Value));
 
             var tinDangs = await tinDangQuery
                 .OrderByDescending(t => t.NgayDang)
-                .Take(50)
                 .ToListAsync();
 
             foreach (var t in tinDangs)
@@ -620,7 +726,7 @@ namespace NhaTot.Web.Controllers
                 if (tieuChi.DienTichMin.HasValue && tieuChi.DienTichMin.Value > 0)
                 {
                     decimal? dienTich = bds?.DienTichDat ?? bds?.DienTichSuDung;
-                    if (dienTich.HasValue && dienTich.Value < tieuChi.DienTichMin.Value)
+                    if (!dienTich.HasValue || dienTich.Value < tieuChi.DienTichMin.Value)
                     {
                         continue;
                     }
@@ -688,114 +794,11 @@ namespace NhaTot.Web.Controllers
                     SoPhongNgu = chiTietNha?.SoPhongNgu,
                     MatTienM = chiTietDat?.MatTienM,
                     HinhAnh = hinhAnh,
-                    SoDienThoai = t.MaNguoiDangNavigation?.SoDienThoai ?? "0988888888",
+                    SoDienThoai = t.MaNguoiDangNavigation?.SoDienThoai,
                     TenLienHe = t.MaNguoiDangNavigation?.HoTen ?? "Người bán NhaTot",
                     UrlTinGoc = $"/TinDang/ChiTiet/{t.MaTin}",
                     CoLinkMxh = false,
                     NgayDang = t.NgayDang
-                });
-
-                if (ketQuaList.Count >= 25) break;
-            }
-
-            // 2. Tìm trong DuLieuThuThap & LeadKhachHangNhuCau (Dữ liệu từ Facebook/Mạng xã hội)
-            var leadQuery = _context.LeadKhachHangNhuCaus
-                .Include(l => l.MaDuLieuNavigation)
-                .Include(l => l.MaPhuongXaNavigation)
-                .Where(l => l.MaDuLieuNavigation == null || l.MaDuLieuNavigation.DuLieuGocJson == null)
-                .AsQueryable();
-
-            if (!string.IsNullOrEmpty(loaiGiaoDich))
-            {
-                leadQuery = leadQuery.Where(l => l.LoaiGiaoDich == loaiGiaoDich || l.LoaiGiaoDich == null);
-            }
-
-            if (maPhuongXa.HasValue && maPhuongXa > 0)
-            {
-                leadQuery = leadQuery.Where(l => l.MaPhuongXa == maPhuongXa);
-            }
-            else if (maQuanHuyen.HasValue && maQuanHuyen > 0)
-            {
-                leadQuery = leadQuery.Where(l => l.MaPhuongXaNavigation != null && l.MaPhuongXaNavigation.MaQuanHuyen == maQuanHuyen);
-            }
-
-            var leads = await leadQuery
-                .OrderByDescending(l => l.NgayQuet)
-                .Take(25)
-                .ToListAsync();
-
-            foreach (var l in leads)
-            {
-                var tinNguon = l.MaDuLieuNavigation;
-                var parsedGiaNguon = NhaTot.Web.Services.RealEstateTextExtractor.TryParseGiaRaoVnd(tinNguon?.GiaRaoVnd);
-                decimal? giaNguon = parsedGiaNguon
-                    ?? (tinNguon?.GiaMinVnd.HasValue == true && tinNguon?.GiaMaxVnd.HasValue == true
-                        ? (tinNguon.GiaMinVnd.Value + tinNguon.GiaMaxVnd.Value) / 2m
-                        : (tinNguon?.GiaMinVnd ?? tinNguon?.GiaMaxVnd));
-
-                // Lọc theo khoảng giá: GiaRaoVnd <= GiaMongMuonVND * 1.1 HOẶC NULL/<= 0 -> Giá: Liên hệ
-                if (nguongGiaTran.HasValue)
-                {
-                    if (giaNguon.HasValue && giaNguon.Value > 0)
-                    {
-                        if (giaNguon.Value > nguongGiaTran.Value || (minGia.HasValue && giaNguon.Value < minGia.Value))
-                        {
-                            continue;
-                        }
-                    }
-                }
-
-                // Lọc theo diện tích nếu nguồn MXH có lưu
-                if (tieuChi.DienTichMin.HasValue && tinNguon?.DienTich.HasValue == true)
-                {
-                    if (tinNguon.DienTich.Value < tieuChi.DienTichMin.Value)
-                    {
-                        continue;
-                    }
-                }
-
-                string giaHienThi;
-                if (!giaNguon.HasValue || giaNguon.Value <= 0)
-                {
-                    giaHienThi = !string.IsNullOrWhiteSpace(tinNguon?.GiaRaoVnd)
-                        ? tinNguon.GiaRaoVnd.Trim()
-                        : "Giá: Liên hệ";
-                }
-                else if (giaNguon.Value >= 1000000000m)
-                {
-                    giaHienThi = $"{giaNguon.Value / 1000000000m:0.##} tỷ";
-                }
-                else if (giaNguon.Value >= 1000000m)
-                {
-                    giaHienThi = $"{giaNguon.Value / 1000000m:0.##} triệu";
-                }
-                else
-                {
-                    giaHienThi = $"{giaNguon.Value:N0} đ";
-                }
-
-                // Link bài gốc Facebook hoặc Link Profile Facebook
-                string linkMxh = !string.IsNullOrEmpty(tinNguon?.Urltin) 
-                    ? tinNguon.Urltin 
-                    : (!string.IsNullOrEmpty(l.LinkProfileMxh) ? l.LinkProfileMxh : "https://facebook.com");
-
-                ketQuaList.Add(new KetQuaKhopItemDto
-                {
-                    NguonTin = "LeadMXH",
-                    Id = l.MaLead,
-                    TieuDe = tinNguon?.TieuDe ?? l.NoiDungNhuCau ?? "Bất động sản từ Mạng xã hội",
-                    GiaRaoVnd = giaNguon,
-                    GiaHienThi = giaHienThi,
-                    TenKhuVuc = l.MaPhuongXaNavigation?.TenPhuongXa ?? tinNguon?.PhuongXaNguon ?? "Nghệ An",
-                    TenLoaiBds = tinNguon?.LoaiBdsnguon ?? "BĐS Mạng xã hội",
-                    DienTich = tinNguon?.DienTich,
-                    SoPhongNgu = null,
-                    HinhAnh = null,
-                    SoDienThoai = l.SoDienThoai ?? "0945112233",
-                    TenLienHe = l.TenKhachHang ?? "Chính chủ MXH",
-                    UrlTinGoc = linkMxh,
-                    CoLinkMxh = true,
-                    NgayDang = l.NgayQuet ?? tinNguon?.NgayDangNguon
                 });
             }
 

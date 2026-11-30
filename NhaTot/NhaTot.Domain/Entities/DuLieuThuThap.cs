@@ -46,6 +46,16 @@ public partial class DuLieuThuThap
 
     public string? TrangThaiXuLy { get; set; }
 
+    public DateTime? LastPriceChangeAtUtc { get; set; }
+
+    public string? PreviousGiaRaoVnd { get; set; }
+
+    public long? CrawlRunId { get; set; }
+
+    public string? CanonicalUrlHash { get; set; }
+
+    public virtual CrawlRun? CrawlRunNavigation { get; set; }
+
     public virtual ICollection<LeadKhachHangNhuCau> LeadKhachHangNhuCaus { get; set; } = new List<LeadKhachHangNhuCau>();
 
     public virtual ICollection<LichSuXuLyDuLieu> LichSuXuLyDuLieus { get; set; } = new List<LichSuXuLyDuLieu>();

@@ -1,0 +1,67 @@
+@model NhaTot.Web.Areas.Admin.Models.SocialIntakeModel
+@{
+    Layout = "_AdminLayout";
+    ViewData["Title"] = "Nhập bài MXH (Nhu cầu mua / thuê)";
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+        <h3 class="fw-bold mb-1 text-dark"><i class="bi bi-share text-success me-2"></i>Nhập bài chia sẻ từ Mạng Xã Hội</h3>
+        <p class="text-muted mb-0">Nạp bài người dùng chia sẻ kèm URL gốc từ Facebook/TikTok. Hệ thống không tự động cào ngầm MXH và không gọi AI trả phí.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a asp-action="DuLieu" class="btn btn-outline-primary">Dữ liệu đã thu thập</a>
+        <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
+    </div>
+</div>
+
+@if (TempData["IntakeMessage"] is string msg)
+{
+    <div class="alert alert-success" role="status">@msg</div>
+}
+
+<form asp-action="SocialIntake" method="post" class="card border-0 shadow-sm card-body gap-3">
+    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+
+    <div>
+        <label asp-for="OriginalUrl" class="form-label fw-semibold">URL bài viết gốc (Facebook / TikTok) <span class="text-danger">*</span></label>
+        <input asp-for="OriginalUrl" class="form-control" placeholder="https://www.facebook.com/groups/... hoặc https://www.tiktok.com/..." required />
+    </div>
+
+    <div>
+        <label asp-for="Content" class="form-label fw-semibold">Nội dung bài viết <span class="text-danger">*</span></label>
+        <textarea asp-for="Content" class="form-control" rows="5" placeholder="Dán nội dung bài tìm mua / tìm thuê bất động sản tại Nghệ An, Hà Tĩnh..." required></textarea>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-md-4">
+            <label asp-for="TransactionType" class="form-label fw-semibold">Loại giao dịch dự kiến</label>
+            <select asp-for="TransactionType" class="form-select">
+                <option value="BAN">Mua bán (BAN)</option>
+                <option value="CHO_THUE">Cho thuê (CHO_THUE)</option>
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label asp-for="CustomerName" class="form-label fw-semibold">Tên người đăng / khách hàng</label>
+            <input asp-for="CustomerName" class="form-control" placeholder="Ví dụ: Nguyễn Văn A" />
+        </div>
+        <div class="col-md-4">
+            <label asp-for="Phone" class="form-label fw-semibold">Số điện thoại liên hệ</label>
+            <input asp-for="Phone" class="form-control" placeholder="Để trống nếu bài không có SĐT" />
+        </div>
+    </div>
+
+    <div class="form-check">
+        <input asp-for="AllowContactShare" class="form-check-input" />
+        <label asp-for="AllowContactShare" class="form-check-label fw-semibold">
+            Người đăng đồng ý chia sẻ thông tin liên hệ với chủ tin bán phù hợp (AllowContactShare)
+        </label>
+    </div>
+
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-success px-4">
+            <i class="bi bi-check2-circle me-1"></i> Lưu &amp; Bóc tách bằng quy tắc
+        </button>
+        <a asp-action="DuLieu" class="btn btn-light">Hủy</a>
+    </div>
+</form>

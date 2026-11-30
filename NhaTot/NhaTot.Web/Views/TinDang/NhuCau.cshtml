@@ -1,0 +1,148 @@
+@model NhaTot.Web.Models.SellerDemandListViewModel
+@using NhaTot.Web.Services
+@{
+    ViewData["Title"] = $"Nhu cầu mua phù hợp - Tin #{Model.MaTin}";
+    var isClosed = Model.ClosedAtUtc.HasValue;
+}
+
+<div class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <a href="/NguoiDung/QuanLyTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+            <i class="bi bi-arrow-left me-1"></i>Quay lại quản lý tin
+        </a>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <a href="/TinDang/ChiTiet/@Model.MaTin" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                Xem tin đăng
+            </a>
+        </div>
+    </div>
+
+    <div class="card border shadow-sm rounded-4 p-4 mb-4 bg-white">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+            <div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <h4 class="fw-bold text-dark mb-0">@Model.TieuDeTin</h4>
+                    @if (isClosed)
+                    {
+                        <span class="badge bg-secondary-subtle text-secondary border rounded-pill">Đã đóng</span>
+                    }
+                    else if (Model.TrangThaiTin == "APPROVED")
+                    {
+                        <span class="badge bg-success-subtle text-success border rounded-pill">Đang hiển thị</span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-warning-subtle text-warning border rounded-pill">@Model.TrangThaiTin</span>
+                    }
+                </div>
+                <div class="text-muted small">
+                    @(Model.TenLoaiBds ?? "Bất động sản") &middot;
+                    @(Model.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Mua bán") &middot;
+                    @(Model.TenKhuVuc ?? "Nghệ An / Hà Tĩnh")
+                </div>
+            </div>
+            <div class="text-md-end">
+                <div class="fw-bold text-danger fs-5">
+                    @(Model.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(Model.GiaRaoVnd.Value) : "Liên hệ")
+                </div>
+                <span class="badge rounded-pill @(Model.ReceiveDemandNotifications ? "bg-success-subtle text-success" : "bg-light text-secondary border")">
+                    @(Model.ReceiveDemandNotifications ? "Nhận email nhu cầu: Bật" : "Nhận email nhu cầu: Tắt")
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="fw-bold text-dark mb-0">
+            <i class="bi bi-people-fill text-primary me-2"></i>Danh sách nhu cầu tìm mua phù hợp
+            <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">@Model.Leads.Count</span>
+        </h5>
+    </div>
+
+    @if (!Model.Leads.Any())
+    {
+        <div class="card border shadow-sm rounded-4 p-5 text-center bg-white">
+            <i class="bi bi-search fs-1 text-muted mb-3"></i>
+            <h5 class="fw-bold text-dark">Chưa có nhu cầu tìm mua phù hợp</h5>
+            <p class="text-muted small mb-0">Khi có nhu cầu tìm mua đã duyệt khớp loại BĐS, địa bàn và ngân sách, hệ thống sẽ tự động hiển thị tại đây.</p>
+        </div>
+    }
+    else
+    {
+        <div class="row g-3">
+            @foreach (var lead in Model.Leads)
+            {
+                <div class="col-md-6">
+                    <article class="card border shadow-sm rounded-4 h-100 p-3 bg-white d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                            <span class="badge rounded-pill bg-primary-subtle text-primary">
+                                @lead.NguonHienThi
+                            </span>
+                            <small class="text-muted">@(lead.NgayTao?.ToString("dd/MM/yyyy HH:mm") ?? "--")</small>
+                        </div>
+
+                        <h6 class="fw-bold text-dark mb-2">@lead.TenKhachHangHienThi</h6>
+
+                        <div class="d-flex flex-wrap gap-2 mb-2">
+                            @if (!string.IsNullOrWhiteSpace(lead.NganSachHienThi))
+                            {
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+                                    Ngân sách: @lead.NganSachHienThi
+                                </span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(lead.DienTichHienThi))
+                            {
+                                <span class="badge bg-light text-dark border">
+                                    Diện tích: @lead.DienTichHienThi
+                                </span>
+                            }
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(lead.NoiDungNhuCau))
+                        {
+                            <p class="small text-dark mb-2">@lead.NoiDungNhuCau</p>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(lead.LyDoKhop))
+                        {
+                            <p class="small text-muted mb-2"><i class="bi bi-check2-circle text-success me-1"></i>@lead.LyDoKhop</p>
+                        }
+
+                        <div class="mt-auto pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div>
+                                @if (lead.AllowContactShare && !string.IsNullOrWhiteSpace(lead.SoDienThoaiHienThi))
+                                {
+                                    <a href="tel:@lead.SoDienThoaiHienThi" class="btn btn-sm btn-success rounded-pill px-3">
+                                        <i class="bi bi-telephone-fill me-1"></i>@lead.SoDienThoaiHienThi
+                                    </a>
+                                }
+                                else if (!lead.AllowContactShare)
+                                {
+                                    <span class="small text-muted">
+                                        <i class="bi bi-shield-lock me-1"></i>Người mua chưa chia sẻ SĐT trực tiếp
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="small text-muted">Chưa có SĐT</span>
+                                }
+                            </div>
+                            <div>
+                                @if (!string.IsNullOrWhiteSpace(lead.UrlNguon))
+                                {
+                                    <a href="@lead.UrlNguon" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                        <i class="bi bi-box-arrow-up-right me-1"></i>Xem bài gốc
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="small text-muted">Chưa có URL nguồn</span>
+                                }
+                            </div>
+                        </div>
+                    </article>
+                </div>
+            }
+        </div>
+    }
+</div>

@@ -2,10 +2,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NhaTot.Domain\NhaTot.Domain.csproj" />
-    <EmbeddedResource Include="..\ToolCaoData\sql\003_raw_posts.sql" LogicalName="SocialBot.Sql.003" />
-    <EmbeddedResource Include="..\ToolCaoData\sql\005_review_posts.sql" LogicalName="SocialBot.Sql.005" />
-    <EmbeddedResource Include="..\ToolCaoData\sql\006_crawl_schedule.sql" LogicalName="SocialBot.Sql.006" />
-    <EmbeddedResource Include="..\ToolCaoData\sql\007_apify_settings.sql" LogicalName="SocialBot.Sql.007" />
+    <EmbeddedResource Include="Sql\003_raw_posts.sql" LogicalName="SocialBot.Sql.003" />
+    <EmbeddedResource Include="Sql\005_review_posts.sql" LogicalName="SocialBot.Sql.005" />
+    <EmbeddedResource Include="Sql\006_crawl_schedule.sql" LogicalName="SocialBot.Sql.006" />
+    <EmbeddedResource Include="Sql\007_crawl_notify_upgrade.sql" LogicalName="SocialBot.Sql.007" />
   </ItemGroup>
 
   <ItemGroup>

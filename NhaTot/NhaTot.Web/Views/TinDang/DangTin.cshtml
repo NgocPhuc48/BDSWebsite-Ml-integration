@@ -275,6 +275,16 @@
 
                         <hr class="my-4" />
 
+                        <div class="form-check form-switch mb-4">
+                            <input asp-for="ReceiveDemandNotifications" class="form-check-input" />
+                            <label asp-for="ReceiveDemandNotifications" class="form-check-label fw-semibold">
+                                Nhận email khi có khách hàng tìm mua phù hợp
+                            </label>
+                            <div class="form-text text-muted">
+                                Sau khi tin được duyệt, hệ thống sẽ tự động đối soát với nhu cầu tìm mua đã duyệt và gửi thông báo về email tài khoản của bạn.
+                            </div>
+                        </div>
+
                         <div class="d-flex justify-content-end gap-2">
                             <a href="/" class="btn btn-secondary px-4 rounded-pill">Hủy bỏ</a>
                             <button type="submit" class="btn btn-success px-5 fw-bold rounded-pill shadow-sm">

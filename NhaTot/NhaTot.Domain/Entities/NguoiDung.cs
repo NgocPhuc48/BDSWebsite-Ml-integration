@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace NhaTot.Domain.Entities;
@@ -22,6 +22,8 @@ public partial class NguoiDung
     public DateTime? NgayTao { get; set; }
 
     public DateTime? NgayCapNhat { get; set; }
+
+    public bool EmailNotificationsEnabled { get; set; } = false;
 
     public virtual ICollection<BaoCaoTinDang> BaoCaoTinDangMaNguoiBaoCaoNavigations { get; set; } = new List<BaoCaoTinDang>();
 
@@ -52,6 +54,8 @@ public partial class NguoiDung
     public virtual ICollection<ViTaiKhoan> ViTaiKhoans { get; set; } = new List<ViTaiKhoan>();
 
     public virtual ICollection<YeuCauTuVan> YeuCauTuVans { get; set; } = new List<YeuCauTuVan>();
+
+    public virtual ICollection<GoiDichVuNguoiDung> GoiDichVuNguoiDungs { get; set; } = new List<GoiDichVuNguoiDung>();
 
     public virtual ICollection<YeuThich> YeuThiches { get; set; } = new List<YeuThich>();
 }

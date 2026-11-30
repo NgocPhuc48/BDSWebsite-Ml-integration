@@ -1,0 +1,295 @@
+@model NhaTot.Web.Areas.Admin.Models.AdminEmailDeliveryViewModel
+@{
+    Layout = "_AdminLayout";
+    ViewData["Title"] = "Giám sát Giao Email SMTP";
+    string currentStatus = Model.FilterStatus ?? "ALL";
+    string currentType = Model.FilterRecipientType ?? "ALL";
+
+    string StatusBadgeClass(string status) => status switch
+    {
+        "SENT" => "bg-success-subtle text-success border border-success-subtle",
+        "PENDING" => "bg-info-subtle text-info-emphasis border border-info-subtle",
+        "PROCESSING" => "bg-primary-subtle text-primary border border-primary-subtle",
+        "NEEDS_RECONCILIATION" => "bg-warning-subtle text-warning-emphasis border border-warning-subtle",
+        "FAILED" => "bg-danger-subtle text-danger border border-danger-subtle",
+        "CANCELLED" => "bg-secondary-subtle text-secondary border border-secondary-subtle",
+        _ => "bg-light text-dark border"
+    };
+
+    string FormatUtc(DateTime? dt) => dt.HasValue ? dt.Value.ToString("dd/MM/yyyy HH:mm:ss") + "Z" : "—";
+    string FormatSla(double? seconds)
+    {
+        if (!seconds.HasValue) return "—";
+        if (seconds.Value < 60) return $"{seconds.Value:0.#} giây";
+        return $"{seconds.Value / 60.0:0.##} phút";
+    }
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+        <h3 class="fw-bold mb-1 text-dark">
+            <i class="bi bi-envelope-check text-primary me-2"></i>Giám sát Giao Email SMTP (Outbox)
+        </h3>
+        <p class="text-muted mb-0">Theo dõi hàng đợi EmailOutbox, Message-ID, trạng thái gửi SMTP, SLA 10 phút và đối soát lỗi mất kết nối</p>
+    </div>
+    <div>
+        <form action="/Admin/EmailDelivery/DispatchNow" method="post" class="d-inline">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="btn btn-primary fw-semibold rounded-pill px-4 py-2 shadow-sm">
+                <i class="bi bi-send-check me-1"></i>Xử lý hàng đợi ngay
+            </button>
+        </form>
+    </div>
+</div>
+
+@if (TempData["SuccessMessage"] != null)
+{
+    <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+@if (TempData["InfoMessage"] != null)
+{
+    <div class="alert alert-info alert-dismissible fade show shadow-sm" role="alert">
+        <i class="bi bi-info-circle-fill me-2"></i>@TempData["InfoMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+@if (TempData["ErrorMessage"] != null)
+{
+    <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<!-- Masked SMTP Configuration Diagnostics (Zero Secrets) -->
+<div class="card border-0 shadow-sm rounded-4 mb-4">
+    <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div class="d-flex flex-wrap align-items-center gap-3">
+            <span class="badge @(Model.SmtpConfigured ? "bg-success-subtle text-success border border-success-subtle" : "bg-warning-subtle text-warning-emphasis border border-warning-subtle") px-3 py-2">
+                <i class="bi @(Model.SmtpConfigured ? "bi-shield-check" : "bi-shield-exclamation") me-1"></i>
+                @(Model.SmtpConfigured ? "SMTP Đã cấu hình" : "SMTP Chưa cấu hình")
+            </span>
+            <span class="small text-muted">Host: <strong class="text-dark">@Model.SmtpHostMasked</strong></span>
+            <span class="small text-muted">Port: <strong class="text-dark">@Model.SmtpPort</strong></span>
+            <span class="small text-muted">TLS: <strong class="text-dark">@Model.SmtpTlsMode</strong></span>
+            <span class="small text-muted">From: <strong class="text-dark">@Model.SmtpFromAddress</strong></span>
+            <span class="small text-muted">Auth: <strong class="text-dark">@(Model.SmtpAuthEnabled ? "Đã bật (đã che thông tin)" : "Không bật")</strong></span>
+        </div>
+        <span class="small text-muted">Đạt SLA &le; 10 phút: <strong class="text-success">@Model.WithinSlaCount / @Model.SentCount</strong></span>
+    </div>
+</div>
+
+<!-- Summary Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card border-0 shadow-sm rounded-4 p-3 bg-white h-100">
+            <span class="text-muted small fw-semibold text-uppercase">Tổng Outbox</span>
+            <h3 class="fw-bold mb-0 text-dark">@Model.TotalCount</h3>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card border-0 shadow-sm rounded-4 p-3 bg-white h-100">
+            <span class="text-muted small fw-semibold text-uppercase">PENDING / PROC</span>
+            <h3 class="fw-bold mb-0 text-info">@(Model.PendingCount + Model.ProcessingCount)</h3>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card border-0 shadow-sm rounded-4 p-3 bg-white h-100">
+            <span class="text-muted small fw-semibold text-uppercase">SENT</span>
+            <h3 class="fw-bold mb-0 text-success">@Model.SentCount</h3>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card border-0 shadow-sm rounded-4 p-3 bg-white h-100">
+            <span class="text-muted small fw-semibold text-uppercase">NEEDS_RECON</span>
+            <h3 class="fw-bold mb-0 text-warning">@Model.NeedsReconciliationCount</h3>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card border-0 shadow-sm rounded-4 p-3 bg-white h-100">
+            <span class="text-muted small fw-semibold text-uppercase">FAILED</span>
+            <h3 class="fw-bold mb-0 text-danger">@Model.FailedCount</h3>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card border-0 shadow-sm rounded-4 p-3 bg-white h-100">
+            <span class="text-muted small fw-semibold text-uppercase">CANCELLED</span>
+            <h3 class="fw-bold mb-0 text-secondary">@Model.CancelledCount</h3>
+        </div>
+    </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card border-0 shadow-sm rounded-4 mb-4">
+    <div class="card-body">
+        <form action="/Admin/EmailDelivery" method="get" class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold text-muted">Trạng thái</label>
+                <select name="status" class="form-select">
+                    @foreach (var st in new[] { "ALL", "PENDING", "PROCESSING", "SENT", "NEEDS_RECONCILIATION", "FAILED", "CANCELLED" })
+                    {
+                        <option value="@st" selected="@(currentStatus == st)">@st</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold text-muted">Luồng nhận</label>
+                <select name="recipientType" class="form-select">
+                    @foreach (var rt in new[] { "ALL", "BUYER", "SELLER" })
+                    {
+                        <option value="@rt" selected="@(currentType == rt)">@rt</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-5">
+                <label class="form-label small fw-semibold text-muted">Tìm theo Email / Tiêu đề / Message-ID</label>
+                <input type="text" name="q" value="@Model.SearchQuery" class="form-control" placeholder="Nhập email, tiêu đề hoặc Message-ID..." />
+            </div>
+            <div class="col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-dark w-100">Lọc</button>
+                <a href="/Admin/EmailDelivery" class="btn btn-outline-secondary">Đặt lại</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Outbox Table -->
+<div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-4">ID / Match</th>
+                        <th>Người nhận</th>
+                        <th>Tiêu đề &amp; Message-ID</th>
+                        <th>Trạng thái</th>
+                        <th>Thử gửi</th>
+                        <th>Mốc thời gian &amp; SLA</th>
+                        <th>Chẩn đoán lỗi</th>
+                        <th class="text-end pe-4">Đối soát</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (!Model.Items.Any())
+                    {
+                        <tr>
+                            <td colspan="8" class="text-center py-5 text-muted">
+                                <i class="bi bi-inbox fs-2 d-block mb-2"></i>
+                                Không có bản ghi EmailOutbox nào phù hợp bộ lọc.
+                            </td>
+                        </tr>
+                    }
+                    else
+                    {
+                        foreach (var item in Model.Items)
+                        {
+                            <tr>
+                                <td class="ps-4">
+                                    <div class="fw-bold">#@item.Id</div>
+                                    <small class="text-muted">Match #@item.MatchResultId</small>
+                                </td>
+                                <td>
+                                    <span class="badge @(item.RecipientType == "BUYER" ? "bg-primary-subtle text-primary" : "bg-warning-subtle text-warning-emphasis") border mb-1">
+                                        @item.RecipientType
+                                    </span>
+                                    <div class="small fw-semibold">@item.RecipientEmail</div>
+                                    <small class="text-muted">User #@item.RecipientUserId</small>
+                                </td>
+                                <td style="max-width:280px;">
+                                    <div class="fw-semibold text-truncate" title="@item.Subject">@item.Subject</div>
+                                    <div class="small text-muted text-break"><code>@item.MessageId</code></div>
+                                </td>
+                                <td>
+                                    <span class="badge @StatusBadgeClass(item.Status) px-2 py-1">@item.Status</span>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">@item.AttemptCount / @item.MaxAttempts</div>
+                                    @if (item.NextAttemptAtUtc.HasValue)
+                                    {
+                                        <small class="text-muted d-block">Kế tiếp: @FormatUtc(item.NextAttemptAtUtc)</small>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(item.LockedBy))
+                                    {
+                                        <small class="text-muted d-block">Lock: @item.LockedBy</small>
+                                    }
+                                </td>
+                                <td class="small text-nowrap">
+                                    <div>Nhận nguồn: @FormatUtc(item.SourceReceivedAtUtc)</div>
+                                    <div>Duyệt: @FormatUtc(item.ApprovedAtUtc)</div>
+                                    <div>Tạo outbox: @FormatUtc(item.CreatedAtUtc)</div>
+                                    <div>Gửi SMTP: @FormatUtc(item.SentAtUtc)</div>
+                                    @if (item.DeliverySlaSeconds.HasValue)
+                                    {
+                                        <div class="mt-1">
+                                            <span class="badge @(item.IsWithinTenMinuteSla == true ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">
+                                                SLA: @FormatSla(item.DeliverySlaSeconds) (@(item.IsWithinTenMinuteSla == true ? "≤ 10 phút" : "> 10 phút"))
+                                            </span>
+                                        </div>
+                                    }
+                                </td>
+                                <td style="max-width:240px;">
+                                    @if (!string.IsNullOrWhiteSpace(item.LastErrorMasked))
+                                    {
+                                        <small class="text-danger text-break">@item.LastErrorMasked</small>
+                                    }
+                                    else
+                                    {
+                                        <small class="text-muted">—</small>
+                                    }
+                                </td>
+                                <td class="text-end pe-4">
+                                    @if (item.Status is "NEEDS_RECONCILIATION" or "FAILED")
+                                    {
+                                        <form action="/Admin/EmailDelivery/Reconcile/@item.Id" method="post" class="d-flex flex-column gap-1 align-items-end">
+                                            @Html.AntiForgeryToken()
+                                            <div class="d-flex gap-1">
+                                                <select name="resolution" class="form-select form-select-sm" style="width:auto;">
+                                                    <option value="REQUEUE">REQUEUE</option>
+                                                    <option value="MARK_SENT">MARK_SENT</option>
+                                                    <option value="MARK_FAILED">MARK_FAILED</option>
+                                                    <option value="CANCEL">CANCEL</option>
+                                                </select>
+                                                <button type="submit" class="btn btn-sm btn-outline-primary">Xác nhận</button>
+                                            </div>
+                                            <input type="text" name="note" class="form-control form-control-sm" placeholder="Ghi chú đối soát (tùy chọn)" style="max-width:210px;" />
+                                        </form>
+                                    }
+                                    else if (item.Status == "PENDING")
+                                    {
+                                        <form action="/Admin/EmailDelivery/Reconcile/@item.Id" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="resolution" value="CANCEL" />
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary">Hủy gửi</button>
+                                        </form>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted small">—</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@if (Model.TotalPages > 1)
+{
+    <nav class="mt-3" aria-label="Phân trang EmailOutbox">
+        <ul class="pagination justify-content-end mb-0">
+            @for (int p = 1; p <= Model.TotalPages; p++)
+            {
+                <li class="page-item @(p == Model.Page ? "active" : "")">
+                    <a class="page-link" href="/Admin/EmailDelivery?status=@Uri.EscapeDataString(currentStatus)&recipientType=@Uri.EscapeDataString(currentType)&q=@Uri.EscapeDataString(Model.SearchQuery)&page=@p">@p</a>
+                </li>
+            }
+        </ul>
+    </nav>
+}

@@ -5,6 +5,7 @@ public sealed class LichCaoDuLieu
     public int Id { get; set; }
     public bool Enabled { get; set; }
     public int IntervalMinutes { get; set; } = 60;
+    public int CooldownMinutes { get; set; } = 15;
     public int PostsPerSource { get; set; } = 10;
     public int LookbackDays { get; set; } = 1;
     public DateTime? NextRunUtc { get; set; }
@@ -13,5 +14,4 @@ public sealed class LichCaoDuLieu
     public string? SourcesJson { get; set; }
     public string Status { get; set; } = "IDLE";
     public string? LastMessage { get; set; }
-    public string? EncryptedApifyToken { get; set; }
 }

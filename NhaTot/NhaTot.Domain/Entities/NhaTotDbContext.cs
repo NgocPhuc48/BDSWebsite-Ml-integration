@@ -26,7 +26,15 @@ public partial class NhaTotDbContext : DbContext
 
     public virtual DbSet<ChiTietNha> ChiTietNhas { get; set; }
 
+    public virtual DbSet<CrawlJob> CrawlJobs { get; set; }
+
+    public virtual DbSet<CrawlRun> CrawlRuns { get; set; }
+
     public virtual DbSet<DuLieuThuThap> DuLieuThuThaps { get; set; }
+
+    public virtual DbSet<EmailOutbox> EmailOutboxes { get; set; }
+
+    public virtual DbSet<GoiDichVuNguoiDung> GoiDichVuNguoiDungs { get; set; }
 
     public virtual DbSet<KetQuaDanhGiaMoHinh> KetQuaDanhGiaMoHinhs { get; set; }
 
@@ -43,6 +51,8 @@ public partial class NhaTotDbContext : DbContext
     public virtual DbSet<LichSuXuLyDuLieu> LichSuXuLyDuLieus { get; set; }
 
     public virtual DbSet<LoaiBd> LoaiBds { get; set; }
+
+    public virtual DbSet<MatchResult> MatchResults { get; set; }
 
     public virtual DbSet<MucTieuTheoDoiGia> MucTieuTheoDoiGias { get; set; }
 
@@ -217,10 +227,32 @@ public partial class NhaTotDbContext : DbContext
             entity.Property(e => e.Urltin)
                 .HasMaxLength(1500)
                 .HasColumnName("URLTin");
+            entity.Property(e => e.MaLoaiBdsDaDuyet).HasColumnName("MaLoaiBdsDaDuyet");
+            entity.Property(e => e.MaPhuongXaDaDuyet).HasColumnName("MaPhuongXaDaDuyet");
+            entity.Property(e => e.LoaiGiaoDichDaDuyet)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .HasColumnName("LoaiGiaoDichDaDuyet");
+            entity.Property(e => e.LoaiNoiDungDaDuyet)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .HasColumnName("LoaiNoiDungDaDuyet");
+            entity.Property(e => e.PreviousGiaRaoVnd)
+                .HasMaxLength(200)
+                .HasColumnName("PreviousGiaRaoVND");
+            entity.Property(e => e.CanonicalUrlHash)
+                .HasMaxLength(64)
+                .IsUnicode(false)
+                .IsFixedLength();
 
             entity.HasOne(d => d.MaNguonNavigation).WithMany(p => p.DuLieuThuThaps)
                 .HasForeignKey(d => d.MaNguon)
                 .HasConstraintName("FK_DuLieuThuThap_NguonDuLieu");
+
+            entity.HasOne(d => d.CrawlRunNavigation).WithMany(p => p.DuLieuThuThaps)
+                .HasForeignKey(d => d.CrawlRunId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_DuLieuThuThap_CrawlRuns");
         });
 
         modelBuilder.Entity<KetQuaDanhGiaMoHinh>(entity =>
@@ -266,6 +298,19 @@ public partial class NhaTotDbContext : DbContext
                 .HasMaxLength(20)
                 .IsUnicode(false);
             entity.Property(e => e.TenKhachHang).HasMaxLength(150);
+            entity.Property(e => e.MaLoaiBds).HasColumnName("MaLoaiBDS");
+            entity.Property(e => e.NganSachMinVnd)
+                .HasColumnType("decimal(18, 2)")
+                .HasColumnName("NganSachMinVND");
+            entity.Property(e => e.NganSachMaxVnd)
+                .HasColumnType("decimal(18, 2)")
+                .HasColumnName("NganSachMaxVND");
+            entity.Property(e => e.DienTichMin).HasColumnType("decimal(12, 2)");
+            entity.Property(e => e.DienTichMax).HasColumnType("decimal(12, 2)");
+            entity.Property(e => e.ApprovalStatus)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
 
             entity.HasOne(d => d.MaDuLieuNavigation).WithMany(p => p.LeadKhachHangNhuCaus)
                 .HasForeignKey(d => d.MaDuLieu)
@@ -274,6 +319,26 @@ public partial class NhaTotDbContext : DbContext
             entity.HasOne(d => d.MaPhuongXaNavigation).WithMany(p => p.LeadKhachHangNhuCaus)
                 .HasForeignKey(d => d.MaPhuongXa)
                 .HasConstraintName("FK_LeadKhachHangNhuCau_PhuongXa");
+
+            entity.HasOne(d => d.MaLoaiBdsNavigation).WithMany()
+                .HasForeignKey(d => d.MaLoaiBds)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_LeadKhachHangNhuCau_LoaiBDS");
+
+            entity.HasOne(d => d.MaTinhNavigation).WithMany()
+                .HasForeignKey(d => d.MaTinh)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_LeadKhachHangNhuCau_TinhThanh");
+
+            entity.HasOne(d => d.MaQuanHuyenNavigation).WithMany()
+                .HasForeignKey(d => d.MaQuanHuyen)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_LeadKhachHangNhuCau_QuanHuyen");
+
+            entity.HasOne(d => d.CreatedByUserNavigation).WithMany()
+                .HasForeignKey(d => d.CreatedByUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_LeadKhachHangNhuCau_CreatedByUser");
         });
 
         modelBuilder.Entity<LichHen>(entity =>
@@ -484,6 +549,11 @@ public partial class NhaTotDbContext : DbContext
             entity.Property(e => e.TrangThai)
                 .HasMaxLength(20)
                 .IsUnicode(false);
+            entity.Property(e => e.AllowedDomains).HasMaxLength(1000);
+            entity.Property(e => e.SourceType)
+                .HasMaxLength(30)
+                .IsUnicode(false);
+            entity.Property(e => e.LastError).HasMaxLength(1000);
         });
 
         modelBuilder.Entity<NhatKyHeThong>(entity =>
@@ -730,6 +800,204 @@ public partial class NhaTotDbContext : DbContext
         {
             entity.ToTable("LichCaoDuLieu");
             entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.ActiveRunId)
+                .HasMaxLength(100)
+                .IsUnicode(false);
+            entity.Property(e => e.Status)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.LastMessage).HasMaxLength(1000);
+        });
+
+        modelBuilder.Entity<GoiDichVuNguoiDung>(entity =>
+        {
+            entity.ToTable("GoiDichVuNguoiDung");
+            entity.HasKey(e => e.MaGoiNguoiDung);
+
+            entity.Property(e => e.MaGoi)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+            entity.Property(e => e.TrangThai)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+            entity.Property(e => e.GiaVnd)
+                .HasColumnType("decimal(18, 2)");
+
+            entity.HasOne(d => d.MaNguoiDungNavigation).WithMany(p => p.GoiDichVuNguoiDungs)
+                .HasForeignKey(d => d.MaNguoiDung)
+                .HasConstraintName("FK_GoiDichVuNguoiDung_NguoiDung");
+        });
+
+        modelBuilder.Entity<CrawlRun>(entity =>
+        {
+            entity.ToTable("CrawlRuns");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.TriggerType)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.Status)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.StopReason).HasMaxLength(1000);
+
+            entity.HasIndex(e => new { e.SourceId, e.StartedAtUtc })
+                .HasDatabaseName("IX_CrawlRuns_SourceId_StartedAtUtc");
+
+            entity.HasOne(d => d.SourceNavigation).WithMany(p => p.CrawlRuns)
+                .HasForeignKey(d => d.SourceId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlRuns_NguonDuLieu");
+        });
+
+        modelBuilder.Entity<CrawlJob>(entity =>
+        {
+            entity.ToTable("CrawlJobs");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.CooldownKey)
+                .HasMaxLength(120)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.TransactionType)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.Status)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.ErrorMessage).HasMaxLength(1000);
+
+            entity.HasIndex(e => new { e.Status, e.CreatedAtUtc })
+                .HasDatabaseName("IX_CrawlJobs_Status_CreatedAtUtc");
+            entity.HasIndex(e => new { e.CooldownKey, e.CooldownUntilUtc })
+                .HasDatabaseName("IX_CrawlJobs_CooldownKey_CooldownUntilUtc");
+
+            entity.HasOne(d => d.ProvinceNavigation).WithMany()
+                .HasForeignKey(d => d.ProvinceId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlJobs_TinhThanh");
+            entity.HasOne(d => d.WardNavigation).WithMany()
+                .HasForeignKey(d => d.WardId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlJobs_PhuongXa");
+            entity.HasOne(d => d.PropertyTypeNavigation).WithMany()
+                .HasForeignKey(d => d.PropertyTypeId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlJobs_LoaiBDS");
+            entity.HasOne(d => d.TriggeredByUserNavigation).WithMany()
+                .HasForeignKey(d => d.TriggeredByUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlJobs_NguoiDung");
+            entity.HasOne(d => d.TargetNavigation).WithMany()
+                .HasForeignKey(d => d.TargetId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlJobs_MucTieuTheoDoiGia");
+            entity.HasOne(d => d.CrawlRunNavigation).WithMany(p => p.CrawlJobs)
+                .HasForeignKey(d => d.CrawlRunId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_CrawlJobs_CrawlRuns");
+        });
+
+        modelBuilder.Entity<MatchResult>(entity =>
+        {
+            entity.ToTable("MatchResults");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.DedupeKey)
+                .HasMaxLength(160)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.HasIndex(e => e.DedupeKey)
+                .IsUnique()
+                .HasDatabaseName("UX_MatchResults_DedupeKey");
+
+            entity.Property(e => e.RecipientType)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.SimilarityScore).HasColumnType("decimal(5, 2)");
+            entity.Property(e => e.MatchedPriceVnd).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.MatchReasons).HasMaxLength(1000);
+            entity.Property(e => e.TargetUrl)
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(e => e.SourceUrl).HasMaxLength(1500);
+
+            entity.HasOne(d => d.RecipientUserNavigation).WithMany()
+                .HasForeignKey(d => d.RecipientUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_MatchResults_NguoiDung");
+            entity.HasOne(d => d.TargetNavigation).WithMany()
+                .HasForeignKey(d => d.TargetId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_MatchResults_MucTieuTheoDoiGia");
+            entity.HasOne(d => d.ListingNavigation).WithMany()
+                .HasForeignKey(d => d.ListingId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_MatchResults_TinDang");
+            entity.HasOne(d => d.SourceDataNavigation).WithMany()
+                .HasForeignKey(d => d.SourceDataId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_MatchResults_DuLieuThuThap");
+            entity.HasOne(d => d.LeadNavigation).WithMany()
+                .HasForeignKey(d => d.LeadId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_MatchResults_LeadKhachHangNhuCau");
+        });
+
+        modelBuilder.Entity<EmailOutbox>(entity =>
+        {
+            entity.ToTable("EmailOutbox");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.IdempotencyKey)
+                .HasMaxLength(200)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.HasIndex(e => e.IdempotencyKey)
+                .IsUnique()
+                .HasDatabaseName("UX_EmailOutbox_IdempotencyKey");
+
+            entity.Property(e => e.RecipientType)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.RecipientEmail)
+                .HasMaxLength(254)
+                .IsRequired();
+            entity.Property(e => e.Subject)
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(e => e.MessageId)
+                .HasMaxLength(255)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.Status)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.LockedBy)
+                .HasMaxLength(100)
+                .IsUnicode(false);
+            entity.Property(e => e.LastError).HasMaxLength(1000);
+
+            entity.HasIndex(e => new { e.Status, e.NextAttemptAtUtc })
+                .HasDatabaseName("IX_EmailOutbox_Status_NextAttemptAtUtc");
+
+            entity.HasOne(d => d.MatchResultNavigation).WithMany(p => p.EmailOutboxes)
+                .HasForeignKey(d => d.MatchResultId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_EmailOutbox_MatchResults");
+            entity.HasOne(d => d.RecipientUserNavigation).WithMany()
+                .HasForeignKey(d => d.RecipientUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_EmailOutbox_NguoiDung");
         });
 
         OnModelCreatingPartial(modelBuilder);

@@ -72,6 +72,9 @@ namespace NhaTot.Web.Models
         public decimal DonGiaTrenM2Vnd { get; set; }
         public double? DoTinCayPhanTram { get; set; }
         public int? MaPhienBan { get; set; }
+        public bool IsPro { get; set; }
+        public int AiRemaining { get; set; }
+        public int AiLimit { get; set; }
 
         public string TenMoHinh { get; set; } = "";
         public DateTime ThoiGianThucHien { get; set; } = DateTime.Now;

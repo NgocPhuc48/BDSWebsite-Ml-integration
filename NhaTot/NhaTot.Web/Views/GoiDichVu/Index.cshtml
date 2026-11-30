@@ -1,0 +1,254 @@
+@using NhaTot.Web.Services
+@{
+    ViewData["Title"] = "Bảng giá gói dịch vụ Free & Pro";
+    var plan = ViewBag.PlanStatus as UserPlanStatusDto;
+    bool isLoggedIn = User.Identity?.IsAuthenticated == true && plan != null;
+}
+
+<style>
+    .pricing-hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 65%, #0ea5e9 100%);
+        color: #ffffff;
+        border-radius: 20px;
+    }
+    .plan-card {
+        border-radius: 20px;
+        border: 1px solid #e2e8f0;
+        background: #ffffff;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .plan-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.14);
+    }
+    .plan-card-pro {
+        border: 2px solid #2563eb;
+        box-shadow: 0 18px 40px -14px rgba(37, 99, 235, 0.25);
+    }
+</style>
+
+<div class="container py-4 py-lg-5">
+    <div class="pricing-hero p-4 p-md-5 mb-4 shadow-sm">
+        <div class="row align-items-center g-3">
+            <div class="col-lg-8">
+                <span class="badge bg-white bg-opacity-15 text-white border border-white border-opacity-25 rounded-pill px-3 py-2 mb-3">
+                    <i class="bi bi-stars me-1 text-warning"></i> Gói dịch vụ NhaTot.vn
+                </span>
+                <h2 class="fw-bold mb-2">Chọn gói phù hợp cho hành trình tìm &amp; định giá nhà</h2>
+                <p class="mb-0 text-white-50">
+                    Trải nghiệm miễn phí với gói Free hoặc mở khóa toàn bộ công cụ Định giá AI, Độ tin cậy, Cảnh báo &amp; 10 Bẫy giá song song với gói Pro.
+                </p>
+            </div>
+            @if (isLoggedIn)
+            {
+                <div class="col-lg-4 text-lg-end">
+                    <div class="bg-white bg-opacity-10 border border-white border-opacity-20 rounded-4 p-3 d-inline-block text-start">
+                        <div class="small text-white-50">Số dư ví hiện tại</div>
+                        <div class="fs-4 fw-bold text-warning">@plan!.SoDuVi.ToString("N0") đ</div>
+                        <a href="/NguoiDung/QuanLyVi" class="btn btn-sm btn-light rounded-pill fw-semibold mt-2">
+                            <i class="bi bi-plus-circle me-1"></i>Nạp thêm vào ví
+                        </a>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
+            <a href="/NguoiDung/QuanLyVi" class="alert-link ms-2">Đến ví nạp tiền</a>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    @if (isLoggedIn && !string.IsNullOrEmpty(plan!.RenewalMessage))
+    {
+        <div class="alert alert-info rounded-3 shadow-sm">
+            <i class="bi bi-info-circle-fill me-2"></i>@plan.RenewalMessage
+        </div>
+    }
+
+    @if (isLoggedIn)
+    {
+        <div class="card border-0 shadow-sm rounded-4 mb-4">
+            <div class="card-body p-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <div class="small text-muted">Gói hiện tại của bạn</div>
+                    <div class="d-flex align-items-center gap-2 mt-1">
+                        <span class="badge @(plan!.IsPro ? "bg-primary" : "bg-secondary") rounded-pill px-3 py-2 fs-6">
+                            @plan.PlanName
+                        </span>
+                        @if (plan.IsPro && plan.NgayHetHan.HasValue)
+                        {
+                            <span class="small text-muted">
+                                Hết hạn: <strong>@plan.NgayHetHan.Value.ToString("dd/MM/yyyy")</strong>
+                            </span>
+                        }
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-3">
+                    <div class="px-3 py-2 bg-light rounded-3 border">
+                        <div class="small text-muted">Định giá AI tháng này</div>
+                        <div class="fw-bold text-dark">@plan.AiUsedThisMonth / @plan.AiLimitPerMonth lượt <span class="text-primary">(còn @plan.AiRemaining)</span></div>
+                    </div>
+                    <div class="px-3 py-2 bg-light rounded-3 border">
+                        <div class="small text-muted">Bẫy giá đang chạy</div>
+                        <div class="fw-bold text-dark">@plan.ActiveBayGiaCount / @plan.MaxActiveBayGia mục tiêu</div>
+                    </div>
+                </div>
+
+                @if (plan.IsPro)
+                {
+                    <form asp-controller="GoiDichVu" asp-action="CapNhatGiaHan" method="post" class="d-flex align-items-center gap-2">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="tuDongGiaHan" value="@(plan.TuDongGiaHan ? "false" : "true")" />
+                        <span class="small text-muted">Tự động gia hạn:</span>
+                        <button type="submit" class="btn btn-sm @(plan.TuDongGiaHan ? "btn-success" : "btn-outline-secondary") rounded-pill fw-semibold">
+                            @(plan.TuDongGiaHan ? "Đang bật · Bấm để tắt" : "Đang tắt · Bấm để bật")
+                        </button>
+                    </form>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="row g-4 justify-content-center align-items-stretch">
+        <!-- GÓI FREE -->
+        <div class="col-lg-5">
+            <div class="card plan-card h-100 p-4 d-flex flex-column">
+                <div class="mb-3">
+                    <span class="badge bg-light text-secondary border rounded-pill px-3 py-2 fw-semibold">FREE</span>
+                    <h3 class="fw-bold text-dark mt-3 mb-1">Gói Free</h3>
+                    <p class="text-muted small mb-0">Trải nghiệm cơ bản cho người dùng mới</p>
+                </div>
+
+                <div class="my-3 pb-3 border-bottom">
+                    <span class="display-6 fw-bold text-dark">0đ</span>
+                    <span class="text-muted">/ vĩnh viễn</span>
+                </div>
+
+                <ul class="list-unstyled d-grid gap-3 mb-4 flex-grow-1">
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-success mt-1"></i>
+                        <span><strong>@SubscriptionService.FreeAiLimitPerMonth lượt</strong> Định giá AI mỗi tháng</span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-success mt-1"></i>
+                        <span><strong>@SubscriptionService.FreeMaxActiveBayGia Bẫy giá mục tiêu</strong> (chạy thử song song)</span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-success mt-1"></i>
+                        <span>Đăng tin thường &amp; xem gợi ý cơ bản từ <code>TinDang</code></span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2 text-muted">
+                        <i class="bi bi-lock-fill text-secondary mt-1"></i>
+                        <span>Giới hạn chi tiết <code>DoTinCay</code>, <code>CanhBao</code> &amp; lịch sử định giá</span>
+                    </li>
+                </ul>
+
+                @if (isLoggedIn && !plan!.IsPro)
+                {
+                    <button type="button" class="btn btn-outline-secondary rounded-pill py-2 fw-semibold" disabled>
+                        Đang sử dụng gói Free
+                    </button>
+                }
+                else if (!isLoggedIn)
+                {
+                    <a href="/TaiKhoan/DangKy" class="btn btn-outline-primary rounded-pill py-2 fw-semibold">
+                        Đăng ký dùng Free ngay
+                    </a>
+                }
+                else
+                {
+                    <a href="/DinhGia" class="btn btn-outline-secondary rounded-pill py-2 fw-semibold">
+                        Quay lại Định giá AI
+                    </a>
+                }
+            </div>
+        </div>
+
+        <!-- GÓI PRO -->
+        <div class="col-lg-5">
+            <div class="card plan-card plan-card-pro h-100 p-4 d-flex flex-column position-relative">
+                <div class="position-absolute top-0 end-0 m-3">
+                    <span class="badge bg-primary rounded-pill px-3 py-2 fw-semibold shadow-sm">
+                        <i class="bi bi-lightning-charge-fill text-warning me-1"></i> Khuyên dùng
+                    </span>
+                </div>
+
+                <div class="mb-3">
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-3 py-2 fw-semibold">PRO</span>
+                    <h3 class="fw-bold text-dark mt-3 mb-1">Pro (Người tìm nhà)</h3>
+                    <p class="text-muted small mb-0">Tối ưu săn nhà giá tốt &amp; phân tích chuyên sâu</p>
+                </div>
+
+                <div class="my-3 pb-3 border-bottom">
+                    <span class="display-6 fw-bold text-primary">@SubscriptionService.ProPriceVnd.ToString("N0")đ</span>
+                    <span class="text-muted">/ tháng (tự động gia hạn)</span>
+                </div>
+
+                <ul class="list-unstyled d-grid gap-3 mb-4 flex-grow-1">
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-primary mt-1"></i>
+                        <span>Mở khóa Định giá AI: <strong>@SubscriptionService.ProAiLimitPerMonth lượt / tháng</strong> (tránh spam)</span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-primary mt-1"></i>
+                        <span>Chạy song song tối đa <strong>@SubscriptionService.ProMaxActiveBayGia Bẫy giá mục tiêu</strong></span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-primary mt-1"></i>
+                        <span>Xem đầy đủ <code>DoTinCay</code>, <code>CanhBao</code> phân tích AI &amp; lịch sử định giá</span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-primary mt-1"></i>
+                        <span>Tự động gia hạn hàng tháng từ Ví tài khoản (có thể bật/tắt bất kỳ lúc nào)</span>
+                    </li>
+                </ul>
+
+                @if (isLoggedIn)
+                {
+                    <form asp-controller="GoiDichVu" asp-action="NangCapPro" method="post" class="d-grid gap-2">
+                        @Html.AntiForgeryToken()
+                        <div class="form-check mb-1">
+                            <input class="form-check-input" type="checkbox" name="tuDongGiaHan" value="true" id="chkAutoRenew" checked />
+                            <label class="form-check-label small text-muted" for="chkAutoRenew">
+                                Tự động gia hạn hàng tháng từ số dư ví (@SubscriptionService.ProPriceVnd.ToString("N0") đ/tháng)
+                            </label>
+                        </div>
+                        @if (plan!.SoDuVi >= SubscriptionService.ProPriceVnd)
+                        {
+                            <button type="submit" class="btn btn-primary rounded-pill py-2 fw-bold shadow-sm">
+                                <i class="bi bi-rocket-takeoff-fill me-1"></i>
+                                @(plan.IsPro ? "Gia hạn thêm 1 tháng Pro (100.000đ)" : "Nâng cấp Pro ngay (100.000đ)")
+                            </button>
+                        }
+                        else
+                        {
+                            <a href="/NguoiDung/QuanLyVi" class="btn btn-warning rounded-pill py-2 fw-bold text-dark">
+                                <i class="bi bi-wallet2 me-1"></i> Nạp thêm ví để nâng cấp Pro (thiếu @((SubscriptionService.ProPriceVnd - plan.SoDuVi).ToString("N0")) đ)
+                            </a>
+                        }
+                    </form>
+                }
+                else
+                {
+                    <a href="/TaiKhoan/DangNhap?returnUrl=/GoiDichVu" class="btn btn-primary rounded-pill py-2 fw-bold shadow-sm">
+                        <i class="bi bi-box-arrow-in-right me-1"></i> Đăng nhập để nâng cấp Pro
+                    </a>
+                }
+            </div>
+        </div>
+    </div>
+</div>

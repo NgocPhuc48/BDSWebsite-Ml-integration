@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
 using NhaTot.Web.Services;
+using NhaTot.Web.Services.Contracts;
 
 namespace NhaTot.Web.Areas.Admin.Controllers;
 
@@ -13,11 +14,16 @@ public class KiemDuyetTinController : Controller
 {
     private readonly NhaTotDbContext _context;
     private readonly ListingModerationService _moderation;
+    private readonly IMatchingNotificationService _matching;
 
-    public KiemDuyetTinController(NhaTotDbContext context, ListingModerationService moderation)
+    public KiemDuyetTinController(
+        NhaTotDbContext context,
+        ListingModerationService moderation,
+        IMatchingNotificationService matching)
     {
         _context = context;
         _moderation = moderation;
+        _matching = matching;
     }
 
     // GET: Admin/KiemDuyetTin?trangThai=PENDING
@@ -189,6 +195,8 @@ public async Task<IActionResult> GetDetail(long id)
 
             _context.TinDangs.Update(item);
             await _context.SaveChangesAsync();
+
+            await _matching.OnListingApprovedOrOptedInAsync(item.MaTin, HttpContext.RequestAborted);
 
             return Json(new { success = true, message = "ÄÃ£ duyá»‡t tin Ä‘Äƒng thÃ nh cÃ´ng!" });
         }

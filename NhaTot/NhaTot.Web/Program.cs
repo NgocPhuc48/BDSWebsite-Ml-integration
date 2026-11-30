@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Services;
+using NhaTot.Web.Services.ServiceRegistration;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 var builder = WebApplication.CreateBuilder(args);
@@ -13,14 +14,11 @@ builder.Services.AddControllersWithViews();
 builder.Services.AddScoped<IAiDinhGiaService, AiDinhGiaService>();
 builder.Services.AddScoped<ValuationTrainingService>();
 builder.Services.AddScoped<ListingModerationService>();
+builder.Services.AddScoped<SubscriptionService>();
 builder.Services.AddHostedService<ValuationTrainingWorker>();
-builder.Services.AddHttpClient<ApifyCrawlService>();
-builder.Services.AddScoped<ApifyTokenStore>();
-builder.Services.AddHttpClient("ApifyConnectionCheck", client => client.Timeout = TimeSpan.FromSeconds(20));
-builder.Services.AddScoped<CrawlImportService>();
-builder.Services.AddScoped<CrawlExtractionService>();
-builder.Services.AddScoped<CrawlSuggestionService>();
-builder.Services.AddHostedService<CrawlScheduleWorker>();
+builder.Services.AddCrawlModule();
+builder.Services.AddMatchingModule();
+builder.Services.AddEmailModule(builder.Configuration);
 builder.Services.AddMemoryCache();
 
 // Đăng ký DbContext kết nối SQL Server (hoặc MySQL nếu connection string cấu hình Port=3306)
