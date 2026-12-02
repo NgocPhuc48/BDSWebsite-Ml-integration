@@ -4,6 +4,10 @@
     ViewData["Title"] = "Tìm kiếm Bất động sản Thông minh";
 }
 
+@section Styles {
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+}
+
 <style>
     /* Hero Search Banner Container */
     .hero-banner {
@@ -47,32 +51,140 @@
         box-shadow: 0 0 0 4px rgba(13, 110, 253, 0.1);
     }
 
-    /* GIS Map Style */
+    /* GIS 3D Map Showcase Style */
+    .gis-3d-section {
+        background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    }
+    .gis-map-shell {
+        position: relative;
+        border-radius: 24px;
+        padding: 4px;
+        background: linear-gradient(135deg, rgba(13, 110, 253, 0.35), rgba(99, 102, 241, 0.25), rgba(14, 165, 233, 0.35));
+        box-shadow: 0 24px 55px -15px rgba(15, 23, 42, 0.18);
+    }
     #gisMapContainer {
-        height: 520px;
+        height: 580px;
+        width: 100%;
         border-radius: 20px;
         overflow: hidden;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.06);
+        background: #e2e8f0;
+    }
+    .map-hud-overlay {
+        position: absolute;
+        top: 18px;
+        left: 18px;
+        z-index: 10;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        pointer-events: none;
+    }
+    .map-hud-pill {
+        pointer-events: auto;
+        background: rgba(15, 23, 42, 0.82);
+        backdrop-filter: blur(10px);
+        color: #f8fafc;
+        font-size: 0.8rem;
+        font-weight: 600;
+        padding: 7px 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.25);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .map-hud-pill.light {
+        background: rgba(255, 255, 255, 0.9);
+        color: #1e293b;
+        border-color: rgba(15, 23, 42, 0.08);
+    }
+    .map-mode-switcher {
+        display: inline-flex;
+        align-items: center;
+        background: #f1f5f9;
+        padding: 4px;
+        border-radius: 999px;
         border: 1px solid #e2e8f0;
+        gap: 4px;
+    }
+    .map-mode-switcher .map-mode-btn {
+        border: none;
+        background: transparent;
+        color: #475569;
+        font-weight: 600;
+        font-size: 0.82rem;
+        padding: 6px 14px;
+        border-radius: 999px;
+        transition: all 0.2s ease;
+    }
+    .map-mode-switcher .map-mode-btn:hover {
+        color: #0d6efd;
+    }
+    .map-mode-switcher .map-mode-btn.active {
+        background: #0d6efd;
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(13, 110, 253, 0.35);
+    }
+    .map-toolbar-btn {
+        border-radius: 999px;
+        font-weight: 600;
+        font-size: 0.82rem;
+        padding: 6px 14px;
+        transition: all 0.2s ease;
+    }
+    .map-toolbar-btn.active {
+        background: #0d6efd;
+        color: #ffffff;
+        border-color: #0d6efd;
+        box-shadow: 0 4px 12px rgba(13, 110, 253, 0.35);
     }
 
-    /* Custom Leaflet Price Tag Marker */
-    .custom-price-marker {
-        background: #0d6efd;
-        color: white;
-        font-weight: 700;
-        font-size: 0.85rem;
-        padding: 5px 10px;
-        border-radius: 20px;
-        border: 2px solid white;
-        box-shadow: 0 4px 10px rgba(0,0,0,0.2);
-        white-space: nowrap;
-        text-align: center;
+    /* Custom 3D Floating Price Tag Marker */
+    .custom-price-marker-wrap {
+        width: max-content;
+        cursor: pointer;
     }
-    .custom-price-marker:hover {
-        background: #dc3545;
-        transform: scale(1.1);
-        z-index: 1000 !important;
+    .custom-price-marker-3d {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: max-content;
+        background: linear-gradient(135deg, #0d6efd 0%, #2563eb 100%);
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 0.82rem;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 2px solid #ffffff;
+        box-shadow: 0 10px 20px rgba(13, 110, 253, 0.38), 0 2px 6px rgba(15, 23, 42, 0.25);
+        white-space: nowrap;
+        cursor: pointer;
+        transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease, box-shadow 0.2s ease;
+        user-select: none;
+    }
+    .custom-price-marker-3d::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: -7px;
+        transform: translateX(-50%);
+        border-width: 7px 6px 0 6px;
+        border-style: solid;
+        border-color: #ffffff transparent transparent transparent;
+    }
+    .custom-price-marker-3d:hover {
+        background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+        transform: translateY(-4px) scale(1.12);
+        box-shadow: 0 14px 26px rgba(220, 38, 38, 0.45);
+        z-index: 20 !important;
+    }
+    .maplibregl-popup-content {
+        border-radius: 16px !important;
+        padding: 14px !important;
+        box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22) !important;
+        border: 1px solid #e2e8f0;
     }
 
     /* Property Card Modern */
@@ -247,20 +359,48 @@
     </div>
 </section>
 
-<!-- GIS INTERACTIVE MAP SECTION -->
-<section class="py-5 bg-white">
+<!-- GIS 3D INTERACTIVE MAP SECTION -->
+<section class="py-5 gis-3d-section">
     <div class="container">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
             <div>
-                <h3 class="fw-bold text-dark mb-1"><i class="bi bi-geo-alt text-primary me-2"></i>Khám Phá Theo Bản Đồ GIS</h3>
-                <p class="text-muted mb-0 small">Kéo thả hoặc phóng to bản đồ để cập nhật vị trí & mức giá BĐS theo khu vực</p>
+                <h3 class="fw-bold text-dark mb-1"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Khám Phá BĐS Trên Bản Đồ 3D</h3>
+                <p class="text-muted mb-0 small">Quan sát khối nhà 3D, giữ chuột phải kéo để xoay góc nhìn và nhấn vào nhãn giá để xem chi tiết BĐS</p>
             </div>
-            <button class="btn btn-outline-secondary btn-sm rounded-pill" onclick="resetMapLocation()">
-                <i class="bi bi-arrow-counterclockwise me-1"></i>Về vị trí TP Vinh
-            </button>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="map-mode-switcher" role="group" aria-label="Chọn loại bản đồ">
+                    <button type="button" id="btnMode3D" class="map-mode-btn active" onclick="setMapMode('3d')">
+                        <i class="bi bi-badge-3d me-1"></i>3D
+                    </button>
+                    <button type="button" id="btnMode2D" class="map-mode-btn" onclick="setMapMode('2d')">
+                        <i class="bi bi-map me-1"></i>2D
+                    </button>
+                    <button type="button" id="btnModeSatellite" class="map-mode-btn" onclick="setMapMode('satellite')">
+                        <i class="bi bi-globe-asia-australia me-1"></i>Vệ tinh
+                    </button>
+                </div>
+                <button type="button" id="btnAutoOrbit" class="btn btn-outline-secondary map-toolbar-btn" onclick="toggleAutoOrbit()">
+                    <i class="bi bi-arrow-repeat me-1"></i>Xoay 360°
+                </button>
+                <button type="button" class="btn btn-outline-dark map-toolbar-btn" onclick="resetMapLocation()">
+                    <i class="bi bi-compass me-1"></i>Về TP Vinh
+                </button>
+            </div>
         </div>
 
-        <div id="gisMapContainer"></div>
+        <div class="gis-map-shell">
+            <div class="map-hud-overlay">
+                <div class="map-hud-pill">
+                    <span class="badge bg-primary rounded-pill" id="mapPinCount">0</span>
+                    <span>BĐS trong khung nhìn</span>
+                </div>
+                <div class="map-hud-pill light d-none d-md-inline-flex">
+                    <i class="bi bi-mouse text-primary"></i>
+                    <span>Giữ chuột phải + kéo để xoay &amp; nghiêng 3D</span>
+                </div>
+            </div>
+            <div id="gisMapContainer"></div>
+        </div>
     </div>
 </section>
 
@@ -409,6 +549,7 @@
 </section>
 
 @section Scripts {
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
     <script>
         // 1. Chuyển đổi loại giao dịch Tab Mua bán / Cho thuê
         function setTransactionType(type, btn) {
@@ -447,30 +588,154 @@
             loadPhuongXa(selectedTinh, selectedPhuong);
         }
 
-        // 3. Leaflet GIS Map với Tile CartoDB Positron (Nền xám trắng cực sạch)
+        // 3. MapLibre GL JS 3D GIS Map (OpenFreeMap Liberty 3D Buildings + Esri Satellite 3D)
         const defaultLat = 18.6738;
         const defaultLng = 105.6925;
+        const VECTOR_3D_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+        const SATELLITE_3D_STYLE = {
+            version: 8,
+            sources: {
+                'esri-satellite': {
+                    type: 'raster',
+                    tiles: [
+                        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                    ],
+                    tileSize: 256,
+                    attribution: 'Tiles © Esri'
+                },
+                'esri-labels': {
+                    type: 'raster',
+                    tiles: [
+                        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'
+                    ],
+                    tileSize: 256
+                }
+            },
+            layers: [
+                { id: 'esri-satellite-layer', type: 'raster', source: 'esri-satellite' },
+                { id: 'esri-labels-layer', type: 'raster', source: 'esri-labels' }
+            ]
+        };
 
-        const map = L.map('gisMapContainer', { zoomControl: false }).setView([defaultLat, defaultLng], 13);
-        L.control.zoom({ position: 'bottomright' }).addTo(map);
+        let currentMapMode = '3d'; // '3d' | '2d' | 'satellite'
+        let isAutoOrbiting = false;
+        let orbitFrameId = null;
+        let hasFittedInitialBounds = false;
+        let activeMarkers = [];
+        let fetchDebounceTimer = null;
 
-        // Tile CartoDB Positron giúp bản đồ load nhanh, đẹp chuẩn SaaS
-        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 19,
-            attribution: 'Tiles © Esri'
-        }).addTo(map);
+        const map = new maplibregl.Map({
+            container: 'gisMapContainer',
+            style: VECTOR_3D_STYLE,
+            center: [defaultLng, defaultLat],
+            zoom: 14.2,
+            pitch: 55,
+            bearing: -18,
+            antialias: true,
+            maxPitch: 75
+        });
 
-        let markerGroup = L.layerGroup().addTo(map);
+        map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+        map.addControl(new maplibregl.FullscreenControl(), 'bottom-right');
 
-        function resetMapLocation() {
-            map.setView([defaultLat, defaultLng], 13);
+        // Bật/tắt lớp khối tòa nhà 3D tùy theo chế độ 3D hay 2D
+        function sync3DBuildingLayer() {
+            if (currentMapMode === 'satellite') return;
+            const layers = map.getStyle()?.layers || [];
+            const building3dLayer = layers.find(l => l.type === 'fill-extrusion');
+            if (building3dLayer) {
+                try {
+                    const visible = currentMapMode === '3d';
+                    map.setLayoutProperty(building3dLayer.id, 'visibility', visible ? 'visible' : 'none');
+                    if (visible) {
+                        map.setPaintProperty(building3dLayer.id, 'fill-extrusion-opacity', 0.88);
+                    }
+                } catch (e) { }
+            }
         }
 
-        // Tải Markers với custom nhãn giá theo bộ lọc đang tìm kiếm
+        function stopAutoOrbit() {
+            if (!isAutoOrbiting) return;
+            isAutoOrbiting = false;
+            if (orbitFrameId) cancelAnimationFrame(orbitFrameId);
+            orbitFrameId = null;
+            const btn = document.getElementById('btnAutoOrbit');
+            if (btn) btn.classList.remove('active');
+        }
+
+        function toggleAutoOrbit() {
+            if (isAutoOrbiting) {
+                stopAutoOrbit();
+                return;
+            }
+            if (currentMapMode === '2d') setMapMode('3d');
+            isAutoOrbiting = true;
+            document.getElementById('btnAutoOrbit').classList.add('active');
+
+            function rotateStep() {
+                if (!isAutoOrbiting) return;
+                map.setBearing((map.getBearing() + 0.15) % 360);
+                orbitFrameId = requestAnimationFrame(rotateStep);
+            }
+            orbitFrameId = requestAnimationFrame(rotateStep);
+        }
+
+        function setMapMode(mode) {
+            stopAutoOrbit();
+            const previousMode = currentMapMode;
+            currentMapMode = mode;
+
+            document.getElementById('btnMode3D').classList.toggle('active', mode === '3d');
+            document.getElementById('btnMode2D').classList.toggle('active', mode === '2d');
+            document.getElementById('btnModeSatellite').classList.toggle('active', mode === 'satellite');
+
+            const needStyleSwitch =
+                (previousMode === 'satellite' && mode !== 'satellite') ||
+                (previousMode !== 'satellite' && mode === 'satellite');
+
+            const targetCamera = mode === '3d'
+                ? { pitch: 55, bearing: -18, duration: 750 }
+                : mode === '2d'
+                    ? { pitch: 0, bearing: 0, duration: 700 }
+                    : { pitch: 40, bearing: 0, duration: 750 };
+
+            if (needStyleSwitch) {
+                map.setStyle(mode === 'satellite' ? SATELLITE_3D_STYLE : VECTOR_3D_STYLE);
+                map.once('styledata', () => {
+                    sync3DBuildingLayer();
+                    map.easeTo(targetCamera);
+                });
+            } else {
+                sync3DBuildingLayer();
+                map.easeTo(targetCamera);
+            }
+        }
+
+        function resetMapLocation() {
+            stopAutoOrbit();
+            map.flyTo({
+                center: [defaultLng, defaultLat],
+                zoom: 14.2,
+                pitch: currentMapMode === '3d' ? 55 : (currentMapMode === 'satellite' ? 40 : 0),
+                bearing: currentMapMode === '3d' ? -18 : 0,
+                duration: 1100
+            });
+        }
+
+        function clearActiveMarkers() {
+            activeMarkers.forEach(m => m.remove());
+            activeMarkers = [];
+        }
+
+        // Dừng xoay tự động ngay khi người dùng tương tác trực tiếp với bản đồ
+        map.on('mousedown', stopAutoOrbit);
+        map.on('touchstart', stopAutoOrbit);
+        map.on('wheel', stopAutoOrbit);
+
+        // Tải Markers với custom nhãn giá 3D theo bộ lọc đang tìm kiếm
         async function fetchMapMarkers() {
             const bounds = map.getBounds();
-            
-            // Đọc các giá trị lọc từ Form tìm kiếm
+
             const form = document.getElementById('mainSearchForm');
             const formData = new FormData(form);
             const params = new URLSearchParams();
@@ -490,60 +755,81 @@
                 const res = await fetch(`/Home/GetMapLocations?${params.toString()}`);
                 const pins = await res.json();
 
-                markerGroup.clearLayers();
+                clearActiveMarkers();
+                const countEl = document.getElementById('mapPinCount');
+                if (countEl) countEl.textContent = pins.length;
 
                 if (pins.length > 0) {
-                    const boundsList = [];
+                    const lngLatBounds = new maplibregl.LngLatBounds();
+                    let validCount = 0;
+
                     pins.forEach(p => {
-                        const priceFormatted = p.giaRaoVnd 
-                            ? (p.giaRaoVnd >= 1000000000 ? (p.giaRaoVnd / 1000000000).toFixed(1) + ' tỷ' : (p.giaRaoVnd / 1000000).toFixed(0) + ' tr')
-                            : 'Thỏa thuận';
-
-                        // Custom DivIcon hiển thị trực tiếp nhãn giá
-                        const customIcon = L.divIcon({
-                            className: 'custom-price-marker-wrapper',
-                            html: `<div class="custom-price-marker">${priceFormatted}</div>`,
-                            iconSize: [60, 30],
-                            iconAnchor: [30, 15]
-                        });
-
-                        // Đảm bảo tọa độ là số float hợp lệ chuẩn Quốc tế
                         const lat = parseFloat(p.viDo);
                         const lng = parseFloat(p.kinhDo);
                         if (isNaN(lat) || isNaN(lng)) return;
 
-                        const marker = L.marker([lat, lng], { icon: customIcon });
-                        boundsList.push([lat, lng]);
+                        const priceFormatted = p.giaRaoVnd
+                            ? (p.giaRaoVnd >= 1000000000 ? (p.giaRaoVnd / 1000000000).toFixed(1) + ' tỷ' : (p.giaRaoVnd / 1000000).toFixed(0) + ' tr')
+                            : 'Thỏa thuận';
+
+                        const markerWrap = document.createElement('div');
+                        markerWrap.className = 'custom-price-marker-wrap';
+
+                        const markerEl = document.createElement('div');
+                        markerEl.className = 'custom-price-marker-3d';
+                        markerEl.textContent = priceFormatted;
+                        markerWrap.appendChild(markerEl);
 
                         const popupHtml = `
-                            <div style="width: 220px; font-family: 'Inter', sans-serif;">
+                            <div style="width: 230px; font-family: 'Inter', sans-serif;">
                                 <h6 class="fw-bold mb-1 text-dark">${p.tieuDe}</h6>
-                                <div class="text-danger fw-bold mb-1">${priceFormatted} ${p.dienTichDat ? '- ' + p.dienTichDat + 'm²' : ''}</div>
-                                <small class="text-muted d-block mb-2">${p.diaChi || ''}</small>
-                                <a href="/TinDang/ChiTiet/${p.maTin}" class="btn btn-sm btn-primary w-100 text-white fw-bold">Xem Chi Tiết</a>
+                                <div class="text-danger fw-bold mb-1">${priceFormatted} ${p.dienTichDat ? '• ' + p.dienTichDat + 'm²' : ''}</div>
+                                <small class="text-muted d-block mb-2"><i class="bi bi-geo-alt me-1"></i>${p.diaChi || ''}</small>
+                                <a href="/TinDang/ChiTiet/${p.maTin}" class="btn btn-sm btn-primary w-100 text-white fw-bold rounded-pill">Xem Chi Tiết</a>
                             </div>
                         `;
-                        marker.bindPopup(popupHtml);
-                        markerGroup.addLayer(marker);
+
+                        const popup = new maplibregl.Popup({ offset: 24, closeButton: true }).setHTML(popupHtml);
+
+                        const marker = new maplibregl.Marker({ element: markerWrap, anchor: 'bottom' })
+                            .setLngLat([lng, lat])
+                            .setPopup(popup)
+                            .addTo(map);
+
+                        activeMarkers.push(marker);
+                        lngLatBounds.extend([lng, lat]);
+                        validCount++;
                     });
 
-                    // Nếu có ghim và đang tải ban đầu, tự căn chỉnh khung nhìn bản đồ bao trọn các ghim
-                    if (boundsList.length > 0 && map.getZoom() === 13) {
+                    // Tự căn chỉnh góc nhìn 3D bao trọn các ghim ở lần tải đầu tiên
+                    if (!hasFittedInitialBounds && validCount > 0) {
+                        hasFittedInitialBounds = true;
                         try {
-                            const b = L.latLngBounds(boundsList);
-                            if (b.isValid()) {
-                                map.fitBounds(b, { padding: [40, 40], maxZoom: 14 });
-                            }
+                            map.fitBounds(lngLatBounds, {
+                                padding: { top: 90, bottom: 70, left: 70, right: 70 },
+                                maxZoom: 15,
+                                pitch: currentMapMode === '3d' ? 55 : (currentMapMode === 'satellite' ? 40 : 0),
+                                bearing: currentMapMode === '3d' ? -18 : 0,
+                                duration: 900
+                            });
                         } catch (e) { }
                     }
                 }
             } catch (err) {
-                console.error("Lỗi tải ghim bản đồ:", err);
+                console.error("Lỗi tải ghim bản đồ 3D:", err);
             }
         }
 
-        map.on('moveend', fetchMapMarkers);
-        fetchMapMarkers();
+        function scheduleFetchMapMarkers() {
+            if (fetchDebounceTimer) clearTimeout(fetchDebounceTimer);
+            fetchDebounceTimer = setTimeout(fetchMapMarkers, 220);
+        }
+
+        map.on('load', () => {
+            sync3DBuildingLayer();
+            fetchMapMarkers();
+        });
+        map.on('moveend', scheduleFetchMapMarkers);
 
         async function toggleFavorite(maTin) {
             const res = await fetch('/Home/ToggleYeuThich', {
