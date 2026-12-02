@@ -12,6 +12,7 @@ REGIONS = {
     "Khu Trung tâm": ["Quận 1", "Quận 3", "Quận 4", "Quận 5", "Quận 6", "Quận 10", "Quận 11", "Bình Thạnh", "Phú Nhuận"],
     "Khu Tây Bắc": ["Tân Bình", "Tân Phú", "Gò Vấp", "Bình Tân", "Quận 12"]
 }
+#hello u
 
 def normalize_district(q, addr=""):
     q = str(q).strip()
