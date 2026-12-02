@@ -8,8 +8,8 @@
             <h5>Nội dung gốc</h5>
             <p style="white-space:pre-wrap">@Model.RawContent</p>
             <p class="text-muted">Bóc tách ban đầu: @Model.ExtractedType · @Model.ExtractedLocation</p>
-            @if (Uri.TryCreate(Model.OriginalUrl, UriKind.Absolute, out var url) && url.Scheme == "https" && (url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com")))
-            { <a href="@url.AbsoluteUri" target="_blank" rel="noopener noreferrer">Mở bài Facebook gốc</a> }
+            @if (Uri.TryCreate(Model.OriginalUrl, UriKind.Absolute, out var url) && (url.Scheme == "https" || url.Scheme == "http") && (url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com") || url.Host == "tiktok.com" || url.Host.EndsWith(".tiktok.com")))
+            { <a href="@url.AbsoluteUri" target="_blank" rel="noopener noreferrer">Mở bài viết / video gốc ↗</a> }
         </div>
     </div>
     <div class="col-lg-6">

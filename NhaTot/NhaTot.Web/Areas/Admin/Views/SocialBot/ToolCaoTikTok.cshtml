@@ -1,0 +1,112 @@
+@{
+    Layout = "_AdminLayout";
+    ViewData["Title"] = "Tool Cào Dữ Liệu TikTok";
+}
+
+<!-- Header -->
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+        <h3 class="fw-bold mb-1 text-dark"><i class="bi bi-tiktok text-danger me-2"></i>Tool Cào Dữ Liệu TikTok (Playwright)</h3>
+        <p class="text-muted mb-0">Chạy ngầm Playwright + đọc trực tiếp lời thoại trong video (ASR), chữ trên video &amp; thông tin chủ kênh để bóc tách 6 cột BĐS</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a asp-action="ToolCaoDuLieu" class="btn btn-outline-dark">
+            <i class="bi bi-facebook me-1"></i> Tool Cào Facebook
+        </a>
+        <a asp-action="DuLieu" class="btn btn-outline-primary">Dữ liệu đã thu thập</a>
+        <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
+    </div>
+</div>
+
+<!-- Giao diện thu thập dữ liệu TikTok -->
+<div class="row g-3 mb-4">
+    <div class="col-12 col-xl-3">
+        <section class="card border-0 shadow-sm h-100" aria-labelledby="tiktokHeading">
+            <div class="card-body">
+                <h5 id="tiktokHeading" class="fw-bold mb-1">
+                    <i class="bi bi-tiktok me-2 text-danger"></i>Quét Video BĐS TikTok
+                </h5>
+                <p class="text-muted small mb-3">Tự động đọc phụ đề giọng nói trong video, chữ dán khung hình &amp; ảnh bìa để trích xuất thông tin.</p>
+                @Html.AntiForgeryToken()
+
+                <div class="form-check form-switch mb-3">
+                    <input id="ttStrictFilter" class="form-check-input" type="checkbox" checked>
+                    <label for="ttStrictFilter" class="form-check-label fw-semibold">Chỉ giữ video bóc tách được Giá</label>
+                </div>
+
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label for="ttRegion" class="form-label fw-semibold small mb-1">Khu vực cào</label>
+                        <select id="ttRegion" class="form-select">
+                            <option value="Nghệ An" selected>Nghệ An</option>
+                            <option value="Hà Tĩnh">Hà Tĩnh</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label for="ttLimit" class="form-label fw-semibold small mb-1" title="Nhập số bất kỳ (100, 200...) hoặc nhập 0 để quét không giới hạn">Mục tiêu (0 = KGH)</label>
+                        <input id="ttLimit" type="number" class="form-control" value="50" min="0" step="10" placeholder="0 = không giới hạn">
+                    </div>
+                </div>
+
+                <label class="form-label fw-semibold">Chọn từ khóa nhanh</label>
+                <div class="d-grid gap-2">
+                    @foreach (var keyword in new[] { "mua bán nhà", "mua bán đất", "mua bất động sản", "thuê nhà", "thuê đất", "thuê bất động sản" })
+                    {
+                        <button type="button" class="btn btn-dark tiktok-keyword-crawl" data-keyword="@keyword">
+                            <span>@keyword</span><i class="bi bi-play-fill float-end"></i>
+                        </button>
+                    }
+                </div>
+
+                <button id="ttStop" type="button" class="btn btn-outline-danger w-100 mt-3" disabled>
+                    <i class="bi bi-stop-fill me-1"></i>Dừng cào dữ liệu
+                </button>
+                <p id="ttStatus" class="small text-muted mt-3 mb-0">Sẵn sàng thu thập dữ liệu TikTok.</p>
+            </div>
+        </section>
+    </div>
+
+    <div class="col-12 col-xl-9">
+        <section class="card border-0 shadow-sm h-100" aria-labelledby="ttResultsHeading">
+            <div class="card-header bg-white d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
+                <h5 id="ttResultsHeading" class="fw-bold mb-0">
+                    Kết quả đọc nội dung video TikTok <span id="ttResultCount" class="badge bg-secondary ms-1">0 video</span>
+                </h5>
+                <div class="d-flex gap-2">
+                    <button id="ttSave" type="button" class="btn btn-sm btn-primary" disabled>
+                        <i class="bi bi-database-add me-1"></i>Lưu database
+                    </button>
+                    <button id="ttExport" type="button" class="btn btn-sm btn-outline-success" disabled>
+                        <i class="bi bi-filetype-csv me-1"></i>Xuất CSV
+                    </button>
+                </div>
+            </div>
+            <div class="table-responsive" style="max-height:720px">
+                <table class="table table-hover align-middle mb-0">
+                    <caption class="visually-hidden">Danh sách video TikTok BĐS đã đọc nội dung lời thoại và bóc tách 6 cột</caption>
+                    <thead class="table-light sticky-top">
+                        <tr>
+                            <th>Video / Nội dung đọc được</th>
+                            <th>Loại BĐS</th>
+                            <th>Khoảng giá / Giá</th>
+                            <th>Diện tích (m²)</th>
+                            <th>Địa chỉ</th>
+                            <th>Tỉnh</th>
+                            <th>Số điện thoại</th>
+                            <th>Link Video</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ttResultsBody">
+                        <tr>
+                            <td colspan="8" class="text-center text-muted py-5">Chưa có dữ liệu nào được trích xuất.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/socialbot-tiktok.js" asp-append-version="true"></script>
+}

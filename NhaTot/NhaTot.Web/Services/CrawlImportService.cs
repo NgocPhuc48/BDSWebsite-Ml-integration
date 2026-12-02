@@ -23,11 +23,71 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
         return "";
     }
 
+    private static decimal? DecimalProp(JsonElement item, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (!item.TryGetProperty(key, out var p)) continue;
+            if (p.ValueKind == JsonValueKind.Number && p.TryGetDecimal(out var d) && d > 0)
+                return d;
+            if (p.ValueKind == JsonValueKind.String
+                && decimal.TryParse(p.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var sd) && sd > 0)
+                return sd;
+        }
+        return null;
+    }
+
+    private static void ApplyCrawledStructuredFields(JsonElement item, DuLieuThuThap entity)
+    {
+        var exactPrice = DecimalProp(item, "exactPrice", "ExactPrice", "giaRaoVnd");
+        var priceMin = DecimalProp(item, "priceMin", "PriceMin", "giaMinVnd");
+        var priceMax = DecimalProp(item, "priceMax", "PriceMax", "giaMaxVnd");
+        var area = DecimalProp(item, "area", "Area", "dienTich");
+        var loaiBds = FirstText(item, "loaiBds", "LoaiBds");
+        var province = FirstText(item, "province", "Province");
+
+        if (exactPrice.HasValue)
+        {
+            entity.GiaRaoVnd = exactPrice.Value;
+            entity.GiaMinVnd = null;
+            entity.GiaMaxVnd = null;
+        }
+        else if (priceMin.HasValue && priceMax.HasValue)
+        {
+            if (priceMin.Value == priceMax.Value)
+            {
+                entity.GiaRaoVnd = priceMin.Value;
+                entity.GiaMinVnd = null;
+                entity.GiaMaxVnd = null;
+            }
+            else
+            {
+                entity.GiaRaoVnd = null;
+                entity.GiaMinVnd = Math.Min(priceMin.Value, priceMax.Value);
+                entity.GiaMaxVnd = Math.Max(priceMin.Value, priceMax.Value);
+            }
+        }
+
+        if (area.HasValue)
+            entity.DienTich = area.Value;
+        if (!string.IsNullOrWhiteSpace(loaiBds))
+            entity.LoaiBdsnguon = loaiBds;
+        if (!string.IsNullOrWhiteSpace(province))
+            entity.TinhNguon = province;
+
+        if (entity.TrangThaiXuLy != "APPROVED"
+            && HasValidExtractedPrice(entity)
+            && !string.IsNullOrWhiteSpace(entity.LoaiBdsnguon)
+            && !string.IsNullOrWhiteSpace(entity.TinhNguon))
+        {
+            entity.TrangThaiXuLy = "EXTRACTED";
+        }
+    }
+
     public static string CanonicalUrl(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
             || uri.Scheme != "https" || (uri.Host != "facebook.com" && uri.Host != "www.facebook.com" && uri.Host != "m.facebook.com")) return "";
-        // profile.php dùng query id làm định danh; không gộp các profile khác nhau.
         var identityQuery = uri.AbsolutePath.Equals("/profile.php", StringComparison.OrdinalIgnoreCase)
             ? Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query).TryGetValue("id", out var id)
                 ? "?id=" + Uri.EscapeDataString(id.ToString()) : uri.Query
@@ -40,7 +100,6 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
     {
         var saved = 0; var duplicate = 0; var skipped = 0;
         var locations = await extraction.LoadLocationsAsync(ct);
-        // Serializable chống hai phiên cùng kiểm tra và chèn một bài đồng thời.
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var seenIds = new HashSet<string>(); var seenUrls = new HashSet<string>(); var seenHashes = new HashSet<string>();
         foreach (var item in items.EnumerateArray())
@@ -83,8 +142,12 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
         return (saved, duplicate, skipped);
     }
 
+    private static bool HasValidExtractedPrice(DuLieuThuThap entity) =>
+        (entity.GiaRaoVnd.HasValue && entity.GiaRaoVnd.Value > 0)
+        || (entity.GiaMinVnd.HasValue && entity.GiaMaxVnd.HasValue && entity.GiaMaxVnd.Value > 0);
+
     public async Task<(int Saved, int Duplicate, int Skipped)> ImportKeywordPostsAsync(
-        JsonElement items, string keyword, string? runId, CancellationToken ct)
+        JsonElement items, string keyword, string? runId, CancellationToken ct, bool requirePrice = false)
     {
         var saved = 0; var duplicate = 0; var skipped = 0;
         if (items.ValueKind != JsonValueKind.Array) return (0, 0, 0);
@@ -114,24 +177,73 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
             if (url.Length > 1500) url = url[..1500];
 
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Normalize().Trim())));
-            if ((id.Length > 0 && seenIds.Contains(id)) || (url.Length > 0 && seenUrls.Contains(url)) || seenHashes.Contains(hash)
-                || await context.DuLieuThuThaps.AnyAsync(x => (id != "" && x.MaTinNguon == id)
-                    || (url != "" && x.Urltin == url) || x.HashNoiDung == hash, ct))
-            { duplicate++; continue; }
+            if ((id.Length > 0 && seenIds.Contains(id)) || (url.Length > 0 && seenUrls.Contains(url)) || seenHashes.Contains(hash))
+            {
+                duplicate++;
+                continue;
+            }
+
+            var rawTitleSource = FirstText(item, "caption", "title");
+            if (string.IsNullOrWhiteSpace(rawTitleSource))
+            {
+                rawTitleSource = text
+                    .Replace("[Mô tả]:", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("[Lời thoại video]:", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("[Chữ trên video]:", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("[Khung hình video]:", "", StringComparison.OrdinalIgnoreCase)
+                    .Trim();
+            }
+            var cleanTitle = RealEstateTextExtractor.CleanIcons(rawTitleSource);
+            if (string.IsNullOrWhiteSpace(cleanTitle)) cleanTitle = text.Trim();
+            if (cleanTitle.Length > 500) cleanTitle = cleanTitle[..500];
+
+            // Kiểm tra thử kết quả bóc tách Giá trước: nếu bật "Chỉ giữ bài có Giá" mà bài này không có Giá thì loại bỏ ngay trước khi đưa vào database!
+            var probe = new DuLieuThuThap { NoiDungGoc = text };
+            CrawlExtractionService.Apply(probe, locations.Provinces, locations.Wards);
+            ApplyCrawledStructuredFields(item, probe);
+            if (requirePrice && !HasValidExtractedPrice(probe))
+            {
+                skipped++;
+                continue;
+            }
+
+            // Nếu bài/video đã tồn tại trong DB nhưng chưa duyệt (APPROVED), đồng bộ cập nhật ngay Giá, Khoảng giá, Diện tích, Loại BĐS và Nội dung mới nhất từ phiên vừa crawl!
+            var existing = await context.DuLieuThuThaps.FirstOrDefaultAsync(x =>
+                (id != "" && x.MaTinNguon == id) || (url != "" && x.Urltin == url) || x.HashNoiDung == hash, ct);
+
+            if (existing != null)
+            {
+                if (existing.TrangThaiXuLy != "APPROVED")
+                {
+                    if (text.Length >= (existing.NoiDungGoc?.Length ?? 0) || text.Contains("[Lời thoại video]:", StringComparison.Ordinal))
+                    {
+                        existing.NoiDungGoc = text;
+                        existing.HashNoiDung = hash;
+                    }
+                    existing.TieuDe = cleanTitle;
+                    existing.DuLieuGocJson = item.GetRawText();
+                    existing.NgayThuThap = DateTime.UtcNow;
+
+                    CrawlExtractionService.Apply(existing, locations.Provinces, locations.Wards);
+                    ApplyCrawledStructuredFields(item, existing);
+                }
+                if (id.Length > 0) seenIds.Add(id);
+                if (url.Length > 0) seenUrls.Add(url);
+                seenHashes.Add(hash);
+                duplicate++;
+                continue;
+            }
 
             var rawDate = FirstText(item, "postedAt", "createTime", "createdAt", "time");
             DateTime? postedAt = DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.UtcDateTime : null;
-
-            var cleanTitle = RealEstateTextExtractor.CleanIcons(text);
-            if (string.IsNullOrWhiteSpace(cleanTitle)) cleanTitle = text.Trim();
 
             var entity = new DuLieuThuThap
             {
                 MaNguon = null,
                 MaTinNguon = id.Length > 0 ? id : null,
                 Urltin = url.Length > 0 ? url : null,
-                TieuDe = cleanTitle.Length > 500 ? cleanTitle[..500] : cleanTitle,
+                TieuDe = cleanTitle,
                 NoiDungGoc = text,
                 DuLieuGocJson = item.GetRawText(),
                 HashNoiDung = hash,
@@ -147,6 +259,8 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
                 ChiTiet = $"Lưu nóng từ Tool Cào Dữ Liệu (từ khóa: {cleanKeyword}, run: {runId ?? "N/A"})."
             });
             CrawlExtractionService.Apply(entity, locations.Provinces, locations.Wards);
+            ApplyCrawledStructuredFields(item, entity);
+
             if (cleanKeyword.Contains("thuê", StringComparison.OrdinalIgnoreCase) || cleanKeyword.Contains("thue", StringComparison.OrdinalIgnoreCase))
             {
                 entity.LoaiGiaoDichDaDuyet ??= "CHO_THUE";

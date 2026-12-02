@@ -12,11 +12,55 @@ namespace NhaTot.Web.Areas.Admin.Controllers;
 public partial class SocialBotController
 {
     [HttpGet]
-    public async Task<IActionResult> DuLieu(CancellationToken ct)
+    public async Task<IActionResult> DuLieu(bool? onlyPriced, CancellationToken ct)
     {
-        var items = await _context.DuLieuThuThaps.AsNoTracking().Include(x => x.MaNguonNavigation)
-            .OrderByDescending(x => x.MaDuLieu).Take(100).ToListAsync(ct);
-        return View(items);
+        // Mặc định luôn bật hiển thị bài đã bóc tách được Giá (trừ khi người dùng chủ động gạt tắt)
+        var filterOnlyPriced = onlyPriced ?? (Request.Cookies["nhatot_only_priced"] != "0");
+        if (onlyPriced.HasValue)
+        {
+            Response.Cookies.Append("nhatot_only_priced", filterOnlyPriced ? "1" : "0", new CookieOptions
+            {
+                Path = "/",
+                Expires = DateTimeOffset.UtcNow.AddDays(30),
+                SameSite = SameSiteMode.Lax
+            });
+        }
+
+        ViewBag.OnlyPriced = filterOnlyPriced;
+
+        if (!filterOnlyPriced)
+        {
+            var allItems = await _context.DuLieuThuThaps.AsNoTracking()
+                .Include(x => x.MaNguonNavigation)
+                .OrderByDescending(x => x.NgayThuThap)
+                .ThenByDescending(x => x.MaDuLieu)
+                .Take(500)
+                .ToListAsync(ct);
+            return View(allItems);
+        }
+
+        var candidates = await _context.DuLieuThuThaps.AsNoTracking()
+            .Include(x => x.MaNguonNavigation)
+            .OrderByDescending(x => x.NgayThuThap)
+            .ThenByDescending(x => x.MaDuLieu)
+            .Take(1000)
+            .ToListAsync(ct);
+
+        var pricedItems = candidates
+            .Where(x =>
+            {
+                if ((x.GiaRaoVnd.HasValue && x.GiaRaoVnd.Value > 0)
+                    || (x.GiaMinVnd.HasValue && x.GiaMaxVnd.HasValue && x.GiaMaxVnd.Value > 0))
+                {
+                    return true;
+                }
+                var (ex, pMin, pMax) = RealEstateTextExtractor.ExtractPriceInfo(x.NoiDungGoc);
+                return (ex.HasValue && ex.Value > 0) || (pMin.HasValue && pMax.HasValue && pMax.Value > 0);
+            })
+            .Take(500)
+            .ToList();
+
+        return View(pricedItems);
     }
 
     [HttpPost, ValidateAntiForgeryToken]

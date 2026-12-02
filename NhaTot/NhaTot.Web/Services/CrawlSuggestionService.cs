@@ -72,7 +72,8 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             if (!CrawlSuggestionPolicy.FitsRange(effMin, effMax, post.DienTich, minimumPrice, maximumPrice, minimumArea)) continue;
             if (!Uri.TryCreate(post.Urltin, UriKind.Absolute, out var url) || (url.Scheme != "https" && url.Scheme != "http")
                 || !(url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com", StringComparison.OrdinalIgnoreCase)
-                     || url.Host == "fb.com" || url.Host.EndsWith(".fb.com", StringComparison.OrdinalIgnoreCase))) continue;
+                     || url.Host == "fb.com" || url.Host.EndsWith(".fb.com", StringComparison.OrdinalIgnoreCase)
+                     || url.Host == "tiktok.com" || url.Host.EndsWith(".tiktok.com", StringComparison.OrdinalIgnoreCase))) continue;
             var areaLabel = x.Ward != null ? $"{x.Ward.TenPhuongXa}, {post.TinhNguon}" : (post.TinhNguon ?? "Nghệ An / Hà Tĩnh");
             var midPrice = post.GiaRaoVnd ?? (effMin.HasValue && effMax.HasValue ? (effMin.Value + effMax.Value) / 2m : (effMin ?? effMax));
             var priceLabel = (post.GiaRaoVnd.HasValue

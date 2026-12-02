@@ -80,6 +80,11 @@ public static class SocialBotSchemaInitializer
 
     private static async Task BackfillPriceRangesAsync(NhaTotDbContext db)
     {
+        var provinces = await db.TinhThanhs.AsNoTracking().Where(x => x.TenTinh != null).Select(x => x.TenTinh!).ToListAsync();
+        var wards = await db.PhuongXas.AsNoTracking().Where(x => x.TenPhuongXa != null)
+            .Select(x => new WardCandidate(x.TenPhuongXa!, x.MaQuanHuyenNavigation == null || x.MaQuanHuyenNavigation.MaTinhNavigation == null
+                ? null : x.MaQuanHuyenNavigation.MaTinhNavigation.TenTinh)).ToListAsync();
+
         var candidates = await db.DuLieuThuThaps
             .Where(x => x.TrangThaiXuLy != "APPROVED" && x.NoiDungGoc != null)
             .ToListAsync();
@@ -87,26 +92,50 @@ public static class SocialBotSchemaInitializer
         var updated = false;
         foreach (var row in candidates)
         {
-            var (exact, pMin, pMax) = RealEstateTextExtractor.ExtractPriceInfo(row.NoiDungGoc);
-            if (exact.HasValue)
+            var extracted = RealEstateTextExtractor.Extract(row.NoiDungGoc!, provinces, wards);
+            if (extracted.ExactPrice.HasValue)
             {
-                if (row.GiaRaoVnd != exact || row.GiaMinVnd != null || row.GiaMaxVnd != null)
+                if (row.GiaRaoVnd != extracted.ExactPrice || row.GiaMinVnd != null || row.GiaMaxVnd != null)
                 {
-                    row.GiaRaoVnd = exact;
+                    row.GiaRaoVnd = extracted.ExactPrice;
                     row.GiaMinVnd = null;
                     row.GiaMaxVnd = null;
                     updated = true;
                 }
             }
-            else if (pMin.HasValue && pMax.HasValue)
+            else if (extracted.PriceMin.HasValue && extracted.PriceMax.HasValue)
             {
-                if (row.GiaRaoVnd != null || row.GiaMinVnd != pMin || row.GiaMaxVnd != pMax)
+                if (row.GiaRaoVnd != null || row.GiaMinVnd != extracted.PriceMin || row.GiaMaxVnd != extracted.PriceMax)
                 {
                     row.GiaRaoVnd = null;
-                    row.GiaMinVnd = pMin;
-                    row.GiaMaxVnd = pMax;
+                    row.GiaMinVnd = extracted.PriceMin;
+                    row.GiaMaxVnd = extracted.PriceMax;
                     updated = true;
                 }
+            }
+
+            if (!row.DienTich.HasValue && extracted.Area.HasValue)
+            {
+                row.DienTich = extracted.Area;
+                updated = true;
+            }
+            if (string.IsNullOrWhiteSpace(row.LoaiBdsnguon) && !string.IsNullOrWhiteSpace(extracted.Type))
+            {
+                row.LoaiBdsnguon = extracted.Type;
+                updated = true;
+            }
+            if (string.IsNullOrWhiteSpace(row.TinhNguon) && !string.IsNullOrWhiteSpace(extracted.Province))
+            {
+                row.TinhNguon = extracted.Province;
+                updated = true;
+            }
+            if (row.TrangThaiXuLy == "NEEDS_REVIEW"
+                && (row.GiaRaoVnd.HasValue || (row.GiaMinVnd.HasValue && row.GiaMaxVnd.HasValue))
+                && !string.IsNullOrWhiteSpace(row.LoaiBdsnguon)
+                && !string.IsNullOrWhiteSpace(row.TinhNguon))
+            {
+                row.TrangThaiXuLy = "EXTRACTED";
+                updated = true;
             }
         }
         if (updated)

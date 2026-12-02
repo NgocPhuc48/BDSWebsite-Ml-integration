@@ -1,76 +1,151 @@
-@using System.Text.RegularExpressions
+@using System.Text.Json
 @using NhaTot.Web.Services
 @model IEnumerable<NhaTot.Domain.Entities.DuLieuThuThap>
 @{
     Layout = "_AdminLayout";
     ViewData["Title"] = "Dữ liệu BĐS đã thu thập";
-    var phoneRegex = new Regex(@"(?<!\d)(?:\+?84|0)(?:3|5|7|8|9)(?:[\s.\-]?\d){8}(?!\d)", RegexOptions.Compiled);
 
-    string ExtractPhones(string? text)
+    (string? JsonAddress, string? JsonPhone, string? JsonPriceSource, bool HasVideoSpeech) ReadCrawledJsonMeta(string? rawJson, string? rawBody)
     {
-        if (string.IsNullOrWhiteSpace(text)) return "—";
-        var phones = phoneRegex.Matches(text)
-            .Select(m => Regex.Replace(m.Value, @"[\s.\-]", ""))
-            .Distinct()
-            .ToList();
-        return phones.Count > 0 ? string.Join(", ", phones) : "—";
+        string? addr = null, phone = null, priceSrc = null;
+        var hasVideo = !string.IsNullOrWhiteSpace(rawBody)
+            && (rawBody.Contains("[Lời thoại video]:", StringComparison.Ordinal)
+                || rawBody.Contains("[Khung hình video]:", StringComparison.Ordinal)
+                || rawBody.Contains("[Chữ trên video]:", StringComparison.Ordinal));
+
+        if (!string.IsNullOrWhiteSpace(rawJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(rawJson);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    if (root.TryGetProperty("address", out var a) && a.ValueKind == JsonValueKind.String && a.GetString() is { Length: > 0 } av && av != "—")
+                        addr = av;
+                    if (root.TryGetProperty("phone", out var p) && p.ValueKind == JsonValueKind.String && p.GetString() is { Length: > 0 } pv && pv != "—")
+                        phone = pv;
+                    if (root.TryGetProperty("priceSource", out var ps) && ps.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ps.GetString()))
+                        priceSrc = ps.GetString();
+                    if (root.TryGetProperty("transcript", out var tr) && tr.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tr.GetString()))
+                        hasVideo = true;
+                }
+            }
+            catch { }
+        }
+        return (addr, phone, priceSrc, hasVideo);
     }
 }
-<div class="d-flex flex-wrap justify-content-between gap-3 mb-3">
-    <h3>Dữ liệu BĐS đã thu thập</h3>
-    <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <h3 class="mb-0">Dữ liệu BĐS đã thu thập</h3>
+    <div class="d-flex flex-wrap gap-2">
+        <a asp-action="ToolCaoDuLieu" class="btn btn-outline-primary">
+            <i class="bi bi-facebook me-1"></i>Tool Cào Facebook
+        </a>
+        <a asp-action="ToolCaoTikTok" class="btn btn-outline-danger">
+            <i class="bi bi-tiktok me-1"></i>Tool Cào TikTok
+        </a>
+        <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
+    </div>
 </div>
-<p class="text-muted">100 bài mới nhất. Thông tin được bóc tách bằng quy tắc và cần kiểm duyệt. Trường trống nghĩa là chưa xác định được; giá là giá rao tổng, không phải giá giao dịch.</p>
+<p class="text-muted">Các bài/video mới nhất đã bóc tách thông tin BĐS (Loại BĐS, Khoảng giá / Giá, Diện tích, Địa chỉ, Tỉnh, SĐT) sẵn sàng kiểm duyệt.</p>
 @if (TempData["ExtractionMessage"] is string message)
 {
     <div class="alert alert-info" role="status">@message</div>
 }
-<div class="d-flex flex-wrap gap-2 mb-3">
-    <form asp-action="ExtractPending" method="post">
-        <button type="submit" class="btn btn-primary">Bóc tách bài chưa xử lý (tối đa 100)</button>
-    </form>
-    @if (Model.Any())
-    {
-        <form asp-action="DeleteAllDuLieu" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn xóa toàn bộ dữ liệu đã thu thập? Hành động này không thể hoàn tác.');">
-            <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash me-1"></i>Xóa toàn bộ dữ liệu</button>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div class="d-flex flex-wrap gap-2">
+        <form asp-action="ExtractPending" method="post">
+            <button type="submit" class="btn btn-primary">Bóc tách bài chưa xử lý (tối đa 100)</button>
         </form>
-    }
+        @if (Model.Any())
+        {
+            <form asp-action="DeleteAllDuLieu" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn xóa toàn bộ dữ liệu đã thu thập? Hành động này không thể hoàn tác.');">
+                <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash me-1"></i>Xóa toàn bộ dữ liệu</button>
+            </form>
+        }
+    </div>
 </div>
 <div class="card border-0 shadow-sm table-responsive">
     <table class="table table-hover align-middle mb-0">
-        <thead><tr><th scope="col">Bài viết / Nguồn</th><th scope="col">Loại BĐS</th><th scope="col">Khoảng giá / Giá</th><th scope="col">Diện tích (m²)</th><th scope="col">Địa chỉ</th><th scope="col">Tỉnh</th><th scope="col">Số điện thoại</th><th scope="col">Link bài viết</th><th scope="col">Trạng thái</th></tr></thead>
+        <thead class="table-light">
+            <tr>
+                <th scope="col">Bài viết / Nguồn</th>
+                <th scope="col">Loại BĐS</th>
+                <th scope="col">Khoảng giá / Giá</th>
+                <th scope="col">Diện tích (m²)</th>
+                <th scope="col">Địa chỉ</th>
+                <th scope="col">Tỉnh</th>
+                <th scope="col">Số điện thoại</th>
+                <th scope="col">Link bài viết</th>
+                <th scope="col">Trạng thái</th>
+            </tr>
+        </thead>
         <tbody>
         @foreach (var item in Model)
         {
-            var phones = ExtractPhones(item.NoiDungGoc);
+            var meta = ReadCrawledJsonMeta(item.DuLieuGocJson, item.NoiDungGoc);
+            var liveExtracted = (string.IsNullOrWhiteSpace(item.LoaiBdsnguon) || string.IsNullOrWhiteSpace(item.TinhNguon) || !item.DienTich.HasValue)
+                ? RealEstateTextExtractor.Extract(item.NoiDungGoc ?? "", new[] { "Nghệ An", "Hà Tĩnh" }, Array.Empty<WardCandidate>())
+                : null;
+
+            var loaiBds = !string.IsNullOrWhiteSpace(item.LoaiBdsnguon) ? item.LoaiBdsnguon : (liveExtracted?.Type ?? "—");
+            var areaVal = item.DienTich ?? liveExtracted?.Area;
+            var province = !string.IsNullOrWhiteSpace(item.TinhNguon) ? item.TinhNguon : liveExtracted?.Province;
+            var phones = meta.JsonPhone ?? RealEstateTextExtractor.ExtractPhonesDisplay(item.NoiDungGoc);
             var address = RealEstateTextExtractor.ExtractAddress(item.NoiDungGoc);
+            if (address == "—" && !string.IsNullOrWhiteSpace(meta.JsonAddress))
+            {
+                address = meta.JsonAddress;
+            }
             var cleanTitle = RealEstateTextExtractor.CleanIcons(item.TieuDe);
             var cleanBody = RealEstateTextExtractor.CleanIcons(item.NoiDungGoc);
-            var province = item.TinhNguon;
+
+            var (liveExact, liveMin, liveMax) = (!item.GiaRaoVnd.HasValue && !item.GiaMinVnd.HasValue && !item.GiaMaxVnd.HasValue)
+                ? RealEstateTextExtractor.ExtractPriceInfo(item.NoiDungGoc)
+                : (item.GiaRaoVnd, item.GiaMinVnd, item.GiaMaxVnd);
+            var exactPrice = item.GiaRaoVnd ?? liveExact;
+            var minPrice = exactPrice.HasValue ? null : (item.GiaMinVnd ?? liveMin);
+            var maxPrice = exactPrice.HasValue ? null : (item.GiaMaxVnd ?? liveMax);
+
+            var badgeClass = item.TrangThaiXuLy switch
+            {
+                "APPROVED" => "bg-success",
+                "EXTRACTED" => "bg-primary",
+                "REJECTED" => "bg-danger",
+                _ => "bg-secondary"
+            };
             <tr>
-                <td style="min-width:260px;max-width:460px">
-                    <strong>#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? "Tool Cào Facebook")</strong>
-                    <details><summary>@(string.IsNullOrWhiteSpace(cleanTitle) ? item.TieuDe : cleanTitle)</summary><p style="white-space:pre-wrap">@cleanBody</p></details>
-                </td>
-                <td>@(item.LoaiBdsnguon ?? "—")</td>
-                <td class="text-nowrap">
-                    @if (item.GiaRaoVnd.HasValue && item.GiaRaoVnd > 0)
+                <td style="min-width:260px;max-width:440px">
+                    <div class="fw-bold small mb-1">#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? (item.Urltin != null && item.Urltin.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase) ? "Tool Cào TikTok" : "Tool Cào Facebook"))</div>
+                    <details>
+                        <summary class="fw-semibold small">@(string.IsNullOrWhiteSpace(cleanTitle) ? item.TieuDe : cleanTitle)</summary>
+                        <p class="small text-secondary mt-1 mb-0" style="white-space:pre-wrap">@cleanBody</p>
+                    </details>
+                    @if (meta.HasVideoSpeech)
                     {
-                        <div class="fw-semibold">@RealEstateTextExtractor.FormatVndReadable(item.GiaRaoVnd.Value)</div>
-                        <div class="small text-muted">@($"{item.GiaRaoVnd:N0} đ")</div>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle mt-1">Đã đọc lời thoại / chữ video</span>
                     }
-                    else if (item.GiaMinVnd.HasValue && item.GiaMaxVnd.HasValue)
+                </td>
+                <td class="text-nowrap">@loaiBds</td>
+                <td class="text-nowrap">
+                    @if (exactPrice.HasValue && exactPrice > 0)
                     {
-                        <div class="fw-semibold">@RealEstateTextExtractor.FormatPriceRange(item.GiaMinVnd, item.GiaMaxVnd)</div>
-                        <div class="small text-muted">@($"{item.GiaMinVnd:N0} - {item.GiaMaxVnd:N0} đ")</div>
+                        <div class="fw-semibold">@RealEstateTextExtractor.FormatVndReadable(exactPrice.Value)</div>
+                        <div class="small text-muted">@(meta.JsonPriceSource ?? $"{exactPrice:N0} đ")</div>
+                    }
+                    else if (minPrice.HasValue && maxPrice.HasValue)
+                    {
+                        <div class="fw-semibold">@RealEstateTextExtractor.FormatPriceRange(minPrice, maxPrice)</div>
+                        <div class="small text-muted">@(meta.JsonPriceSource ?? $"{minPrice:N0} - {maxPrice:N0} đ")</div>
                     }
                     else
                     {
                         @:—
                     }
                 </td>
-                <td>@(item.DienTich?.ToString("N2") ?? "—")</td>
-                <td style="min-width:180px;max-width:280px">@address</td>
+                <td class="text-nowrap">@(areaVal?.ToString("0.##") ?? "—")</td>
+                <td style="min-width:180px;max-width:270px">@address</td>
                 <td class="text-nowrap text-dark province-cell" data-id="@item.MaDuLieu" data-address="@address">
                     @if (!string.IsNullOrWhiteSpace(province))
                     {
@@ -86,11 +161,13 @@
                     }
                 </td>
                 <td class="text-nowrap">@phones</td>
-                <td style="max-width:240px;word-break:break-all">
+                <td style="max-width:210px;word-break:break-all">
                     @if (Uri.TryCreate(item.Urltin, UriKind.Absolute, out var postUri)
                         && (postUri.Scheme == "https" || postUri.Scheme == "http"))
                     {
-                        <a href="@postUri.AbsoluteUri" target="_blank" rel="noopener noreferrer">@postUri.AbsoluteUri</a>
+                        <a href="@postUri.AbsoluteUri" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-dark text-nowrap" title="@postUri.AbsoluteUri">
+                            @(postUri.Host.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase) ? "Mở video" : "Mở bài viết")
+                        </a>
                     }
                     else
                     {
@@ -99,7 +176,7 @@
                 </td>
                 <td>
                     <div>
-                        <span class="badge bg-secondary">@(item.TrangThaiXuLy switch { "APPROVED" => "Đã duyệt", "REJECTED" => "Đã từ chối", "NEW" => "Chưa xử lý", "EXTRACTED" => "Đã bóc tách · chờ duyệt", "NEEDS_REVIEW" => "Cần kiểm tra", _ => item.TrangThaiXuLy })</span>
+                        <span class="badge @badgeClass">@(item.TrangThaiXuLy switch { "APPROVED" => "Đã duyệt", "REJECTED" => "Đã từ chối", "NEW" => "Chưa xử lý", "EXTRACTED" => "Đã bóc tách · chờ duyệt", "NEEDS_REVIEW" => "Cần kiểm tra", _ => item.TrangThaiXuLy })</span>
                     </div>
                     <div class="d-flex flex-wrap gap-1 mt-2">
                         <a asp-action="Duyet" asp-route-id="@item.MaDuLieu" class="btn btn-sm btn-outline-primary">Sửa / Kiểm duyệt</a>
@@ -113,7 +190,7 @@
         }
         @if (!Model.Any())
         {
-            <tr><td colspan="9" class="text-center text-muted py-4">Chưa có dữ liệu đã lưu.</td></tr>
+            <tr><td colspan="9" class="text-center text-muted py-4">Chưa có dữ liệu đã bóc tách được lưu.</td></tr>
         }
         </tbody>
     </table>

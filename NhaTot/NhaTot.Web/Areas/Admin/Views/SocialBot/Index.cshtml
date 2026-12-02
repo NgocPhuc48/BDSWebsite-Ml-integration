@@ -11,12 +11,13 @@
         <p class="text-muted mb-0">Quản lý cấu hình Bot cào tự động từ Facebook Group, Zalo và website BĐS</p>
     </div>
     <div class="d-flex gap-2">
-        <a asp-action="ToolCaoDuLieu" class="btn btn-dark">
-            <i class="bi bi-window-stack me-1"></i> Mở Tool Cào Dữ Liệu
+        <a asp-action="ToolCaoDuLieu" class="btn btn-primary">
+            <i class="bi bi-facebook me-1"></i> Mở Tool Cào Facebook
         </a>
-        <a asp-action="KetNoi" class="btn btn-primary">Kết nối Apify</a>
+        <a asp-action="ToolCaoTikTok" class="btn btn-danger">
+            <i class="bi bi-tiktok me-1"></i> Mở Tool Cào TikTok
+        </a>
         <a asp-action="DuLieu" class="btn btn-outline-primary">Dữ liệu đã thu thập</a>
-        <a asp-action="LichCao" class="btn btn-outline-primary">Lịch cào tự động</a>
         <a href="/Admin/SocialBot/NhatKyXuLy" class="btn btn-outline-info shadow-sm">
             <i class="bi bi-journal-code me-1"></i> Nhật ký Bóc tách ETL/NLP
         </a>
@@ -174,7 +175,7 @@
 
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Ghi chú / Giấy phép API</label>
-                    <textarea id="GhiChuGiayPhep" class="form-control" rows="2" placeholder="Ghi chú ghi nhận nguồn (token nhập tại Kết nối Apify)..."></textarea>
+                    <textarea id="GhiChuGiayPhep" class="form-control" rows="2" placeholder="Ghi chú nguồn Group công khai Facebook..."></textarea>
                 </div>
             </div>
             <div class="modal-footer border-0">

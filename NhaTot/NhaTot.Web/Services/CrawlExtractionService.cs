@@ -37,11 +37,17 @@ public sealed class CrawlExtractionService(NhaTotDbContext context)
         entity.LoaiBdsnguon ??= result.Type;
         entity.TinhNguon ??= result.Province;
         entity.PhuongXaNguon ??= result.Ward;
+
+        var hasExtractedCore = (entity.GiaRaoVnd.HasValue || (entity.GiaMinVnd.HasValue && entity.GiaMaxVnd.HasValue))
+            && !string.IsNullOrWhiteSpace(entity.LoaiBdsnguon)
+            && !string.IsNullOrWhiteSpace(entity.TinhNguon)
+            && (entity.DienTich.HasValue || RealEstateTextExtractor.ExtractAddress(entity.NoiDungGoc) != "—");
+
         // EXTRACTED vẫn cần kiểm duyệt trước khi dùng cho huấn luyện hay đăng tin.
-        entity.TrangThaiXuLy = result.Complete ? "EXTRACTED" : "NEEDS_REVIEW";
+        entity.TrangThaiXuLy = (result.Complete || hasExtractedCore) ? "EXTRACTED" : "NEEDS_REVIEW";
         entity.LichSuXuLyDuLieus.Add(new LichSuXuLyDuLieu
         {
-            BuocXuLy = "EXTRACT_RULES_V1", KetQua = result.Complete ? "SUCCESS" : "PARTIAL",
+            BuocXuLy = "EXTRACT_RULES_V1", KetQua = (result.Complete || hasExtractedCore) ? "SUCCESS" : "PARTIAL",
             ThoiDiem = DateTime.UtcNow,
             ChiTiet = "Bóc tách bằng quy tắc; không suy đoán trường thiếu. Giá theo tháng/đơn giá m²/khoảng giá không chuyển thành tổng giá. Cần kiểm duyệt dữ liệu."
         });

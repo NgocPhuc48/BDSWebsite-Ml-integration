@@ -8,6 +8,5 @@
   <ItemGroup>
     <Compile Include="../../NhaTot.Web/Services/RealEstateTextExtractor.cs" Link="RealEstateTextExtractor.cs" />
     <Compile Include="../../NhaTot.Web/Services/CrawlSuggestionPolicy.cs" Link="CrawlSuggestionPolicy.cs" />
-    <Compile Include="../../NhaTot.Web/Services/CrawlScheduleRules.cs" Link="CrawlScheduleRules.cs" />
   </ItemGroup>
 </Project>

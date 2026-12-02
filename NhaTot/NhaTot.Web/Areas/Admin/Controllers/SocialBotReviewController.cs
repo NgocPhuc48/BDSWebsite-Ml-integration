@@ -118,8 +118,9 @@ public partial class SocialBotController
                 ModelState.AddModelError("", "Cần đủ loại BĐS, địa phương, Giá (hoặc Khoảng giá) và diện tích để duyệt.");
             if (!Uri.TryCreate(item.Urltin, UriKind.Absolute, out var url) || (url.Scheme != "https" && url.Scheme != "http")
                 || !(url.Host == "facebook.com" || url.Host.EndsWith(".facebook.com", StringComparison.OrdinalIgnoreCase)
-                     || url.Host == "fb.com" || url.Host.EndsWith(".fb.com", StringComparison.OrdinalIgnoreCase)))
-                ModelState.AddModelError("", "Bài gốc phải có URL Facebook hợp lệ.");
+                     || url.Host == "fb.com" || url.Host.EndsWith(".fb.com", StringComparison.OrdinalIgnoreCase)
+                     || url.Host == "tiktok.com" || url.Host.EndsWith(".tiktok.com", StringComparison.OrdinalIgnoreCase)))
+                ModelState.AddModelError("", "Bài gốc phải có URL Facebook hoặc TikTok hợp lệ.");
         }
 
         if (!ModelState.IsValid)

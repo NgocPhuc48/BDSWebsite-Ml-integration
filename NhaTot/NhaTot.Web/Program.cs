@@ -13,13 +13,11 @@ builder.Services.AddControllersWithViews();
 builder.Services.AddScoped<IAiDinhGiaService, AiDinhGiaService>();
 builder.Services.AddScoped<ValuationTrainingService>();
 builder.Services.AddHostedService<ValuationTrainingWorker>();
-builder.Services.AddHttpClient<ApifyCrawlService>();
-builder.Services.AddScoped<ApifyTokenStore>();
-builder.Services.AddHttpClient("ApifyConnectionCheck", client => client.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton<FacebookPlaywrightService>();
+builder.Services.AddSingleton<TikTokPlaywrightService>();
 builder.Services.AddScoped<CrawlImportService>();
 builder.Services.AddScoped<CrawlExtractionService>();
 builder.Services.AddScoped<CrawlSuggestionService>();
-builder.Services.AddHostedService<CrawlScheduleWorker>();
 builder.Services.AddMemoryCache();
 
 // Đăng ký DbContext kết nối MySQL
