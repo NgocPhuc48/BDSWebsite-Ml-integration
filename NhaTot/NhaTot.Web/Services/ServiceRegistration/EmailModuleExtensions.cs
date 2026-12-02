@@ -23,15 +23,19 @@ public static class EmailModuleExtensions
             opts.FromName = string.IsNullOrWhiteSpace(opts.FromName) ? "Nhà Tốt" : opts.FromName.Trim();
 
             // On loopback hosts (e.g. LocalSmtpTestSink with Smtp__Host=127.0.0.1 Smtp__Port=<port>),
-            // default to plaintext TCP when neither UseTls nor UseStartTls is explicitly configured and Port != 465.
+            // default to plaintext TCP when TLS flags are not explicitly configured and Port != 465.
             // Never silently downgrade TLS on non-loopback hosts.
-            if (!hasExplicitUseTls
-                && !hasExplicitUseStartTls
-                && SmtpOptions.IsLoopbackHost(opts.Host)
-                && opts.Port != 465)
+            if (SmtpOptions.IsLoopbackHost(opts.Host) && opts.Port != 465)
             {
-                opts.UseTls = false;
-                opts.UseStartTls = false;
+                if (!hasExplicitUseTls && !hasExplicitUseStartTls)
+                {
+                    opts.UseTls = false;
+                    opts.UseStartTls = false;
+                }
+                else if (!hasExplicitUseStartTls && !opts.UseTls)
+                {
+                    opts.UseStartTls = false;
+                }
             }
 
             opts.TimeoutSeconds = Math.Max(1, opts.TimeoutSeconds);

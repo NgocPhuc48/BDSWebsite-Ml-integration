@@ -143,7 +143,19 @@ public sealed class EmailOutboxService(
                 continue;
             }
 
+            // Detach any previously-tracked instance (e.g. from same-scope EnqueueMatchEmailAsync)
+            // so EF Core loads the post-ExecuteUpdateAsync LockedBy/LockedAtUtc/Status values cleanly.
+            var staleTracked = db.ChangeTracker.Entries<EmailOutbox>().FirstOrDefault(e => e.Entity.Id == id);
+            if (staleTracked is not null)
+            {
+                staleTracked.State = EntityState.Detached;
+            }
+
             var row = await db.EmailOutboxes
+                .SingleAsync(m => m.Id == id, CancellationToken.None);
+
+            var eligibilityRow = await db.EmailOutboxes
+                .AsNoTracking()
                 .Include(m => m.RecipientUserNavigation)
                 .Include(m => m.MatchResultNavigation)
                     .ThenInclude(mr => mr.TargetNavigation)
@@ -161,7 +173,7 @@ public sealed class EmailOutboxService(
                 row.MessageId = ComputeDeterministicMessageId(row.MatchResultId, row.IdempotencyKey, options.ResolveFromAddress());
             }
 
-            var (eligible, cancelReason) = EvaluatePreSendEligibility(row);
+            var (eligible, cancelReason) = EvaluatePreSendEligibility(eligibilityRow);
             if (!eligible)
             {
                 row.Status = StatusCancelled;
@@ -188,7 +200,7 @@ public sealed class EmailOutboxService(
 
             var payload = new EmailMessagePayload(
                 row.RecipientEmail.Trim(),
-                row.RecipientUserNavigation?.HoTen,
+                eligibilityRow.RecipientUserNavigation?.HoTen,
                 row.Subject,
                 row.BodyHtml,
                 row.MessageId);

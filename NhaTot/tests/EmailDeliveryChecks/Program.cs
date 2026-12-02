@@ -84,7 +84,24 @@ static void VerifySmtpOptionsAndDi()
         Assert(!opts.UseTls && !opts.UseStartTls, "Loopback non-465 without explicit TLS flags must use plain TCP.");
     }
 
-    // 3. Smtp:From & Smtp:FromEmail alias resolution + non-loopback TLS preservation
+    // 3. Loopback with explicit UseTls=false (omitting UseStartTls) must also disable StartTls cleanly
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Smtp:Host"] = "localhost",
+            ["Smtp:Port"] = "2525",
+            ["Smtp:UseTls"] = "false"
+        }).Build();
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddDbContext<NhaTotDbContext>(o => o.UseSqlServer("Server=localhost;Database=NhaTot_Dummy;Trusted_Connection=True;TrustServerCertificate=True;"));
+        sc.AddEmailModule(cfg);
+        using var sp = sc.BuildServiceProvider();
+        var opts = sp.GetRequiredService<IOptions<SmtpOptions>>().Value;
+        Assert(opts.IsConfigured && !opts.UseTls && !opts.UseStartTls, "Loopback with UseTls=false must also disable StartTls.");
+    }
+
+    // 4. Smtp:From & Smtp:FromEmail alias resolution + non-loopback TLS preservation
     {
         var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -190,6 +207,12 @@ static async Task VerifySmtpTransportAgainstTcpSinkAsync()
         && !rAuthFail.ErrorMessage.Contains(opts.Password, StringComparison.Ordinal)
         && !rAuthFail.ErrorMessage.Contains(opts.Username, StringComparison.Ordinal),
         "Auth failure error message leaked SMTP credentials!");
+
+    // 9. AUTH LOGIN fallback when server advertises LOGIN only
+    sink.AuthLoginOnly = true;
+    var rLogin = await transport.SendAsync(new("buyer@nhatot.local", null, "Auth login", "<p>login</p>", "<login@nhatot.local>"), opts);
+    Assert(rLogin.Outcome == SmtpSendOutcome.Sent, $"Expected Sent via AUTH LOGIN, got {rLogin.Outcome}: {rLogin.ErrorMessage}");
+    sink.AuthLoginOnly = false;
 
     Console.WriteLine("[PASS] VerifySmtpTransportAgainstTcpSinkAsync");
 }
@@ -648,6 +671,48 @@ static async Task VerifyDatabaseOutboxPipelineAsync(string connectionString)
         Assert(sentAfterRequeue == 1 && sink.Captured.Count == 1, "Requeued row must deliver cleanly.");
     }
 
+    // 7. EmailDeliveryWorker BackgroundService polls automatically and delivers PENDING -> SENT
+    {
+        sink.Clear();
+        var mWorker = await AddMatchAsync($"m4:worker:{Guid.NewGuid():N}", "BUYER", buyerId, activeTargetId, activeListingId, null);
+        long workerOutboxId;
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NhaTotDbContext>();
+            var svc = scope.ServiceProvider.GetRequiredService<IEmailOutboxService>();
+            var buyerEmail = await db.NguoiDungs.Where(u => u.MaNguoiDung == buyerId).Select(u => u.Email!).SingleAsync();
+            var enq = await svc.EnqueueMatchEmailAsync(mWorker, buyerEmail, "Worker Poll Test", $"<a href=\"/BayGia/ChiTiet/{activeTargetId}\">Xem</a>");
+            workerOutboxId = enq.OutboxId;
+        }
+
+        var hostedWorker = sp.GetServices<IHostedService>().OfType<EmailDeliveryWorker>().Single();
+        await hostedWorker.StartAsync(CancellationToken.None);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            EmailOutbox? delivered = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                using var checkScope = sp.CreateScope();
+                var db = checkScope.ServiceProvider.GetRequiredService<NhaTotDbContext>();
+                var row = await db.EmailOutboxes.AsNoTracking().SingleAsync(o => o.Id == workerOutboxId);
+                if (row.Status == "SENT")
+                {
+                    delivered = row;
+                    break;
+                }
+                await Task.Delay(250);
+            }
+
+            Assert(delivered != null, "EmailDeliveryWorker failed to deliver PENDING outbox row within 10s.");
+            Assert(sink.Captured.Count == 1, $"Expected 1 email captured by sink from EmailDeliveryWorker, got {sink.Captured.Count}.");
+        }
+        finally
+        {
+            await hostedWorker.StopAsync(CancellationToken.None);
+        }
+    }
+
     Console.WriteLine("[PASS] VerifyDatabaseOutboxPipelineAsync");
 }
 
@@ -731,6 +796,7 @@ sealed class MiniSmtpSink : IAsyncDisposable
     public int Port { get; }
     public IReadOnlyList<MiniCapturedMail> Captured => _captured.ToArray();
     public bool RawDataReceivedWithoutAck { get; private set; }
+    public bool AuthLoginOnly { get; set; }
 
     public static MiniSmtpSink Start()
     {
@@ -780,8 +846,19 @@ sealed class MiniSmtpSink : IAsyncDisposable
                 if (upper.StartsWith("EHLO", StringComparison.Ordinal))
                 {
                     await writer.WriteLineAsync("250-127.0.0.1 Hello");
-                    await writer.WriteLineAsync("250-AUTH PLAIN LOGIN");
+                    await writer.WriteLineAsync(AuthLoginOnly ? "250-AUTH LOGIN" : "250-AUTH PLAIN LOGIN");
                     await writer.WriteLineAsync("250 OK");
+                    continue;
+                }
+                if (upper == "AUTH LOGIN")
+                {
+                    await writer.WriteLineAsync("334 VXNlcm5hbWU6");
+                    var u = await reader.ReadLineAsync(ct);
+                    if (u is null) break;
+                    await writer.WriteLineAsync("334 UGFzc3dvcmQ6");
+                    var p = await reader.ReadLineAsync(ct);
+                    if (p is null) break;
+                    await writer.WriteLineAsync("235 2.7.0 Authentication successful");
                     continue;
                 }
                 if (upper.StartsWith("AUTH PLAIN", StringComparison.Ordinal))
