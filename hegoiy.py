@@ -14,24 +14,24 @@ REGIONS = {
 }
 #hello u
 
-def normalize_district(q, addr=""):
-    q = str(q).strip()
-    if q in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']:
-        return f"Quận {q}"
-    if q in ("", "nan", "None"):
-        m = re.search(
+def normalize_district(district_input, address=""):
+    district_str = str(district_input).strip()
+    if district_str in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']:
+        return f"Quận {district_str}"
+    if district_str in ("", "nan", "None"):
+        match = re.search(
             r'(Quận\s*\d+|Q\.\s*\d+|Phú Nhuận|Bình Thạnh|Tân Bình|Tân Phú|Gò Vấp|Bình Tân|Thủ Đức|Nhà Bè|Bình Chánh|Hóc Môn|Củ Chi|Cần Giờ)',
-            str(addr), re.IGNORECASE
+            str(address), re.IGNORECASE
         )
-        if m:
-            val = re.sub(r'^Q\.\s*', 'Quận ', m.group(1), flags=re.IGNORECASE)
-            return val.title()
+        if match:
+            cleaned_district = re.sub(r'^Q\.\s*', 'Quận ', match.group(1), flags=re.IGNORECASE)
+            return cleaned_district.title()
         return "Không rõ"
-    if q == "Tân Phú" and "Quận 7" in str(addr):
+    if district_str == "Tân Phú" and "Quận 7" in str(address):
         return "Quận 7"
-    if q == "Bình Tân" and "Tân Bình" in str(addr):
+    if district_str == "Bình Tân" and "Tân Bình" in str(address):
         return "Tân Bình"
-    return q
+    return district_str
 
 def load_data():
     sheets_map = [
