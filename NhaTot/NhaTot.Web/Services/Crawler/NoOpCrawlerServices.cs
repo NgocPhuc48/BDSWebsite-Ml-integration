@@ -44,6 +44,13 @@ public sealed class NoOpMultiSourcePlaywrightCrawler : IMultiSourcePlaywrightCra
         CancellationToken ct = default) =>
         Task.FromResult(new MultiSourceCrawlReport(null, "ML Training (NoOp)", Array.Empty<SourceCrawlSummary>(), 0, 0, 0, 0));
 
+    public Task<MultiSourceCrawlReport> CrawlDemandForListingAsync(
+        long listingId,
+        IReadOnlyList<string>? sources = null,
+        int maxItemsPerSource = 15,
+        CancellationToken ct = default) =>
+        Task.FromResult(new MultiSourceCrawlReport(null, "Demand Social (NoOp)", Array.Empty<SourceCrawlSummary>(), 0, 0, 0, 0));
+
     public Task<(bool LoggedIn, string Message)> GetFacebookSessionStatusAsync(CancellationToken ct = default) =>
         Task.FromResult((false, "Chưa đăng nhập Facebook."));
 
@@ -51,5 +58,11 @@ public sealed class NoOpMultiSourcePlaywrightCrawler : IMultiSourcePlaywrightCra
         Task.FromResult((false, "Crawler Playwright chưa được bật."));
 
     public Task<(bool Success, string Message)> SaveFacebookCookiesAsync(string rawCookieJson, CancellationToken ct = default) =>
+        Task.FromResult((false, "Crawler Playwright chưa được bật."));
+
+    public Task<IReadOnlyList<string>> GetFacebookGroupUrlsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+    public Task<(bool Success, string Message)> SaveFacebookGroupUrlsAsync(string rawUrls, CancellationToken ct = default) =>
         Task.FromResult((false, "Crawler Playwright chưa được bật."));
 }

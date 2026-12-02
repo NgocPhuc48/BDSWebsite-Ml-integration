@@ -317,6 +317,17 @@ namespace NhaTot.Web.Controllers
         [HttpGet]
         public async Task<IActionResult> ChiTiet(long id)
         {
+            var query = HttpContext?.Request?.Query;
+            var tab = query != null && query.TryGetValue("tab", out var tabVal) ? tabVal.ToString() : null;
+            var tinPage = query != null && query.TryGetValue("tinPage", out var tinPageVal) && int.TryParse(tinPageVal.ToString(), out var parsedTinPage)
+                ? parsedTinPage
+                : 1;
+            var mxhPage = query != null && query.TryGetValue("mxhPage", out var mxhPageVal) && int.TryParse(mxhPageVal.ToString(), out var parsedMxhPage)
+                ? parsedMxhPage
+                : 1;
+            var chiCoLink = query != null && query.TryGetValue("chiCoLink", out var linkVal) && bool.TryParse(linkVal.ToString(), out var parsedChiCoLink)
+                && parsedChiCoLink;
+
             long userId = GetCurrentUserId();
             var m = await _context.MucTieuTheoDoiGias
                 .Include(x => x.MaQuanHuyenNavigation)
@@ -435,13 +446,53 @@ namespace NhaTot.Web.Controllers
                 DanhSachMoTaTieuChi = moTaList
             };
 
+            const int pageSize = 9;
+            var activeTab = string.Equals(tab, "mxh", StringComparison.OrdinalIgnoreCase) ? "mxh" : "tindang";
+            var tongTinDang = tinDangList.Count;
+            var tongTinMxh = fbList.Count;
+            var tongTinMxhCoLink = fbList.Count(x => !string.IsNullOrWhiteSpace(x.UrlTinGoc));
+            var filteredFb = chiCoLink
+                ? fbList.Where(x => !string.IsNullOrWhiteSpace(x.UrlTinGoc)).ToList()
+                : fbList;
+
+            var tinDangPagination = new PaginationViewModel(tinPage, pageSize, tinDangList.Count)
+            {
+                PageParamName = "tinPage",
+                ExtraQuery = new Dictionary<string, string> { ["tab"] = "tindang" }
+            };
+            var tinMxhPagination = new PaginationViewModel(mxhPage, pageSize, filteredFb.Count)
+            {
+                PageParamName = "mxhPage",
+                ExtraQuery = new Dictionary<string, string>
+                {
+                    ["tab"] = "mxh",
+                    ["chiCoLink"] = chiCoLink ? "true" : "false"
+                }
+            };
+
+            var pagedTinDang = tinDangList
+                .Skip((tinDangPagination.CurrentPage - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+            var pagedFb = filteredFb
+                .Skip((tinMxhPagination.CurrentPage - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
             return View(new BayGiaChiTietViewModel
             {
                 MucTieu = dto,
-                TinDangTuongDong = tinDangList,
-                TinFacebookTuongDong = fbList,
+                TinDangTuongDong = pagedTinDang,
+                TinFacebookTuongDong = pagedFb,
                 NguongTuongDongPhanTram = NhaTot.Web.Services.BayGiaRecommendationEngine.DefaultMinSimilarityPercent,
-                SoDuViHienTai = vi.SoDuDiem ?? 0
+                SoDuViHienTai = vi.SoDuDiem ?? 0,
+                ActiveTab = activeTab,
+                ChiCoLink = chiCoLink,
+                TongTinDang = tongTinDang,
+                TongTinMxh = tongTinMxh,
+                TongTinMxhCoLink = tongTinMxhCoLink,
+                TinDangPagination = tinDangPagination,
+                TinMxhPagination = tinMxhPagination
             });
         }
 
@@ -621,9 +672,61 @@ namespace NhaTot.Web.Controllers
             }
 
             await _context.SaveChangesAsync();
+            if (next)
+            {
+                await _matching.EvaluateNewBuyerTargetAsync(id, HttpContext.RequestAborted);
+            }
             TempData["SuccessMessage"] = next
                 ? "Đã bật nhận email thông báo khi có tin phù hợp mới cho mục tiêu này."
                 : "Đã tắt nhận email thông báo cho mục tiêu này.";
+            return RedirectToAction(nameof(ChiTiet), new { id });
+        }
+
+        // POST: /BayGia/QuetNguonNgoai/5
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> QuetNguonNgoai(
+            long id,
+            [FromServices] NhaTot.Web.Services.Contracts.ICrawlJobQueueService crawlQueue,
+            CancellationToken ct = default)
+        {
+            long userId = GetCurrentUserId();
+            if (userId <= 0) return Challenge();
+
+            var target = await _context.MucTieuTheoDoiGias
+                .AsNoTracking()
+                .Include(m => m.MaQuanHuyenNavigation)
+                .Include(m => m.MaPhuongXaNavigation)
+                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
+                .FirstOrDefaultAsync(m => m.MaMucTieu == id, ct);
+
+            if (target == null) return NotFound();
+            if (target.MaNguoiDung != userId && !User.IsInRole("Admin"))
+                return StatusCode(Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden);
+
+            if (target.TrangThai is not ("DANG_THEO_DOI" or "ACTIVE"))
+            {
+                TempData["ErrorMessage"] = "Mục tiêu này không còn hoạt động.";
+                return RedirectToAction(nameof(ChiTiet), new { id });
+            }
+
+            var provinceId = target.MaTinh
+                ?? target.MaQuanHuyenNavigation?.MaTinh
+                ?? target.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+
+            var res = await crawlQueue.EnqueueOnDemandAsync(
+                provinceId,
+                target.MaPhuongXa,
+                target.MaLoaiBds,
+                string.IsNullOrWhiteSpace(target.LoaiGiaoDich) ? "BAN" : target.LoaiGiaoDich,
+                userId,
+                target.MaMucTieu,
+                ct);
+
+            TempData["SuccessMessage"] = res.ReusedExisting
+                ? "Khu vực và loại BĐS này đang được tự động quét (hoặc vừa quét xong trong 15 phút gần đây). Hệ thống sẽ tự động ghép và gửi email khi có tin mới."
+                : "Đã đưa yêu cầu quét 4 nền tảng (NhaTot, Batdongsan, TikTok, Facebook) vào hàng đợi nền. Tin phù hợp sẽ tự động hiển thị tại đây và gửi email thông báo nếu bạn bật nhận email.";
+
             return RedirectToAction(nameof(ChiTiet), new { id });
         }
 

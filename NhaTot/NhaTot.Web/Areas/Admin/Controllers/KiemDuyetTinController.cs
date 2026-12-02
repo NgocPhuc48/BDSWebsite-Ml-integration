@@ -300,6 +300,32 @@ public async Task<IActionResult> GetDetail(long id)
             return Json(new { success = false, message = "Lỗi khi xóa bài đăng: " + ex.Message });
         }
     }
+
+    // POST: Admin/KiemDuyetTin/TimNguoiMuaMxh/5
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> TimNguoiMuaMxh(
+        long id,
+        [FromServices] IMultiSourcePlaywrightCrawler crawler,
+        CancellationToken ct = default)
+    {
+        var item = await _context.TinDangs.AsNoTracking().FirstOrDefaultAsync(t => t.MaTin == id, ct);
+        if (item == null)
+        {
+            TempData["ErrorMessage"] = $"Không tìm thấy tin đăng #{id}.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var report = await crawler.CrawlDemandForListingAsync(id, ["facebook", "tiktok"], 15, ct);
+        var details = string.Join(" | ", report.Sources.Select(s =>
+            $"{s.SourceName}: {s.Status} (tìm {s.Discovered}, mới {s.Inserted}, duyệt {s.AutoApproved}" +
+            (string.IsNullOrWhiteSpace(s.Message) ? ")" : $" — {s.Message})")));
+
+        TempData["SuccessMessage"] =
+            $"Quét MXH cho tin #{id} với từ khóa \"{report.Keyword}\": tìm {report.TotalDiscovered}, mới {report.TotalInserted}, " +
+            $"tự duyệt nhu cầu mua {report.TotalAutoApproved}, ghép mới {report.TotalMatched}. {details}";
+        return RedirectToAction("NhuCau", "TinDang", new { area = "", id });
+    }
 }
 
 public class RejectRequest

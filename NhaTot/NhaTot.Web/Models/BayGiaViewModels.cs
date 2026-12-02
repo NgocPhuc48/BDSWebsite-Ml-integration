@@ -144,5 +144,12 @@ namespace NhaTot.Web.Models
         public List<KetQuaKhopItemDto> TinFacebookTuongDong { get; set; } = new();
         public double NguongTuongDongPhanTram { get; set; } = 80.0;
         public decimal SoDuViHienTai { get; set; }
+        public string ActiveTab { get; set; } = "tindang";
+        public bool ChiCoLink { get; set; }
+        public int TongTinDang { get; set; }
+        public int TongTinMxh { get; set; }
+        public int TongTinMxhCoLink { get; set; }
+        public PaginationViewModel TinDangPagination { get; set; } = new(1, 9, 0);
+        public PaginationViewModel TinMxhPagination { get; set; } = new(1, 9, 0);
     }
 }

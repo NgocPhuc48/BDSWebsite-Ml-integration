@@ -12,7 +12,8 @@ public sealed record MultiSourceCrawlRequest(
     bool AutoApproveClean = true,
     long? JobId = null,
     int MaxPages = 1,
-    bool TrainingOnly = false);
+    bool TrainingOnly = false,
+    bool DemandOnly = false);
 
 public sealed record SourceCrawlSummary(
     string SourceKey,
@@ -43,7 +44,14 @@ public interface IMultiSourcePlaywrightCrawler
         IReadOnlyList<string> sources,
         int maxPagesPerProvince = 3,
         CancellationToken ct = default);
+    Task<MultiSourceCrawlReport> CrawlDemandForListingAsync(
+        long listingId,
+        IReadOnlyList<string>? sources = null,
+        int maxItemsPerSource = 15,
+        CancellationToken ct = default);
     Task<(bool LoggedIn, string Message)> GetFacebookSessionStatusAsync(CancellationToken ct = default);
     Task<(bool Success, string Message)> OpenFacebookLoginWindowAsync(CancellationToken ct = default);
     Task<(bool Success, string Message)> SaveFacebookCookiesAsync(string rawCookieJson, CancellationToken ct = default);
+    Task<IReadOnlyList<string>> GetFacebookGroupUrlsAsync(CancellationToken ct = default);
+    Task<(bool Success, string Message)> SaveFacebookGroupUrlsAsync(string rawUrls, CancellationToken ct = default);
 }

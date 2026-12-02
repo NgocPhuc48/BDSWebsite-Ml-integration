@@ -11,11 +11,39 @@
             <i class="bi bi-arrow-left me-1"></i>Quay lại quản lý tin
         </a>
         <div class="d-flex flex-wrap align-items-center gap-2">
+            <form asp-controller="TinDang" asp-action="TimNguoiMuaMxh" asp-route-id="@Model.MaTin" method="post" class="d-inline" id="demandSearchForm">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3" id="btnDemandSearch">
+                    <i class="bi bi-search me-1"></i>Tìm người cần mua trên MXH (FB / TikTok)
+                </button>
+            </form>
             <a href="/TinDang/ChiTiet/@Model.MaTin" class="btn btn-sm btn-outline-primary rounded-pill px-3">
                 Xem tin đăng
             </a>
         </div>
     </div>
+
+    @if (TempData["SuccessMessage"] is string okMsg)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm mb-3" role="status">
+            <i class="bi bi-check-circle-fill me-2"></i>@okMsg
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+    @if (TempData["InfoMessage"] is string infoMsg)
+    {
+        <div class="alert alert-info alert-dismissible fade show rounded-3 shadow-sm mb-3" role="status">
+            <i class="bi bi-info-circle-fill me-2"></i>@infoMsg
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] is string errMsg)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@errMsg
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
 
     <div class="card border shadow-sm rounded-4 p-4 mb-4 bg-white">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
@@ -52,19 +80,40 @@
         </div>
     </div>
 
-    <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h5 class="fw-bold text-dark mb-0">
             <i class="bi bi-people-fill text-primary me-2"></i>Danh sách nhu cầu tìm mua phù hợp
-            <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">@Model.Leads.Count</span>
+            <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">@Model.TongNhuCau</span>
         </h5>
+        @if (Model.TongNhuCau > 0)
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="/TinDang/NhuCau/@Model.MaTin?chiCoLink=false&page=1"
+                   class="btn btn-sm rounded-pill px-3 @(!Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
+                    Tất cả (@Model.TongNhuCau)
+                </a>
+                <a href="/TinDang/NhuCau/@Model.MaTin?chiCoLink=true&page=1"
+                   class="btn btn-sm rounded-pill px-3 @(Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
+                    <i class="bi bi-link-45deg me-1"></i>Chỉ nhu cầu có link liên trang (@Model.TongCoLink)
+                </a>
+            </div>
+        }
     </div>
 
     @if (!Model.Leads.Any())
     {
         <div class="card border shadow-sm rounded-4 p-5 text-center bg-white">
             <i class="bi bi-search fs-1 text-muted mb-3"></i>
-            <h5 class="fw-bold text-dark">Chưa có nhu cầu tìm mua phù hợp</h5>
-            <p class="text-muted small mb-0">Khi có nhu cầu tìm mua đã duyệt khớp loại BĐS, địa bàn và ngân sách, hệ thống sẽ tự động hiển thị tại đây.</p>
+            @if (Model.ChiCoLink)
+            {
+                <h5 class="fw-bold text-dark">Không có nhu cầu có link liên trang</h5>
+                <p class="text-muted small mb-0">Hiện chưa có nhu cầu tìm mua nào kèm URL bài gốc. Bạn có thể chuyển về chế độ "Tất cả" để xem toàn bộ danh sách.</p>
+            }
+            else
+            {
+                <h5 class="fw-bold text-dark">Chưa có nhu cầu tìm mua phù hợp</h5>
+                <p class="text-muted small mb-0">Khi có nhu cầu tìm mua đã duyệt khớp loại BĐS, địa bàn và ngân sách, hệ thống sẽ tự động hiển thị tại đây.</p>
+            }
         </div>
     }
     else
@@ -72,13 +121,26 @@
         <div class="row g-3">
             @foreach (var lead in Model.Leads)
             {
+                var score = lead.DoPhuHopPhanTram;
+                var scoreBadgeClass = score >= 90 ? "bg-success-subtle text-success"
+                    : score >= 80 ? "bg-primary-subtle text-primary"
+                    : "bg-info-subtle text-info-emphasis";
+                var scoreBarClass = score >= 90 ? "bg-success" : score >= 80 ? "bg-primary" : "bg-info";
                 <div class="col-md-6">
                     <article class="card border shadow-sm rounded-4 h-100 p-3 bg-white d-flex flex-column">
                         <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                            <span class="badge rounded-pill bg-primary-subtle text-primary">
-                                @lead.NguonHienThi
-                            </span>
+                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                <span class="badge rounded-pill bg-primary-subtle text-primary">
+                                    @lead.NguonHienThi
+                                </span>
+                                <span class="badge rounded-pill fw-semibold @scoreBadgeClass">
+                                    @score.ToString("0.#")% phù hợp
+                                </span>
+                            </div>
                             <small class="text-muted">@(lead.NgayTao?.ToString("dd/MM/yyyy HH:mm") ?? "--")</small>
+                        </div>
+                        <div class="progress mb-2" style="height: 4px;">
+                            <div class="progress-bar @scoreBarClass" style="width: @(Math.Clamp(score, 0, 100))%"></div>
                         </div>
 
                         <h6 class="fw-bold text-dark mb-2">@lead.TenKhachHangHienThi</h6>
@@ -144,5 +206,20 @@
                 </div>
             }
         </div>
+        @await Html.PartialAsync("_Pagination", Model.Pagination)
     }
 </div>
+
+@section Scripts {
+    <script>
+        document.getElementById('demandSearchForm')?.addEventListener('submit', function () {
+            const btn = document.getElementById('btnDemandSearch');
+            if (btn) {
+                setTimeout(() => {
+                    btn.disabled = true;
+                    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang quét MXH...';
+                }, 0);
+            }
+        });
+    </script>
+}

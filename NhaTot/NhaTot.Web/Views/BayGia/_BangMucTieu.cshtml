@@ -113,10 +113,21 @@
                             <div class="small text-muted">Hạn: @target.NgayHetHan?.ToString("dd/MM/yyyy")</div>
                         </td>
                         <td class="text-end pe-4">
-                            <a href="/BayGia/ChiTiet/@target.MaMucTieu"
-                               class="btn btn-sm rounded-pill px-3 @(total > 0 ? "btn-primary" : "btn-outline-secondary")">
-                                @(total > 0 ? $"Xem {total} tin" : "Chi tiết")
-                            </a>
+                            <div class="d-flex flex-wrap justify-content-end gap-1">
+                                <a href="/BayGia/ChiTiet/@target.MaMucTieu"
+                                   class="btn btn-sm rounded-pill px-3 @(total > 0 ? "btn-primary" : "btn-outline-secondary")">
+                                    @(total > 0 ? $"Xem {total} tin" : "Chi tiết")
+                                </a>
+                                @if (active && !target.HasActiveCrawlJob)
+                                {
+                                    <form asp-controller="BayGia" asp-action="QuetNguonNgoai" asp-route-id="@target.MaMucTieu" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-sm btn-outline-primary rounded-pill px-2" title="Đưa vào hàng đợi quét 4 nền tảng (NhaTot, Batdongsan, TikTok, Facebook)">
+                                            <i class="bi bi-search"></i> Tìm 4 nguồn
+                                        </button>
+                                    </form>
+                                }
+                            </div>
                             <div class="small text-muted mt-1">@matched khớp &middot; @suggestions gợi ý &ge;80%</div>
                         </td>
                     </tr>

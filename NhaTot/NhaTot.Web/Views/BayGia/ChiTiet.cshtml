@@ -66,6 +66,13 @@
         <div class="d-flex flex-wrap align-items-center gap-2">
             @if (active)
             {
+                <form asp-controller="BayGia" asp-action="QuetNguonNgoai" asp-route-id="@mt.MaMucTieu" method="post" class="d-inline">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn btn-sm @(mt.HasActiveCrawlJob ? "btn-outline-secondary" : "btn-primary") rounded-pill px-3" disabled="@mt.HasActiveCrawlJob">
+                        <i class="bi @(mt.HasActiveCrawlJob ? "bi-arrow-repeat" : "bi-search") me-1"></i>
+                        @(mt.HasActiveCrawlJob ? "Đang quét 4 nền tảng..." : "Quét tìm thêm tin (4 nền tảng)")
+                    </button>
+                </form>
                 <form asp-controller="BayGia" asp-action="ToggleEmail" asp-route-id="@mt.MaMucTieu" method="post" class="d-inline">
                     @Html.AntiForgeryToken()
                     <input type="hidden" name="enabled" value="@(mt.EmailNotificationsEnabled ? "false" : "true")" />
@@ -88,6 +95,13 @@
     {
         <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm mb-3" role="alert">
             <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     }
@@ -178,25 +192,28 @@
     </div>
 
     <!-- 2 Separate Lists: System TinDang & Facebook Crawled Posts >= 80% -->
+    @{
+        var isMxhTab = string.Equals(Model.ActiveTab, "mxh", StringComparison.OrdinalIgnoreCase);
+    }
     <div class="card border shadow-sm rounded-4 overflow-hidden bg-white">
         <ul class="nav nav-tabs nav-tabs-clean px-4 border-bottom bg-white" role="tablist">
             <li class="nav-item" role="presentation">
-                <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabTinDang" type="button" role="tab">
+                <button class="nav-link @(!isMxhTab ? "active" : "")" data-bs-toggle="tab" data-bs-target="#tabTinDang" type="button" role="tab">
                     <i class="bi bi-houses text-primary me-1"></i>Tin đăng hệ thống (&ge; 80%)
-                    <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">@Model.TinDangTuongDong.Count</span>
+                    <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">@Model.TongTinDang</span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
-                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabFacebook" type="button" role="tab">
+                <button class="nav-link @(isMxhTab ? "active" : "")" data-bs-toggle="tab" data-bs-target="#tabFacebook" type="button" role="tab">
                     <i class="bi bi-globe2 text-info me-1"></i>Nguồn thu thập đã duyệt (&ge; 80%)
-                    <span class="badge bg-info-subtle text-info-emphasis rounded-pill ms-1">@Model.TinFacebookTuongDong.Count</span>
+                    <span class="badge bg-info-subtle text-info-emphasis rounded-pill ms-1">@Model.TongTinMxh</span>
                 </button>
             </li>
         </ul>
 
         <div class="tab-content p-4">
             <!-- List 1: TinDang >= 80% -->
-            <div class="tab-pane fade show active" id="tabTinDang" role="tabpanel">
+            <div class="tab-pane fade @(!isMxhTab ? "show active" : "")" id="tabTinDang" role="tabpanel">
                 @if (!Model.TinDangTuongDong.Any())
                 {
                     <div class="p-4 rounded-3 bg-light text-center text-muted small">
@@ -253,16 +270,35 @@
                             </div>
                         }
                     </div>
+                    @await Html.PartialAsync("_Pagination", Model.TinDangPagination)
                 }
             </div>
 
             <!-- List 2: Crawled & Approved Sources >= 80% -->
-            <div class="tab-pane fade" id="tabFacebook" role="tabpanel">
+            <div class="tab-pane fade @(isMxhTab ? "show active" : "")" id="tabFacebook" role="tabpanel">
+                @if (Model.TongTinMxh > 0)
+                {
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=false&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
+                               class="btn btn-sm rounded-pill px-3 @(!Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
+                                Tất cả (@Model.TongTinMxh)
+                            </a>
+                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=true&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
+                               class="btn btn-sm rounded-pill px-3 @(Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
+                                <i class="bi bi-link-45deg me-1"></i>Chỉ tin có link liên trang (@Model.TongTinMxhCoLink)
+                            </a>
+                        </div>
+                    </div>
+                }
+
                 @if (!Model.TinFacebookTuongDong.Any())
                 {
                     <div class="p-4 rounded-3 bg-light text-center text-muted small">
                         <i class="bi bi-globe2 me-1 text-primary"></i>
-                        Chưa có tin thu thập đã duyệt đạt ngưỡng tương đồng &ge; 80% với mục tiêu này.
+                        @(Model.ChiCoLink
+                            ? "Không có tin thu thập nào có link liên trang trong mục tiêu này."
+                            : "Chưa có tin thu thập đã duyệt đạt ngưỡng tương đồng ≥ 80% với mục tiêu này.")
                     </div>
                 }
                 else
@@ -316,6 +352,7 @@
                             </div>
                         }
                     </div>
+                    @await Html.PartialAsync("_Pagination", Model.TinMxhPagination)
                 }
             </div>
         </div>

@@ -11,7 +11,8 @@ public sealed class EmailOutboxService(
     NhaTotDbContext db,
     IOptions<SmtpOptions> settings,
     ISmtpEmailTransport transport,
-    ILogger<EmailOutboxService> logger) : IEmailOutboxService
+    ILogger<EmailOutboxService> logger,
+    ISmtpRuntimeConfigStore? runtimeConfig = null) : IEmailOutboxService
 {
     public const string StatusPending = "PENDING";
     public const string StatusProcessing = "PROCESSING";
@@ -41,7 +42,7 @@ public sealed class EmailOutboxService(
             return new EmailEnqueueResult(existing.Id, false, key, existing.MessageId, existing.Status);
         }
 
-        var options = settings.Value;
+        var options = ResolveOptions();
         var messageId = ComputeDeterministicMessageId(match.Id, key, options.ResolveFromAddress());
         var row = new EmailOutbox
         {
@@ -82,7 +83,7 @@ public sealed class EmailOutboxService(
 
     public async Task<int> DispatchPendingAsync(CancellationToken ct = default)
     {
-        var options = settings.Value;
+        var options = ResolveOptions();
         if (!options.IsConfigured)
         {
             return 0;
@@ -434,6 +435,9 @@ public sealed class EmailOutboxService(
         var raw = $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}"[..];
         return raw.Length <= 100 ? raw : raw[..100];
     }
+
+    private SmtpOptions ResolveOptions() =>
+        runtimeConfig is not null ? runtimeConfig.ResolveEffectiveOptions(settings.Value) : settings.Value;
 
     private static string SanitizeError(string message, SmtpOptions options) =>
         SmtpEmailTransport.RedactSecrets(message, options, 1000);

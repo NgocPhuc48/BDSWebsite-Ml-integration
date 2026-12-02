@@ -29,12 +29,16 @@ public partial class SocialBotController
         var (fbLoggedIn, fbStatusMsg) = multiCrawler != null
             ? await multiCrawler.GetFacebookSessionStatusAsync(HttpContext.RequestAborted)
             : (false, "Chưa đăng nhập Facebook.");
+        var fbGroups = multiCrawler != null
+            ? await multiCrawler.GetFacebookGroupUrlsAsync(HttpContext.RequestAborted)
+            : Array.Empty<string>();
 
         ViewBag.Sources = sources;
         ViewBag.RecentRuns = recentRuns;
         ViewBag.RecentJobs = recentJobs;
         ViewBag.FbLoggedIn = fbLoggedIn;
         ViewBag.FbStatusMessage = fbStatusMsg;
+        ViewBag.FacebookGroupsText = string.Join(Environment.NewLine, fbGroups);
         return View();
     }
 
@@ -148,6 +152,7 @@ public partial class SocialBotController
     }
 
     public sealed record SaveFbCookiesInput(string? CookiesJson);
+    public sealed record SaveFbGroupsInput(string? GroupUrls);
 
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> OpenFacebookLogin(
@@ -165,6 +170,16 @@ public partial class SocialBotController
         CancellationToken ct = default)
     {
         var (success, message) = await multiCrawler.SaveFacebookCookiesAsync(input.CookiesJson ?? "", ct);
+        return Json(new { success, message });
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveFacebookGroups(
+        [FromBody] SaveFbGroupsInput input,
+        [FromServices] IMultiSourcePlaywrightCrawler multiCrawler,
+        CancellationToken ct = default)
+    {
+        var (success, message) = await multiCrawler.SaveFacebookGroupUrlsAsync(input.GroupUrls ?? "", ct);
         return Json(new { success, message });
     }
 }

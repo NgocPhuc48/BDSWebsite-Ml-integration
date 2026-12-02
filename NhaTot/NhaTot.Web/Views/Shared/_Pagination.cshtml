@@ -8,17 +8,26 @@
 }
 
 @{
+    var pageParam = string.IsNullOrWhiteSpace(Model.PageParamName) ? "page" : Model.PageParamName;
+
     string PageUrl(int targetPage)
     {
         var queryDict = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase);
         foreach (var kv in Context.Request.Query)
         {
-            if (!string.Equals(kv.Key, "page", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(kv.Key, pageParam, StringComparison.OrdinalIgnoreCase))
             {
                 queryDict[kv.Key] = kv.Value;
             }
         }
-        queryDict["page"] = targetPage.ToString();
+        if (Model.ExtraQuery != null)
+        {
+            foreach (var kv in Model.ExtraQuery)
+            {
+                queryDict[kv.Key] = kv.Value;
+            }
+        }
+        queryDict[pageParam] = targetPage.ToString();
 
         var pairs = new List<string>();
         foreach (var kv in queryDict)

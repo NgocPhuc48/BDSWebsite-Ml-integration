@@ -21,6 +21,7 @@ public static class CrawlModuleExtensions
 
         services.AddScoped<CrawlImportService>();
         services.AddScoped<CrawlExtractionService>();
+        services.AddScoped<RealEstatePostClassifierService>();
         services.AddScoped<IPublicWebCrawlerService, PublicWebCrawlerService>();
         services.AddScoped<IMultiSourcePlaywrightCrawler, MultiSourcePlaywrightCrawler>();
         services.AddScoped<ICrawlJobQueueService, CrawlJobQueueService>();

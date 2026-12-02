@@ -2,8 +2,10 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
 using NhaTot.Web.Services;
+using NhaTot.Web.Services.Contracts;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -13,20 +15,200 @@ namespace NhaTot.Web.Areas.Admin.Controllers;
 public partial class SocialBotController
 {
     [HttpGet]
-    public async Task<IActionResult> DuLieu(int page = 1, CancellationToken ct = default)
+    public async Task<IActionResult> DuLieu(
+        int page = 1,
+        string? status = null,
+        [FromServices] RealEstatePostClassifierService? classifier = null,
+        CancellationToken ct = default)
     {
         const int pageSize = 25;
+        var currentStatus = (status ?? "ALL").Trim().ToUpperInvariant();
         var query = _context.DuLieuThuThaps.AsNoTracking();
+        query = currentStatus switch
+        {
+            "PENDING" => query.Where(x => x.TrangThaiXuLy == "NEW" || x.TrangThaiXuLy == "EXTRACTED" || x.TrangThaiXuLy == "NEEDS_REVIEW"),
+            "APPROVED" => query.Where(x => x.TrangThaiXuLy == "APPROVED"),
+            "REJECTED" => query.Where(x => x.TrangThaiXuLy == "REJECTED"),
+            _ => query
+        };
+
         var totalItems = await query.CountAsync(ct);
         page = PaginationViewModel.NormalizePage(page, pageSize, totalItems);
-        ViewBag.Pagination = new PaginationViewModel(page, pageSize, totalItems);
+        ViewBag.Pagination = new PaginationViewModel(page, pageSize, totalItems)
+        {
+            ExtraQuery = new Dictionary<string, string> { ["status"] = currentStatus }
+        };
+        ViewBag.CurrentStatus = currentStatus;
 
         var items = await query.Include(x => x.MaNguonNavigation)
             .OrderByDescending(x => x.MaDuLieu)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
+
+        if (classifier != null && items.Count > 0)
+        {
+            var nlpModel = await classifier.GetModelAsync(ct);
+            ViewBag.ClassifierMap = items.ToDictionary(x => x.MaDuLieu, x => nlpModel.Predict(x.TieuDe, x.NoiDungGoc));
+        }
+
         return View(items);
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> AutoTriagePending(
+        [FromServices] RealEstatePostClassifierService classifier,
+        [FromServices] CrawlExtractionService extraction,
+        [FromServices] IMatchingNotificationService matching,
+        CancellationToken ct)
+    {
+        var nlpModel = await classifier.GetModelAsync(ct);
+        var catalog = await extraction.LoadCatalogAsync(ct);
+        var pendingItems = await _context.DuLieuThuThaps
+            .Include(x => x.MaNguonNavigation)
+            .Where(x => x.TrangThaiXuLy == "NEW" || x.TrangThaiXuLy == "EXTRACTED" || x.TrangThaiXuLy == "NEEDS_REVIEW")
+            .OrderByDescending(x => x.MaDuLieu)
+            .Take(200)
+            .ToListAsync(ct);
+
+        var autoRejected = 0;
+        var autoApproved = 0;
+        var keptForReview = 0;
+
+        foreach (var item in pendingItems)
+        {
+            if (ct.IsCancellationRequested) break;
+
+            if (string.Equals(item.TrangThaiXuLy, "NEW", StringComparison.OrdinalIgnoreCase))
+            {
+                CrawlExtractionService.Apply(item, catalog);
+            }
+
+            var cls = nlpModel.Predict(item.TieuDe, item.NoiDungGoc);
+            if (cls.Label == PostIntentLabel.Noise && cls.NoiseProb >= 0.65)
+            {
+                item.TrangThaiXuLy = "REJECTED";
+                item.LichSuXuLyDuLieus.Add(new LichSuXuLyDuLieu
+                {
+                    BuocXuLy = "AUTO_REJECT_NLP_NOISE",
+                    KetQua = "REJECTED",
+                    ThoiDiem = DateTime.UtcNow,
+                    ChiTiet = $"NLP phân loại NOISE ({cls.NoiseProb:P0}): {cls.Reason}"
+                });
+                autoRejected++;
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(item.LoaiNoiDungDaDuyet) && cls.Label != PostIntentLabel.Noise && cls.Confidence >= 0.72)
+            {
+                item.LoaiNoiDungDaDuyet = cls.Label == PostIntentLabel.Demand ? "DEMAND" : "OFFER";
+            }
+
+            var hasPrice = !string.IsNullOrWhiteSpace(item.GiaRaoVnd)
+                || item.GiaMinVnd.HasValue
+                || item.GiaMaxVnd.HasValue;
+            var provNorm = RealEstateTextExtractor.Normalize(item.TinhNguon ?? "");
+            var validProv = provNorm.Contains("nghe an", StringComparison.Ordinal) || provNorm.Contains("ha tinh", StringComparison.Ordinal);
+            var validUrl = Uri.TryCreate(item.Urltin, UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+            var isDemand = string.Equals(item.LoaiNoiDungDaDuyet, "DEMAND", StringComparison.OrdinalIgnoreCase);
+            var isOffer = string.Equals(item.LoaiNoiDungDaDuyet, "OFFER", StringComparison.OrdinalIgnoreCase);
+
+            var confidentClean = cls.Label != PostIntentLabel.Noise
+                && (cls.OfferProb >= 0.78 || cls.DemandProb >= 0.78)
+                && item.MaLoaiBdsDaDuyet is > 0
+                && hasPrice
+                && validProv
+                && validUrl
+                && (isDemand || (isOffer && item.DienTich.HasValue));
+
+            if (confidentClean)
+            {
+                item.TrangThaiXuLy = "APPROVED";
+                item.LichSuXuLyDuLieus.Add(new LichSuXuLyDuLieu
+                {
+                    BuocXuLy = "AUTO_APPROVE_NLP_TRIAGE",
+                    KetQua = "APPROVED",
+                    ThoiDiem = DateTime.UtcNow,
+                    ChiTiet = $"NLP phân loại {cls.Label} ({cls.Confidence:P0}) đủ trường sạch, tự động duyệt."
+                });
+
+                await _context.SaveChangesAsync(ct);
+
+                if (isDemand)
+                {
+                    var lead = await _context.LeadKhachHangNhuCaus.FirstOrDefaultAsync(l => l.MaDuLieu == item.MaDuLieu, ct);
+                    var exactNum = RealEstateTextExtractor.TryParseGiaRaoVnd(item.GiaRaoVnd);
+                    int? districtId = null;
+                    int? provinceId = null;
+                    if (item.MaPhuongXaDaDuyet.HasValue)
+                    {
+                        var ward = await _context.PhuongXas.AsNoTracking()
+                            .Include(w => w.MaQuanHuyenNavigation)
+                            .FirstOrDefaultAsync(w => w.MaPhuongXa == item.MaPhuongXaDaDuyet.Value, ct);
+                        districtId = ward?.MaQuanHuyen;
+                        provinceId = ward?.MaQuanHuyenNavigation?.MaTinh;
+                    }
+                    if (!provinceId.HasValue && !string.IsNullOrWhiteSpace(item.TinhNguon))
+                    {
+                        var provs = await _context.TinhThanhs.AsNoTracking().Where(t => t.TenTinh != null).ToListAsync(ct);
+                        provinceId = provs.FirstOrDefault(t => RealEstateTextExtractor.Normalize(t.TenTinh!).Contains(provNorm, StringComparison.Ordinal))?.MaTinh;
+                    }
+
+                    if (lead == null)
+                    {
+                        lead = new LeadKhachHangNhuCau
+                        {
+                            MaDuLieu = item.MaDuLieu,
+                            AllowContactShare = false,
+                            NguonMxh = item.MaNguonNavigation?.TenNguon ?? "SocialBot",
+                            NgayQuet = DateTime.UtcNow
+                        };
+                        _context.LeadKhachHangNhuCaus.Add(lead);
+                    }
+
+                    lead.MaLoaiBds = item.MaLoaiBdsDaDuyet;
+                    lead.MaTinh = provinceId;
+                    lead.MaQuanHuyen = districtId;
+                    lead.MaPhuongXa = item.MaPhuongXaDaDuyet;
+                    lead.LoaiGiaoDich = item.LoaiGiaoDichDaDuyet ?? "BAN";
+                    lead.NganSachMinVnd = item.GiaMinVnd ?? exactNum;
+                    lead.NganSachMaxVnd = item.GiaMaxVnd ?? exactNum;
+                    lead.DienTichMin = item.DienTich;
+                    lead.LinkProfileMxh = item.Urltin;
+                    lead.NoiDungNhuCau = string.IsNullOrWhiteSpace(item.NoiDungGoc) ? item.TieuDe : item.NoiDungGoc;
+                    lead.ApprovalStatus = "APPROVED";
+                    await _context.SaveChangesAsync(ct);
+                    await matching.OnDemandLeadApprovedAsync(lead.MaLead, ct);
+                }
+                else
+                {
+                    await matching.OnCrawlDataApprovedAsync(item.MaDuLieu, ct);
+                }
+
+                autoApproved++;
+            }
+            else
+            {
+                keptForReview++;
+            }
+        }
+
+        await _context.SaveChangesAsync(ct);
+        TempData["ExtractionMessage"] =
+            $"Đã phân loại tự động {pendingItems.Count} bài chờ xử lý: tự loại {autoRejected} bài rác (NOISE), tự duyệt & ghép {autoApproved} bài sạch, giữ lại {keptForReview} bài cần kiểm tra tay.";
+        return RedirectToAction(nameof(DuLieu));
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> RetrainNlpClassifier(
+        [FromServices] RealEstatePostClassifierService classifier,
+        CancellationToken ct)
+    {
+        var (total, offerCount, demandCount, noiseCount, acc) = await classifier.RetrainAsync(ct);
+        TempData["ExtractionMessage"] =
+            $"Đã huấn luyện lại bộ phân loại NLP (TF-IDF + Logistic Regression): {total} mẫu (OFFER: {offerCount}, DEMAND: {demandCount}, NOISE: {noiseCount}), độ chính xác tập học {acc:P1}.";
+        return RedirectToAction(nameof(DuLieu));
     }
 
     [HttpPost, ValidateAntiForgeryToken]

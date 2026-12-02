@@ -24,6 +24,7 @@ public sealed class EmailDeliveryController(
         string? recipientType = "ALL",
         string? q = null,
         int page = 1,
+        [FromServices] ISmtpRuntimeConfigStore? runtimeConfig = null,
         CancellationToken ct = default)
     {
         var normalizedStatus = NormalizeStatusFilter(status);
@@ -90,7 +91,7 @@ public sealed class EmailDeliveryController(
             .Take(DefaultPageSize)
             .ToListAsync(ct);
 
-        var options = smtpSettings.Value;
+        var options = ResolveOptions(runtimeConfig);
         var items = rows.Select(x => new AdminEmailDeliveryItemDto
         {
             Id = x.Id,
@@ -142,6 +143,9 @@ public sealed class EmailDeliveryController(
             SmtpTlsMode = DescribeTlsMode(options),
             SmtpFromAddress = string.IsNullOrWhiteSpace(options.ResolveFromAddress()) ? "—" : options.ResolveFromAddress(),
             SmtpAuthEnabled = !string.IsNullOrWhiteSpace(options.Username),
+            SmtpFromRuntimeStore = runtimeConfig?.HasRuntimeOverride ?? false,
+            SmtpFromName = string.IsNullOrWhiteSpace(options.FromName) ? "Nhà Tốt" : options.FromName,
+            SmtpHostInput = string.IsNullOrWhiteSpace(options.Host) ? "smtp.gmail.com" : options.Host,
             Items = items
         };
 
@@ -150,7 +154,12 @@ public sealed class EmailDeliveryController(
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Reconcile(long id, string resolution, string? note = null, CancellationToken ct = default)
+    public async Task<IActionResult> Reconcile(
+        long id,
+        string resolution,
+        string? note = null,
+        [FromServices] ISmtpRuntimeConfigStore? runtimeConfig = null,
+        CancellationToken ct = default)
     {
         var row = await db.EmailOutboxes.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (row is null)
@@ -172,7 +181,7 @@ public sealed class EmailDeliveryController(
             return RedirectToAction(nameof(Index));
         }
 
-        var options = smtpSettings.Value;
+        var options = ResolveOptions(runtimeConfig);
         var now = DateTime.UtcNow;
         row.LockedBy = null;
         row.LockedAtUtc = null;
@@ -225,15 +234,17 @@ public sealed class EmailDeliveryController(
     [HttpPost]
     [ValidateAntiForgeryToken]
     public Task<IActionResult> Acknowledge(long id, string? resolution = "MARK_FAILED", string? note = null, CancellationToken ct = default) =>
-        Reconcile(id, string.IsNullOrWhiteSpace(resolution) ? "MARK_FAILED" : resolution, note, ct);
+        Reconcile(id, string.IsNullOrWhiteSpace(resolution) ? "MARK_FAILED" : resolution, note, null, ct);
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> DispatchNow(CancellationToken ct = default)
+    public async Task<IActionResult> DispatchNow(
+        [FromServices] ISmtpRuntimeConfigStore? runtimeConfig = null,
+        CancellationToken ct = default)
     {
-        if (!smtpSettings.Value.IsConfigured)
+        if (!ResolveOptions(runtimeConfig).IsConfigured)
         {
-            TempData["InfoMessage"] = "SMTP chưa được cấu hình (thiếu Smtp:Host hoặc Smtp:From). Chưa thể gửi thư ngay.";
+            TempData["InfoMessage"] = "SMTP chưa được cấu hình. Hãy nhập Gmail & App Password ở thẻ Cấu hình nhanh Gmail SMTP bên dưới rồi bấm Lưu.";
             return RedirectToAction(nameof(Index));
         }
 
@@ -241,6 +252,86 @@ public sealed class EmailDeliveryController(
         TempData["SuccessMessage"] = $"Đã chạy xử lý hàng đợi email ngay: {dispatched} email được SMTP tiếp nhận thành công.";
         return RedirectToAction(nameof(Index));
     }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SendTestEmail(
+        string? toEmail,
+        [FromServices] ISmtpEmailTransport transport,
+        [FromServices] ISmtpRuntimeConfigStore? runtimeConfig = null,
+        CancellationToken ct = default)
+    {
+        var options = ResolveOptions(runtimeConfig);
+        if (!options.IsConfigured)
+        {
+            TempData["ErrorMessage"] = "SMTP chưa được cấu hình. Vui lòng nhập Gmail + App Password ở thẻ Cấu hình nhanh Gmail SMTP bên dưới và bấm Lưu.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var targetRaw = string.IsNullOrWhiteSpace(toEmail) ? options.ResolveFromAddress() : toEmail.Trim();
+        if (!System.Net.Mail.MailAddress.TryCreate(targetRaw, out var parsedAddress))
+        {
+            TempData["ErrorMessage"] = "Địa chỉ email nhận thử không hợp lệ.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var payload = new EmailMessagePayload(
+            ToEmail: parsedAddress.Address,
+            ToName: "Người dùng Nhà Tốt",
+            Subject: "[Nhà Tốt] Kiểm tra kết nối gửi Gmail SMTP tự động",
+            BodyHtml: "<p>Xin chào,</p><p>Đây là email kiểm tra từ hệ thống <strong>Nhà Tốt</strong>. Kết nối SMTP đã sẵn sàng gửi thông báo tự động cho chiều người mua (Bẫy Giá) và người bán (Tin đăng).</p>",
+            MessageId: $"<nt-test-{Guid.NewGuid():N}@nhatot.local>");
+
+        var result = await transport.SendAsync(payload, options, ct);
+        if (result.Outcome == SmtpSendOutcome.Sent)
+        {
+            var smtpMsg = string.IsNullOrWhiteSpace(result.SmtpResponse) ? "250 OK" : result.SmtpResponse.Trim();
+            TempData["SuccessMessage"] = $"Đã gửi email kiểm tra thành công tới {parsedAddress.Address} ({smtpMsg}).";
+        }
+        else
+        {
+            var errDetail = SmtpEmailTransport.RedactSecrets(
+                result.ErrorMessage ?? result.SmtpResponse ?? result.Outcome.ToString(),
+                options,
+                500);
+            TempData["ErrorMessage"] = $"Gửi email kiểm tra thất bại ({result.Outcome}): {errDetail}";
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveSmtpSettings(
+        string? host,
+        int? port,
+        string? securityMode,
+        string? fromAddress,
+        string? fromName,
+        string? password,
+        [FromServices] ISmtpRuntimeConfigStore runtimeConfig,
+        CancellationToken ct = default)
+    {
+        var result = await runtimeConfig.SaveAsync(
+            new SmtpRuntimeSaveRequest(host, port, securityMode, fromAddress, fromName, fromAddress, password),
+            ct);
+        TempData[result.Success ? "SuccessMessage" : "ErrorMessage"] = result.Message;
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ClearSmtpSettings(
+        [FromServices] ISmtpRuntimeConfigStore runtimeConfig,
+        CancellationToken ct = default)
+    {
+        await runtimeConfig.ClearAsync(ct);
+        TempData["SuccessMessage"] = "Đã xóa cấu hình SMTP lưu tại App_Data/smtp_settings.json.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    private SmtpOptions ResolveOptions(ISmtpRuntimeConfigStore? runtimeConfig) =>
+        runtimeConfig is not null ? runtimeConfig.ResolveEffectiveOptions(smtpSettings.Value) : smtpSettings.Value;
 
     private static string NormalizeStatusFilter(string? status)
     {

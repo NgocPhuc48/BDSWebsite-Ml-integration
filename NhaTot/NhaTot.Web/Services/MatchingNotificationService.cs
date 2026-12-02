@@ -251,7 +251,6 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
                 && (l.MaDuLieu == null || (l.MaDuLieuNavigation != null && l.MaDuLieuNavigation.TrangThaiXuLy == "APPROVED" && l.MaDuLieuNavigation.LoaiNoiDungDaDuyet == "DEMAND"))
                 && l.MaLoaiBds == property.MaLoaiBds
                 && (l.LoaiGiaoDich == null || l.LoaiGiaoDich == tx)
-                && (l.NganSachMinVnd != null || l.NganSachMaxVnd != null)
                 && (l.NganSachMinVnd == null || l.NganSachMinVnd <= listing.GiaRaoVnd)
                 && (l.NganSachMaxVnd == null || l.NganSachMaxVnd >= listing.GiaRaoVnd)).ToListAsync(ct);
 
@@ -271,7 +270,6 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         if (lead.MaDuLieu != null && (lead.MaDuLieuNavigation == null || lead.MaDuLieuNavigation.TrangThaiXuLy != "APPROVED" || lead.MaDuLieuNavigation.LoaiNoiDungDaDuyet != "DEMAND"))
             return;
         if (lead.MaPhuongXa == null && lead.MaQuanHuyen == null && lead.MaTinh == null) return;
-        if (lead.NganSachMinVnd == null && lead.NganSachMaxVnd == null) return;
 
         var now = DateTime.Now;
         var listings = await db.TinDangs.AsNoTracking()
@@ -311,6 +309,56 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         return true;
     }
 
+    internal static (double ScorePercent, List<string> Reasons) CalculateSellerLeadScore(
+        LeadKhachHangNhuCau lead,
+        BatDongSan? property,
+        PhuongXa? ward,
+        decimal? listingPrice,
+        decimal? area)
+    {
+        double score = 30.0;
+        var reasons = new List<string> { "Cùng loại bất động sản" };
+
+        if (lead.MaPhuongXa.HasValue && property?.MaPhuongXa == lead.MaPhuongXa)
+        {
+            score += 35.0;
+            reasons.Add("Đúng phường/xã");
+        }
+        else if (lead.MaQuanHuyen.HasValue && ward?.MaQuanHuyen == lead.MaQuanHuyen)
+        {
+            score += 28.0;
+            reasons.Add("Đúng quận/huyện/thị xã");
+        }
+        else if (lead.MaTinh.HasValue && ward?.MaQuanHuyenNavigation?.MaTinh == lead.MaTinh)
+        {
+            score += 20.0;
+            reasons.Add("Cùng tỉnh");
+        }
+
+        if (lead.NganSachMinVnd.HasValue || lead.NganSachMaxVnd.HasValue)
+        {
+            score += 25.0;
+            reasons.Add("Giá bán nằm trong ngân sách khách hàng");
+        }
+        else
+        {
+            score += 18.0;
+            reasons.Add("Ngân sách thỏa thuận");
+        }
+
+        if (lead.DienTichMin.HasValue || lead.DienTichMax.HasValue)
+        {
+            score += 10.0;
+            reasons.Add("Đạt yêu cầu diện tích");
+        }
+        else
+        {
+            score += 8.0;
+        }
+
+        return (Math.Round(Math.Clamp(score, 0, 100), 1), reasons);
+    }
+
     private Task<bool> SaveSellerMatchAsync(long sellerUserId, TinDang listing, LeadKhachHangNhuCau lead, CancellationToken ct)
     {
         var rawUrl = lead.MaDuLieuNavigation?.Urltin ?? lead.LinkProfileMxh;
@@ -320,8 +368,10 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
             ? CrawlSuggestionService.ToUtcAssumingUtcIfUnspecified(receivedAt.Value)
             : DateTime.UtcNow;
 
-        var reasons = new List<string> { "Cùng loại bất động sản", "Đúng địa bàn", "Giá bán nằm trong ngân sách khách hàng" };
-        if (lead.DienTichMin.HasValue || lead.DienTichMax.HasValue) reasons.Add("Đạt yêu cầu diện tích");
+        var property = listing.MaBdsNavigation;
+        var ward = property?.MaPhuongXaNavigation;
+        var area = property?.DienTichDat ?? property?.DienTichSuDung;
+        var (score, reasons) = CalculateSellerLeadScore(lead, property, ward, listing.GiaRaoVnd, area);
 
         var match = new MatchResult
         {
@@ -336,7 +386,7 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
             CreatedAtUtc = DateTime.UtcNow,
             TargetUrl = $"/TinDang/NhuCau/{listing.MaTin}",
             SourceUrl = validUrl,
-            SimilarityScore = 100,
+            SimilarityScore = (decimal)score,
             MatchReasons = string.Join(", ", reasons),
             MatchedPriceVnd = listing.GiaRaoVnd
         };
@@ -389,6 +439,7 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
             else
             {
                 body = $"<p><strong>{encode.Encode(title)}</strong></p>" +
+                       $"<p>Độ phù hợp: <strong>{match.SimilarityScore:0.#}%</strong></p>" +
                        $"<p>Lý do khớp: {reasonsText}</p>" +
                        $"<p><a href=\"{targetHref}\">Xem danh sách nhu cầu của tin đăng</a></p>";
             }

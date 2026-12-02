@@ -172,4 +172,29 @@
             }
         });
     }
+
+    const fbGroupsBtn = el('btnSaveFbGroups');
+    if (fbGroupsBtn) {
+        fbGroupsBtn.addEventListener('click', async () => {
+            const msg = el('fbGroupsMsg');
+            fbGroupsBtn.disabled = true;
+            try {
+                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+                const res = await fetch('/Admin/SocialBot/SaveFacebookGroups', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'RequestVerificationToken': token
+                    },
+                    body: JSON.stringify({ groupUrls: el('txtFbGroups')?.value || '' })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (msg) msg.textContent = data.message || 'Đã lưu danh sách Group.';
+            } catch (err) {
+                if (msg) msg.textContent = err.message || 'Lỗi khi lưu danh sách Group.';
+            } finally {
+                fbGroupsBtn.disabled = false;
+            }
+        });
+    }
 })();

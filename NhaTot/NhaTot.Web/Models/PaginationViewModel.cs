@@ -8,6 +8,8 @@ public sealed class PaginationViewModel
     public int CurrentPage { get; }
     public int PageSize { get; }
     public int TotalItems { get; }
+    public string PageParamName { get; init; } = "page";
+    public IReadOnlyDictionary<string, string>? ExtraQuery { get; init; }
     public int TotalPages => TotalItems <= 0 ? 1 : (int)Math.Ceiling(TotalItems / (double)PageSize);
     public bool HasPrevious => CurrentPage > 1;
     public bool HasNext => CurrentPage < TotalPages;

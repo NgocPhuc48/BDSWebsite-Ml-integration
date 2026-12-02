@@ -71,7 +71,7 @@
                         <th>Người đăng</th>
                         <th>Ngày đăng</th>
                         <th>Trạng thái</th>
-                        <th class="text-end" style="width: 220px;">Thao tác</th>
+                        <th class="text-end" style="min-width: 280px;">Thao tác</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -148,24 +148,38 @@
                                     }
                                 </td>
                                 <td class="text-end">
-                                    <button class="btn btn-sm btn-outline-info me-1" onclick="viewDetail(@item.MaTin)">
-                                        <i class="bi bi-eye"></i> Xem
-                                    </button>
-                                    @if (item.TrangThai == "PENDING" || item.TrangThai == "REJECTED")
-                                    {
-                                        <button class="btn btn-sm btn-success me-1" onclick="approveTin(@item.MaTin, @warnMsgJs)">
-                                            <i class="bi bi-check-lg"></i> Duyệt
+                                    <div class="d-flex flex-wrap justify-content-end gap-1">
+                                        <button class="btn btn-sm btn-outline-info" onclick="viewDetail(@item.MaTin)">
+                                            <i class="bi bi-eye"></i> Xem
                                         </button>
-                                    }
-                                    @if (item.TrangThai == "PENDING")
-                                    {
-                                        <button class="btn btn-sm btn-outline-warning me-1" onclick="openRejectModal(@item.MaTin)">
-                                            <i class="bi bi-x-lg"></i> Từ chối
+                                        @if (item.TrangThai != "REJECTED")
+                                        {
+                                            <form asp-area="Admin" asp-controller="KiemDuyetTin" asp-action="TimNguoiMuaMxh" asp-route-id="@item.MaTin" method="post" class="d-inline admin-demand-crawl-form">
+                                                @Html.AntiForgeryToken()
+                                                <button type="submit" class="btn btn-sm btn-outline-primary admin-demand-crawl-btn" title="Quét Facebook & TikTok tìm người cần mua cho tin #@item.MaTin">
+                                                    <i class="bi bi-search"></i> Tìm mua MXH
+                                                </button>
+                                            </form>
+                                            <a href="/TinDang/NhuCau/@item.MaTin" target="_blank" class="btn btn-sm btn-outline-secondary" title="Xem danh sách nhu cầu mua phù hợp">
+                                                <i class="bi bi-people"></i> Nhu cầu
+                                            </a>
+                                        }
+                                        @if (item.TrangThai == "PENDING" || item.TrangThai == "REJECTED")
+                                        {
+                                            <button class="btn btn-sm btn-success" onclick="approveTin(@item.MaTin, @warnMsgJs)">
+                                                <i class="bi bi-check-lg"></i> Duyệt
+                                            </button>
+                                        }
+                                        @if (item.TrangThai == "PENDING")
+                                        {
+                                            <button class="btn btn-sm btn-outline-warning" onclick="openRejectModal(@item.MaTin)">
+                                                <i class="bi bi-x-lg"></i> Từ chối
+                                            </button>
+                                        }
+                                        <button class="btn btn-sm btn-outline-danger" onclick="deleteTin(@item.MaTin)">
+                                            <i class="bi bi-trash"></i> Xóa
                                         </button>
-                                    }
-                                    <button class="btn btn-sm btn-outline-danger" onclick="deleteTin(@item.MaTin)">
-                                        <i class="bi bi-trash"></i> Xóa
-                                    </button>
+                                    </div>
                                 </td>
                             </tr>
                         }
@@ -601,5 +615,17 @@
                 alert("Có lỗi kết nối khi thực hiện xóa tin đăng!");
             }
         }
+
+        document.querySelectorAll('.admin-demand-crawl-form').forEach(form => {
+            form.addEventListener('submit', function () {
+                const btn = form.querySelector('.admin-demand-crawl-btn');
+                if (btn) {
+                    setTimeout(() => {
+                        btn.disabled = true;
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Đang quét...';
+                    }, 0);
+                }
+            });
+        });
     </script>
 }

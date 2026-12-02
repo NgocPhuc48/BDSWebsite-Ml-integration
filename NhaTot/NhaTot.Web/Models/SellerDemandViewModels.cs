@@ -14,6 +14,10 @@ namespace NhaTot.Web.Models
         public string? TrangThaiTin { get; set; }
         public bool ReceiveDemandNotifications { get; set; }
         public DateTime? ClosedAtUtc { get; set; }
+        public bool ChiCoLink { get; set; }
+        public int TongNhuCau { get; set; }
+        public int TongCoLink { get; set; }
+        public PaginationViewModel Pagination { get; set; } = new(1, 8, 0);
         public List<SellerDemandLeadItemDto> Leads { get; set; } = new();
     }
 
@@ -30,6 +34,7 @@ namespace NhaTot.Web.Models
         public string? NganSachHienThi { get; set; }
         public string? DienTichHienThi { get; set; }
         public string? LyDoKhop { get; set; }
+        public double DoPhuHopPhanTram { get; set; }
         public DateTime? NgayTao { get; set; }
     }
 }

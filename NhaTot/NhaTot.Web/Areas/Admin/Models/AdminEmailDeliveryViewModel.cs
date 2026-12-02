@@ -30,6 +30,9 @@ public sealed class AdminEmailDeliveryViewModel
     public string SmtpTlsMode { get; set; } = "Chưa cấu hình";
     public string SmtpFromAddress { get; set; } = "—";
     public bool SmtpAuthEnabled { get; set; }
+    public bool SmtpFromRuntimeStore { get; set; }
+    public string SmtpFromName { get; set; } = "Nhà Tốt";
+    public string SmtpHostInput { get; set; } = "smtp.gmail.com";
 
     public List<AdminEmailDeliveryItemDto> Items { get; set; } = new();
 }

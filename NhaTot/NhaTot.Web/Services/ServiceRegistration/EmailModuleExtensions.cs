@@ -45,6 +45,8 @@ public static class EmailModuleExtensions
             opts.LockTimeoutSeconds = Math.Max(Math.Max(60, opts.TimeoutSeconds + 30), opts.LockTimeoutSeconds);
         });
 
+        services.TryAddSingleton<ISmtpRuntimeConfigStore>(sp =>
+            new SmtpRuntimeConfigStore(sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()));
         services.TryAddScoped<IEmailOutboxService, EmailOutboxService>();
         services.TryAddScoped<ISmtpEmailTransport, SmtpEmailTransport>();
         services.AddHostedService<EmailDeliveryWorker>();
