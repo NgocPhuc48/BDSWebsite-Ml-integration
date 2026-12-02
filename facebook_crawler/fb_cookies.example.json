@@ -1,0 +1,22 @@
+[
+  {
+    "domain": ".facebook.com",
+    "expirationDate": 1800000000,
+    "httpOnly": true,
+    "name": "c_user",
+    "path": "/",
+    "sameSite": "no_restriction",
+    "secure": true,
+    "value": "YOUR_FACEBOOK_USER_ID"
+  },
+  {
+    "domain": ".facebook.com",
+    "expirationDate": 1800000000,
+    "httpOnly": true,
+    "name": "xs",
+    "path": "/",
+    "sameSite": "no_restriction",
+    "secure": true,
+    "value": "YOUR_XS_SESSION_TOKEN"
+  }
+]
