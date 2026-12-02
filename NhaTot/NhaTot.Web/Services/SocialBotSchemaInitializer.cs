@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using NhaTot.Domain.Entities;
@@ -12,6 +13,9 @@ public static class SocialBotSchemaInitializer
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NhaTotDbContext>();
+
+        // Tự động tạo toàn bộ bảng trên MySQL nếu database mới tạo còn trống (ví dụ trên GitHub Codespaces)
+        await db.Database.EnsureCreatedAsync();
 
         await db.Database.OpenConnectionAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
@@ -75,7 +79,62 @@ public static class SocialBotSchemaInitializer
         await transaction.CommitAsync();
 
         await EnsurePropertyTypesAsync(db);
+        await EnsureSeedDataForFreshDatabaseAsync(db);
         await BackfillPriceRangesAsync(db);
+    }
+
+    private static async Task EnsureSeedDataForFreshDatabaseAsync(NhaTotDbContext db)
+    {
+        if (!await db.TinhThanhs.AnyAsync())
+        {
+            var ngheAn = new TinhThanh { TenTinh = "Nghệ An", MaHanhChinh = "NA", TrangThai = true };
+            var haTinh = new TinhThanh { TenTinh = "Hà Tĩnh", MaHanhChinh = "HT", TrangThai = true };
+            db.TinhThanhs.AddRange(ngheAn, haTinh);
+            await db.SaveChangesAsync();
+
+            var tpVinh = new QuanHuyen { MaTinh = ngheAn.MaTinh, TenQuanHuyen = "Thành phố Vinh", MaHanhChinh = "VINH", TrangThai = true };
+            var tpHaTinh = new QuanHuyen { MaTinh = haTinh.MaTinh, TenQuanHuyen = "Thành phố Hà Tĩnh", MaHanhChinh = "HATINH", TrangThai = true };
+            db.QuanHuyens.AddRange(tpVinh, tpHaTinh);
+            await db.SaveChangesAsync();
+
+            db.PhuongXas.AddRange(
+                new PhuongXa { MaQuanHuyen = tpVinh.MaQuanHuyen, TenPhuongXa = "Phường Trường Vinh", MaHanhChinh = "NA-1", TrangThai = true },
+                new PhuongXa { MaQuanHuyen = tpVinh.MaQuanHuyen, TenPhuongXa = "Phường Thành Vinh", MaHanhChinh = "NA-2", TrangThai = true },
+                new PhuongXa { MaQuanHuyen = tpVinh.MaQuanHuyen, TenPhuongXa = "Phường Vinh Hưng", MaHanhChinh = "NA-3", TrangThai = true },
+                new PhuongXa { MaQuanHuyen = tpVinh.MaQuanHuyen, TenPhuongXa = "Phường Vinh Phú", MaHanhChinh = "NA-4", TrangThai = true },
+                new PhuongXa { MaQuanHuyen = tpHaTinh.MaQuanHuyen, TenPhuongXa = "Phường Thành Sen", MaHanhChinh = "HT-131", TrangThai = true },
+                new PhuongXa { MaQuanHuyen = tpHaTinh.MaQuanHuyen, TenPhuongXa = "Phường Trần Phú", MaHanhChinh = "HT-132", TrangThai = true }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        if (!await db.NguoiDungs.AnyAsync())
+        {
+            var hasher = new PasswordHasher<string>();
+            var admin = new NguoiDung
+            {
+                HoTen = "Quản Trị Viên",
+                Email = "admin@nhatot.vn",
+                SoDienThoai = "0988888888",
+                HashMatKhau = hasher.HashPassword("admin@nhatot.vn", "123456"),
+                VaiTro = 4,
+                TrangThai = "ACTIVE",
+                NgayTao = DateTime.Now,
+                NgayCapNhat = DateTime.Now
+            };
+            db.NguoiDungs.Add(admin);
+            await db.SaveChangesAsync();
+
+            db.ViTaiKhoans.Add(new ViTaiKhoan
+            {
+                MaNguoiDung = admin.MaNguoiDung,
+                SoDuDiem = 999999m,
+                TrangThai = "ACTIVE",
+                NgayTao = DateTime.Now,
+                NgayCapNhat = DateTime.Now
+            });
+            await db.SaveChangesAsync();
+        }
     }
 
     private static async Task BackfillPriceRangesAsync(NhaTotDbContext db)
