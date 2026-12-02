@@ -3,6 +3,10 @@
     Layout = "_AdminLayout";
     ViewData["Title"] = "Quản trị MLOps AI Định giá BĐS";
     var activeModel = ViewBag.ActiveModel as NhaTot.Domain.Entities.PhienBanMoHinh;
+    var totalSamples = (int)(ViewBag.TrainingTotalSamples ?? 0);
+    var internalCount = (int)(ViewBag.TrainingInternalCount ?? 0);
+    var crawlCount = (int)(ViewBag.TrainingCrawlCount ?? 0);
+    var crawlPendingCount = (int)(ViewBag.TrainingCrawlPendingCount ?? 0);
 }
 
 <!-- Header -->
@@ -13,9 +17,72 @@
     </div>
 </div>
 
-<!-- Active Model Hero Card -->
+<!-- Training Crawl & Readiness Card -->
+@if (TempData["CrawlTrainingMessage"] is string crawlMessage)
+{
+    <div class="alert alert-success alert-dismissible fade show" role="status">
+        <i class="bi bi-cloud-download me-2"></i>@crawlMessage
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
 @if (TempData["TrainingMessage"] is string trainingMessage)
 { <div class="alert alert-info" role="status">@trainingMessage</div> }
+
+<div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white border-0 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h5 class="fw-bold mb-0 text-dark">
+                <i class="bi bi-database-add text-primary me-2"></i>Thu thập dữ liệu huấn luyện (NhaTot &amp; Batdongsan)
+            </h5>
+            <small class="text-muted">Chỉ lấy tin BÁN sạch có giá số cụ thể, diện tích, loại BĐS, phường/xã và ngày đăng nguồn (không gửi email ghép tin).</small>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <span class="badge @(totalSamples >= 60 ? "bg-success-subtle text-success border border-success-subtle" : "bg-warning-subtle text-warning border border-warning-subtle") fs-6">
+                Mẫu sạch: @totalSamples / 60 tối thiểu
+            </span>
+            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Tin nội bộ: @internalCount</span>
+            <span class="badge bg-info-subtle text-info border border-info-subtle">Crawl chuẩn ML: @crawlCount</span>
+            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">Chờ duyệt: @crawlPendingCount</span>
+        </div>
+    </div>
+    <div class="card-body pt-2">
+        <form asp-action="CrawlTrainingData" method="post" id="crawlTrainingForm" class="row g-3 align-items-end">
+            @Html.AntiForgeryToken()
+            <div class="col-md-3">
+                <label class="form-label fw-semibold" for="provinceScope">Khu vực thu thập</label>
+                <select class="form-select" id="provinceScope" name="provinceScope">
+                    <option value="NGHE_AN" selected>Nghệ An</option>
+                    <option value="HA_TINH">Hà Tĩnh</option>
+                    <option value="BOTH">Cả Nghệ An &amp; Hà Tĩnh</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold d-block">Nguồn dữ liệu</label>
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="checkbox" id="srcNhaTot" name="sources" value="nhatot" checked>
+                    <label class="form-check-label" for="srcNhaTot">NhaTot.com</label>
+                </div>
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="checkbox" id="srcBatdongsan" name="sources" value="batdongsan" checked>
+                    <label class="form-check-label" for="srcBatdongsan">Batdongsan.com.vn</label>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold" for="maxPages">Số trang / nguồn</label>
+                <input type="number" class="form-control" id="maxPages" name="maxPages" value="3" min="1" max="10" />
+            </div>
+            <div class="col-md-4 d-flex flex-wrap gap-2 justify-content-md-end">
+                <button type="submit" name="autoTrain" value="false" class="btn btn-outline-primary crawl-submit-btn">
+                    <i class="bi bi-cloud-arrow-down me-1"></i>Thu thập dữ liệu
+                </button>
+                <button type="submit" name="autoTrain" value="true" class="btn btn-success crawl-submit-btn">
+                    <i class="bi bi-play-circle me-1"></i>Thu thập &amp; Huấn luyện ngay
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <form asp-action="Train" method="post" class="mb-4">
     <p class="text-muted">Huấn luyện Ridge trên tin bán đã duyệt. Cần tối thiểu 60 mẫu độc lập và đủ ngày để tách train/calibration/test. Chỉ tự kích hoạt khi MAE tốt hơn giá so sánh và MAPE ≤35%.</p>
     <button type="submit" class="btn btn-primary">Huấn luyện và áp dụng nếu đạt chất lượng</button>
@@ -151,6 +218,19 @@
 @section Scripts {
     <script>
         const metricsModal = new bootstrap.Modal(document.getElementById('metricsModal'));
+
+        document.getElementById('crawlTrainingForm')?.addEventListener('submit', function (e) {
+            const activeBtn = document.activeElement;
+            const form = this;
+            setTimeout(() => {
+                form.querySelectorAll('.crawl-submit-btn').forEach(btn => {
+                    btn.disabled = true;
+                    if (btn === activeBtn) {
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang thu thập...';
+                    }
+                });
+            }, 0);
+        });
 
         // 1. Lấy chỉ số đánh giá sai số từ Server
         async function viewMetrics(id) {

@@ -1,0 +1,219 @@
+@model NhaTot.Web.Areas.Admin.Models.AdminBayGiaChiTietViewModel
+@{
+    Layout = "_AdminLayout";
+    ViewData["Title"] = $"Chi tiết mục tiêu Bẫy Giá #{Model.MucTieu.MaMucTieu}";
+    var m = Model.MucTieu;
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+        <div class="d-flex align-items-center gap-2 mb-1">
+            <a asp-area="Admin" asp-controller="BayGia" asp-action="Index" class="btn btn-sm btn-outline-secondary rounded-pill">
+                <i class="bi bi-arrow-left me-1"></i>Quay lại
+            </a>
+            <span class="badge bg-primary rounded-pill">Mục tiêu #@m.MaMucTieu</span>
+        </div>
+        <h3 class="fw-bold mb-1 text-dark">
+            @m.TenLoaiBds (@(m.LoaiGiaoDich == "BAN" ? "Mua bán" : "Cho thuê")) — @m.TenKhuVuc
+        </h3>
+        <p class="text-muted small mb-0">
+            Khách hàng: <strong>@m.TenNguoiDung</strong> (@m.SoDienThoai) &bull;
+            Giá mong muốn: <strong class="text-danger">@(m.GiaMongMuonVnd.HasValue ? m.GiaMongMuonVnd.Value.ToString("N0") + " đ" : "Không giới hạn")</strong>
+            @if (Model.DanhSachMoTaTieuChi.Any())
+            {
+                <span> &bull; @string.Join(" · ", Model.DanhSachMoTaTieuChi)</span>
+            }
+        </p>
+    </div>
+
+    <div class="d-flex gap-2">
+        <form asp-area="Admin" asp-controller="BayGia" asp-action="TimKiem4NenTang" asp-route-id="@m.MaMucTieu" method="post" onsubmit="const b=this.querySelector('button');b.disabled=true;b.innerHTML='<span class=\'spinner-border spinner-border-sm me-1\'></span>Đang quét 4 nền tảng...';">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="btn btn-success rounded-pill px-4 fw-semibold shadow-sm">
+                <i class="bi bi-search me-1"></i>Quét lại 4 nền tảng (NhaTot · BDS · TikTok · FB)
+            </button>
+        </form>
+    </div>
+</div>
+
+@if (TempData["SuccessMessage"] != null)
+{
+    <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+
+@if (Model.CrawlReport != null)
+{
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <h5 class="fw-bold mb-0"><i class="bi bi-globe2 text-success me-2"></i>Kết quả quét trực tiếp 4 nền tảng — Từ khóa: <code>@Model.CrawlReport.Keyword</code></h5>
+            <span class="badge bg-light text-dark border">Mới: @Model.CrawlReport.TotalInserted · Tự duyệt: @Model.CrawlReport.TotalAutoApproved · Khớp: @Model.CrawlReport.TotalMatched</span>
+        </div>
+        <div class="card-body">
+            <div class="row g-3">
+                @foreach (var src in Model.CrawlReport.Sources)
+                {
+                    var isOk = src.Status == "COMPLETED";
+                    <div class="col-md-6 col-xl-3">
+                        <div class="border rounded-3 p-3 h-100 bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <strong class="text-dark">@src.SourceName</strong>
+                                <span class="badge @(isOk ? "bg-success" : "bg-warning text-dark")">@src.Status</span>
+                            </div>
+                            <div class="small text-secondary mb-1">
+                                Phát hiện: <strong>@src.Discovered</strong> · Mới: <strong>@src.Inserted</strong> · Trùng: <strong>@src.Duplicate</strong>
+                            </div>
+                            <div class="small text-primary">
+                                Tự duyệt: <strong>@src.AutoApproved</strong> · Khớp: <strong>@src.Matched</strong>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(src.Message))
+                            {
+                                <div class="small text-muted mt-1">@src.Message</div>
+                            }
+                            @if (src.SourceKey == "facebook" && src.Status == "STOPPED_LOGIN_REQUIRED")
+                            {
+                                <a href="/Admin/SocialBot/ToolCaoDuLieu" class="btn btn-sm btn-outline-primary mt-2">Đăng nhập Facebook</a>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-6">
+        <div class="card border-0 shadow-sm rounded-4 h-100">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h5 class="fw-bold mb-0"><i class="bi bi-stars text-primary me-2"></i>Tin nguồn ngoài tương đồng &ge; @Model.NguongTuongDongPhanTram%</h5>
+                <span class="badge bg-primary rounded-pill">@Model.TinNguonNgoaiTuongDong.Count tin</span>
+            </div>
+            <div class="card-body p-0">
+                @if (!Model.TinNguonNgoaiTuongDong.Any())
+                {
+                    <div class="p-4 text-center text-muted small">Chưa có tin nguồn ngoài đạt ngưỡng &ge; @Model.NguongTuongDongPhanTram% cho mục tiêu này.</div>
+                }
+                else
+                {
+                    <div class="list-group list-group-flush">
+                        @foreach (var item in Model.TinNguonNgoaiTuongDong)
+                        {
+                            <div class="list-group-item p-3">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div>
+                                        <span class="badge bg-success-subtle text-success border me-1">@((item.DoTuongDongPhanTram ?? 0).ToString("0.#"))%</span>
+                                        <strong class="text-dark">@item.TieuDe</strong>
+                                    </div>
+                                    <span class="fw-bold text-danger text-nowrap">@item.GiaHienThi</span>
+                                </div>
+                                <div class="small text-muted mt-1">
+                                    @(item.TenKhuVuc ?? "Nghệ An / Hà Tĩnh") · @(item.DienTich.HasValue ? $"{item.DienTich:N0} m²" : "Chưa rõ DT")
+                                    @if (item.LyDoTuongDong.Any())
+                                    {
+                                        <span> · @string.Join(", ", item.LyDoTuongDong)</span>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(item.UrlTinGoc))
+                                {
+                                    <a href="@item.UrlTinGoc" target="_blank" rel="noopener noreferrer" class="small text-primary text-decoration-none d-inline-block mt-1">
+                                        <i class="bi bi-box-arrow-up-right me-1"></i>Xem bài gốc
+                                    </a>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card border-0 shadow-sm rounded-4 h-100">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h5 class="fw-bold mb-0"><i class="bi bi-building-check text-success me-2"></i>Tin đăng nội bộ tương đồng &ge; @Model.NguongTuongDongPhanTram%</h5>
+                <span class="badge bg-success rounded-pill">@Model.TinDangTuongDong.Count tin</span>
+            </div>
+            <div class="card-body p-0">
+                @if (!Model.TinDangTuongDong.Any())
+                {
+                    <div class="p-4 text-center text-muted small">Chưa có tin nội bộ nào đạt ngưỡng &ge; @Model.NguongTuongDongPhanTram%.</div>
+                }
+                else
+                {
+                    <div class="list-group list-group-flush">
+                        @foreach (var item in Model.TinDangTuongDong)
+                        {
+                            <div class="list-group-item p-3">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div>
+                                        <span class="badge bg-primary-subtle text-primary border me-1">@((item.DoTuongDongPhanTram ?? 0).ToString("0.#"))%</span>
+                                        <strong class="text-dark">@item.TieuDe</strong>
+                                    </div>
+                                    <span class="fw-bold text-danger text-nowrap">@item.GiaHienThi</span>
+                                </div>
+                                <div class="small text-muted mt-1">
+                                    @(item.TenKhuVuc ?? "Nghệ An / Hà Tĩnh") · @(item.DienTich.HasValue ? $"{item.DienTich:N0} m²" : "Chưa rõ DT")
+                                </div>
+                                <a href="/TinDang/ChiTiet/@item.Id" target="_blank" class="small text-primary text-decoration-none d-inline-block mt-1">
+                                    <i class="bi bi-box-arrow-up-right me-1"></i>Xem tin nội bộ #@item.Id
+                                </a>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm rounded-4">
+    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <h5 class="fw-bold mb-0"><i class="bi bi-database text-secondary me-2"></i>Dữ liệu mới thu thập từ 4 nền tảng (Playwright)</h5>
+        <a href="/Admin/SocialBot/DuLieu" class="btn btn-sm btn-outline-primary rounded-pill">Mở trang quản lý dữ liệu</a>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Nguồn</th>
+                    <th>Tiêu đề</th>
+                    <th>Loại / Khu vực</th>
+                    <th>Giá</th>
+                    <th>Trạng thái</th>
+                    <th class="text-end pe-3">Thao tác</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (!Model.DuLieuMoiThuThap.Any())
+                {
+                    <tr><td colspan="6" class="text-center text-muted py-4">Chưa có dữ liệu thu thập từ 4 nền tảng Playwright.</td></tr>
+                }
+                else
+                {
+                    foreach (var d in Model.DuLieuMoiThuThap)
+                    {
+                        <tr>
+                            <td class="ps-3 small fw-semibold">@(d.MaNguonNavigation?.TenNguon ?? "Playwright")</td>
+                            <td class="small">@d.TieuDe</td>
+                            <td class="small text-muted">@(d.LoaiBdsnguon ?? "—") · @(d.TinhNguon ?? "—")</td>
+                            <td class="small fw-semibold text-danger">@(d.GiaRaoVnd ?? (d.GiaMinVnd.HasValue ? $"{d.GiaMinVnd:N0} - {d.GiaMaxVnd:N0}" : "Chưa rõ"))</td>
+                            <td>
+                                <span class="badge @(d.TrangThaiXuLy == "APPROVED" ? "bg-success" : "bg-warning text-dark")">@d.TrangThaiXuLy</span>
+                            </td>
+                            <td class="text-end pe-3 text-nowrap">
+                                @if (!string.IsNullOrWhiteSpace(d.Urltin))
+                                {
+                                    <a href="@d.Urltin" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary">Link gốc</a>
+                                }
+                                <a href="/Admin/SocialBot/Duyet/@d.MaDuLieu" class="btn btn-sm btn-outline-primary">Duyệt</a>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

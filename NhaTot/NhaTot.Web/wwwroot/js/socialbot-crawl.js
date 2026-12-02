@@ -72,4 +72,104 @@
     if (refreshBtn) {
         refreshBtn.addEventListener('click', refreshRuns);
     }
+
+    const msBtn = el('btnRunMultiSource');
+    if (msBtn) {
+        msBtn.addEventListener('click', async () => {
+            const msStatus = el('msStatus');
+            const selectedSources = Array.from(document.querySelectorAll('.ms-src:checked')).map(x => x.value);
+            if (!selectedSources.length) {
+                if (msStatus) msStatus.textContent = 'Vui lòng chọn ít nhất 1 nguồn.';
+                return;
+            }
+            msBtn.disabled = true;
+            if (msStatus) msStatus.textContent = 'Đang chạy Playwright trên các nguồn đã chọn...';
+            try {
+                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+                const response = await fetch('/Admin/SocialBot/RunMultiSource', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'RequestVerificationToken': token
+                    },
+                    body: JSON.stringify({
+                        keyword: el('msKeyword')?.value || 'mua bán nhà đất',
+                        province: el('msProvince')?.value || 'Nghệ An',
+                        transactionType: el('msTx')?.value || 'BAN',
+                        sources: selectedSources,
+                        maxItemsPerSource: 15,
+                        autoApproveClean: !!el('msAutoApprove')?.checked
+                    })
+                });
+                const report = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(report.message || 'Không chạy được quét đa nguồn.');
+                const summary = (report.sources || [])
+                    .map(s => `${s.sourceKey}: ${s.status} (mới ${s.inserted}, duyệt ${s.autoApproved}, ghép ${s.matched}${s.message ? ' — ' + s.message : ''})`)
+                    .join(' | ');
+                if (msStatus) msStatus.textContent = summary || `Tổng mới: ${report.totalInserted || 0}, tự duyệt: ${report.totalAutoApproved || 0}.`;
+                await refreshRuns();
+            } catch (err) {
+                if (msStatus) msStatus.textContent = err.message || 'Lỗi khi chạy quét đa nguồn.';
+            } finally {
+                msBtn.disabled = false;
+            }
+        });
+    }
+
+    const fbLoginBtn = el('btnOpenFbLogin');
+    if (fbLoginBtn) {
+        fbLoginBtn.addEventListener('click', async () => {
+            const msg = el('fbSessionMsg');
+            const badge = el('fbSessionBadge');
+            fbLoginBtn.disabled = true;
+            if (msg) msg.textContent = 'Đang mở cửa sổ trình duyệt Facebook... Hãy đăng nhập trên cửa sổ vừa mở (tối đa 3 phút).';
+            try {
+                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+                const res = await fetch('/Admin/SocialBot/OpenFacebookLogin', {
+                    method: 'POST',
+                    headers: { 'RequestVerificationToken': token }
+                });
+                const data = await res.json().catch(() => ({}));
+                if (msg) msg.textContent = data.message || 'Hoàn tất.';
+                if (badge && data.success) {
+                    badge.className = 'badge bg-success';
+                    badge.textContent = 'Đã sẵn sàng';
+                }
+            } catch (err) {
+                if (msg) msg.textContent = err.message || 'Lỗi khi mở cửa sổ đăng nhập Facebook.';
+            } finally {
+                fbLoginBtn.disabled = false;
+            }
+        });
+    }
+
+    const fbSaveBtn = el('btnSaveFbCookies');
+    if (fbSaveBtn) {
+        fbSaveBtn.addEventListener('click', async () => {
+            const msg = el('fbSessionMsg');
+            const badge = el('fbSessionBadge');
+            fbSaveBtn.disabled = true;
+            try {
+                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+                const res = await fetch('/Admin/SocialBot/SaveFacebookCookies', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'RequestVerificationToken': token
+                    },
+                    body: JSON.stringify({ cookiesJson: el('txtFbCookies')?.value || '' })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (msg) msg.textContent = data.message || 'Đã xử lý.';
+                if (badge && data.success) {
+                    badge.className = 'badge bg-success';
+                    badge.textContent = 'Đã sẵn sàng';
+                }
+            } catch (err) {
+                if (msg) msg.textContent = err.message || 'Lỗi khi lưu cookie Facebook.';
+            } finally {
+                fbSaveBtn.disabled = false;
+            }
+        });
+    }
 })();

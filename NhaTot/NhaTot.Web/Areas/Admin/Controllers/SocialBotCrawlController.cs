@@ -7,7 +7,8 @@ namespace NhaTot.Web.Areas.Admin.Controllers;
 public partial class SocialBotController
 {
     [HttpGet]
-    public async Task<IActionResult> ToolCaoDuLieu()
+    public async Task<IActionResult> ToolCaoDuLieu(
+        [FromServices] IMultiSourcePlaywrightCrawler? multiCrawler = null)
     {
         var sources = await _context.NguonDuLieus
             .AsNoTracking()
@@ -25,9 +26,15 @@ public partial class SocialBotController
             .Take(20)
             .ToListAsync();
 
+        var (fbLoggedIn, fbStatusMsg) = multiCrawler != null
+            ? await multiCrawler.GetFacebookSessionStatusAsync(HttpContext.RequestAborted)
+            : (false, "Chưa đăng nhập Facebook.");
+
         ViewBag.Sources = sources;
         ViewBag.RecentRuns = recentRuns;
         ViewBag.RecentJobs = recentJobs;
+        ViewBag.FbLoggedIn = fbLoggedIn;
+        ViewBag.FbStatusMessage = fbStatusMsg;
         return View();
     }
 
@@ -107,5 +114,57 @@ public partial class SocialBotController
             .ToListAsync(HttpContext.RequestAborted);
 
         return Json(new { runs });
+    }
+
+    public sealed record MultiSourceRunInput(
+        string? Keyword,
+        string? Province,
+        string? TransactionType,
+        string[]? Sources,
+        int MaxItemsPerSource = 15,
+        bool AutoApproveClean = true);
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> RunMultiSource(
+        [FromBody] MultiSourceRunInput input,
+        [FromServices] IMultiSourcePlaywrightCrawler multiCrawler,
+        CancellationToken ct = default)
+    {
+        var keyword = string.IsNullOrWhiteSpace(input.Keyword) ? "mua bán bất động sản" : input.Keyword.Trim();
+        var province = string.Equals(input.Province?.Trim(), "Hà Tĩnh", StringComparison.OrdinalIgnoreCase) ? "Hà Tĩnh" : "Nghệ An";
+        var tx = string.Equals(input.TransactionType?.Trim(), "CHO_THUE", StringComparison.OrdinalIgnoreCase) ? "CHO_THUE" : "BAN";
+        var max = Math.Clamp(input.MaxItemsPerSource <= 0 ? 15 : input.MaxItemsPerSource, 1, 40);
+
+        var report = await multiCrawler.RunAsync(new MultiSourceCrawlRequest(
+            Keyword: keyword,
+            Province: province,
+            TransactionType: tx,
+            PropertyTypeId: null,
+            Sources: input.Sources,
+            MaxItemsPerSource: max,
+            AutoApproveClean: input.AutoApproveClean), ct);
+
+        return Json(report);
+    }
+
+    public sealed record SaveFbCookiesInput(string? CookiesJson);
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> OpenFacebookLogin(
+        [FromServices] IMultiSourcePlaywrightCrawler multiCrawler,
+        CancellationToken ct = default)
+    {
+        var (success, message) = await multiCrawler.OpenFacebookLoginWindowAsync(ct);
+        return Json(new { success, message });
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveFacebookCookies(
+        [FromBody] SaveFbCookiesInput input,
+        [FromServices] IMultiSourcePlaywrightCrawler multiCrawler,
+        CancellationToken ct = default)
+    {
+        var (success, message) = await multiCrawler.SaveFacebookCookiesAsync(input.CookiesJson ?? "", ct);
+        return Json(new { success, message });
     }
 }

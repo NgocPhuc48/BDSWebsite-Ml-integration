@@ -142,14 +142,15 @@
                         <th>Điểm cọc</th>
                         <th>Thời hạn (1 tháng)</th>
                         <th>Tin khớp</th>
-                        <th class="text-end pe-4">Trạng thái</th>
+                        <th>Trạng thái</th>
+                        <th class="text-end pe-4">Thao tác</th>
                     </tr>
                 </thead>
                 <tbody>
                     @if (!Model.DanhSachMucTieu.Any())
                     {
                         <tr>
-                            <td colspan="8" class="text-center py-5 text-muted">
+                            <td colspan="9" class="text-center py-5 text-muted">
                                 <i class="bi bi-inbox fs-2 d-block mb-2"></i>
                                 Không có mục tiêu theo dõi giá nào trong bộ lọc này!
                             </td>
@@ -211,7 +212,7 @@
                                         </span>
                                     }
                                 </td>
-                                <td class="text-end pe-4">
+                                <td>
                                     @if (item.TrangThai == "DANG_THEO_DOI" || item.TrangThai == "ACTIVE")
                                     {
                                         <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2">
@@ -242,6 +243,19 @@
                                             @item.TrangThai
                                         </span>
                                     }
+                                </td>
+                                <td class="text-end pe-4 text-nowrap">
+                                    <div class="d-inline-flex gap-1 align-items-center">
+                                        <form asp-area="Admin" asp-controller="BayGia" asp-action="TimKiem4NenTang" asp-route-id="@item.MaMucTieu" method="post" class="d-inline" onsubmit="const b=this.querySelector('button');b.disabled=true;b.innerHTML='<span class=\'spinner-border spinner-border-sm me-1\'></span>Đang quét...';">
+                                            @Html.AntiForgeryToken()
+                                            <button type="submit" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold" title="Tìm kiếm trên NhaTot, Batdongsan, TikTok, Facebook và mở trang chi tiết">
+                                                <i class="bi bi-search me-1"></i>Tìm 4 nền tảng
+                                            </button>
+                                        </form>
+                                        <a asp-area="Admin" asp-controller="BayGia" asp-action="ChiTiet" asp-route-id="@item.MaMucTieu" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                            Chi tiết
+                                        </a>
+                                    </div>
                                 </td>
                             </tr>
                         }

@@ -1,12 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Areas.Admin.Models;
+using NhaTot.Web.Models;
+using NhaTot.Web.Services;
+using NhaTot.Web.Services.Contracts;
 
 namespace NhaTot.Web.Areas.Admin.Controllers
 {
@@ -283,6 +288,192 @@ namespace NhaTot.Web.Areas.Admin.Controllers
             });
 
             return countTinDang + countCrawl;
+        }
+
+        // POST: /Admin/BayGia/TimKiem4NenTang/5
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> TimKiem4NenTang(
+            long id,
+            [FromServices] IMultiSourcePlaywrightCrawler multiCrawler,
+            CancellationToken ct = default)
+        {
+            var m = await _context.MucTieuTheoDoiGias
+                .Include(x => x.MaLoaiBdsNavigation)
+                .Include(x => x.MaQuanHuyenNavigation)
+                    .ThenInclude(q => q!.MaTinhNavigation)
+                .Include(x => x.MaPhuongXaNavigation)
+                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
+                        .ThenInclude(q => q!.MaTinhNavigation)
+                .FirstOrDefaultAsync(x => x.MaMucTieu == id, ct);
+
+            if (m == null) return NotFound();
+
+            var resolvedProvinceId = m.MaTinh
+                ?? m.MaQuanHuyenNavigation?.MaTinh
+                ?? m.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+
+            string? provinceName = resolvedProvinceId.HasValue
+                ? await _context.TinhThanhs.AsNoTracking()
+                    .Where(t => t.MaTinh == resolvedProvinceId.Value)
+                    .Select(t => t.TenTinh)
+                    .FirstOrDefaultAsync(ct)
+                : null;
+            provinceName = string.IsNullOrWhiteSpace(provinceName) ? "Nghệ An" : provinceName;
+
+            var tx = string.IsNullOrWhiteSpace(m.LoaiGiaoDich) ? "BAN" : m.LoaiGiaoDich.Trim().ToUpperInvariant();
+            var typeName = m.MaLoaiBdsNavigation?.TenLoaiBds;
+            var areaPart = m.MaPhuongXaNavigation?.TenPhuongXa ?? m.MaQuanHuyenNavigation?.TenQuanHuyen;
+
+            var keyword = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildCompactSearchKeyword(
+                tx, typeName, areaPart, provinceName);
+
+            var report = await multiCrawler.RunAsync(new MultiSourceCrawlRequest(
+                Keyword: keyword,
+                Province: provinceName,
+                TransactionType: tx,
+                PropertyTypeId: m.MaLoaiBds,
+                Sources: ["nhatot", "batdongsan", "tiktok", "facebook"],
+                MaxItemsPerSource: 15,
+                AutoApproveClean: true), ct);
+
+            TempData["MultiCrawlReportJson"] = JsonSerializer.Serialize(report);
+            TempData["SuccessMessage"] = $"Đã hoàn tất quét 4 nền tảng cho mục tiêu #{id}: thu mới {report.TotalInserted} tin, tự duyệt {report.TotalAutoApproved} tin, khớp thêm {report.TotalMatched} kết quả.";
+            return RedirectToAction(nameof(ChiTiet), new { id });
+        }
+
+        // GET: /Admin/BayGia/ChiTiet/5
+        [HttpGet]
+        public async Task<IActionResult> ChiTiet(
+            long id,
+            [FromServices] CrawlSuggestionService suggestions,
+            CancellationToken ct = default)
+        {
+            var m = await _context.MucTieuTheoDoiGias
+                .Include(x => x.MaNguoiDungNavigation)
+                .Include(x => x.MaLoaiBdsNavigation)
+                .Include(x => x.MaQuanHuyenNavigation)
+                    .ThenInclude(q => q!.MaTinhNavigation)
+                .Include(x => x.MaPhuongXaNavigation)
+                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
+                        .ThenInclude(q => q!.MaTinhNavigation)
+                .FirstOrDefaultAsync(x => x.MaMucTieu == id, ct);
+
+            if (m == null) return NotFound();
+
+            var vi = m.MaNguoiDung.HasValue
+                ? await _context.ViTaiKhoans.AsNoTracking().FirstOrDefaultAsync(v => v.MaNguoiDung == m.MaNguoiDung.Value, ct)
+                : null;
+
+            var resolvedProvinceId = m.MaTinh
+                ?? m.MaQuanHuyenNavigation?.MaTinh
+                ?? m.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+
+            var targetCreated = m.NgayTao ?? DateTime.Now;
+            var ncCandidates = await _context.NhuCauTimKiems.AsNoTracking()
+                .Where(n => n.MaNguoiDung == m.MaNguoiDung
+                    && n.MaLoaiBds == m.MaLoaiBds
+                    && (n.MaPhuongXa == m.MaPhuongXa || (!n.MaPhuongXa.HasValue && !m.MaPhuongXa.HasValue)))
+                .ToListAsync(ct);
+            var nc = ncCandidates
+                .OrderBy(n => Math.Abs(((n.NgayTao ?? targetCreated) - targetCreated).TotalSeconds))
+                .FirstOrDefault();
+
+            var tieuChi = new TieuChiBayGiaDetailDto();
+            var moTaList = new List<string>();
+            if (nc?.DienTichMin.HasValue == true)
+            {
+                tieuChi.DienTichMin = nc.DienTichMin;
+                moTaList.Add($"Diện tích ≥ {nc.DienTichMin:N0} m²");
+            }
+            if (!string.IsNullOrWhiteSpace(nc?.TieuChiThem))
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<TieuChiBayGiaDetailDto>(nc.TieuChiThem, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (parsed != null)
+                    {
+                        tieuChi = parsed;
+                        if (tieuChi.DienTichMin.HasValue && !moTaList.Any(x => x.Contains("Diện tích")))
+                            moTaList.Add($"Diện tích ≥ {tieuChi.DienTichMin:N0} m²");
+                        if (!string.IsNullOrEmpty(tieuChi.Huong)) moTaList.Add($"Hướng: {tieuChi.Huong}");
+                        if (!string.IsNullOrEmpty(tieuChi.PhapLy)) moTaList.Add($"Pháp lý: {tieuChi.PhapLy}");
+                        if (tieuChi.SoPhongNgu.HasValue) moTaList.Add($"Phòng ngủ ≥ {tieuChi.SoPhongNgu}");
+                        if (tieuChi.MatTienMinM.HasValue) moTaList.Add($"Mặt tiền ≥ {tieuChi.MatTienMinM:N1} m");
+                    }
+                }
+                catch { }
+            }
+
+            var demand = new BayGiaDemandProfile(
+                TransactionType: m.LoaiGiaoDich ?? "BAN",
+                PropertyTypeId: m.MaLoaiBds ?? 0,
+                PropertyTypeName: m.MaLoaiBdsNavigation?.TenLoaiBds,
+                ProvinceId: resolvedProvinceId,
+                DistrictId: m.MaQuanHuyen,
+                WardId: m.MaPhuongXa,
+                MinPrice: nc?.NganSachMinVnd,
+                MaxPrice: m.GiaMongMuonVnd > 0 ? m.GiaMongMuonVnd : nc?.NganSachMaxVnd,
+                MinArea: tieuChi.DienTichMin,
+                Direction: tieuChi.Huong,
+                LegalStatus: tieuChi.PhapLy,
+                MinBedrooms: tieuChi.SoPhongNgu,
+                MinFrontageM: tieuChi.MatTienMinM);
+
+            var (tinDangList, nguonNgoaiList) = await suggestions.FindRecommendedBySourceAsync(demand);
+
+            var recentCrawled = await _context.DuLieuThuThaps.AsNoTracking()
+                .Include(d => d.MaNguonNavigation)
+                .Where(d => d.MaNguonNavigation != null
+                    && (d.MaNguonNavigation.SourceType == "PLAYWRIGHT_WEB" || d.MaNguonNavigation.SourceType == "PLAYWRIGHT_SOCIAL"))
+                .OrderByDescending(d => d.NgayThuThap)
+                .Take(30)
+                .ToListAsync(ct);
+
+            MultiSourceCrawlReport? crawlReport = null;
+            if (TempData["MultiCrawlReportJson"] is string reportJson && !string.IsNullOrWhiteSpace(reportJson))
+            {
+                try
+                {
+                    crawlReport = JsonSerializer.Deserialize<MultiSourceCrawlReport>(reportJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                }
+                catch { }
+            }
+
+            string kv = m.MaPhuongXaNavigation != null
+                ? $"{m.MaPhuongXaNavigation.TenPhuongXa}, {m.MaQuanHuyenNavigation?.TenQuanHuyen}"
+                : (m.MaQuanHuyenNavigation?.TenQuanHuyen ?? "Nghệ An");
+
+            var dto = new AdminMucTieuItemDto
+            {
+                MaMucTieu = m.MaMucTieu,
+                MaNguoiDung = m.MaNguoiDung,
+                TenNguoiDung = m.MaNguoiDungNavigation?.HoTen ?? "Người dùng #" + m.MaNguoiDung,
+                SoDienThoai = m.MaNguoiDungNavigation?.SoDienThoai ?? "---",
+                Email = m.MaNguoiDungNavigation?.Email ?? "---",
+                SoDuViHienTai = vi?.SoDuDiem ?? 0,
+                TenKhuVuc = kv,
+                TenLoaiBds = m.MaLoaiBdsNavigation?.TenLoaiBds ?? "Bất động sản",
+                LoaiGiaoDich = m.LoaiGiaoDich ?? "BAN",
+                GiaMongMuonVnd = m.GiaMongMuonVnd,
+                TienCocDiem = m.TienCocDiem ?? 100000,
+                TrangThai = m.TrangThai ?? "DANG_THEO_DOI",
+                NgayTao = m.NgayTao,
+                NgayHetHan = m.NgayHetHan,
+                DaQuaHan = m.NgayHetHan.HasValue && DateTime.Now >= m.NgayHetHan.Value,
+                SoTinKhop = tinDangList.Count + nguonNgoaiList.Count
+            };
+
+            return View(new AdminBayGiaChiTietViewModel
+            {
+                MucTieu = dto,
+                DanhSachMoTaTieuChi = moTaList,
+                CrawlReport = crawlReport,
+                TinDangTuongDong = tinDangList,
+                TinNguonNgoaiTuongDong = nguonNgoaiList,
+                DuLieuMoiThuThap = recentCrawled,
+                NguongTuongDongPhanTram = (int)BayGiaRecommendationEngine.DefaultMinSimilarityPercent
+            });
         }
     }
 }

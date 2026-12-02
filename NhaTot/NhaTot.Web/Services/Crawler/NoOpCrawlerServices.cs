@@ -28,3 +28,28 @@ public sealed class NoOpCrawlJobQueueService : ICrawlJobQueueService
 
     public Task<int> ProcessPendingJobsAsync(CancellationToken ct = default) => Task.FromResult(0);
 }
+
+public sealed class NoOpMultiSourcePlaywrightCrawler : IMultiSourcePlaywrightCrawler
+{
+    public Task<MultiSourceCrawlReport> RunForJobAsync(NhaTot.Domain.Entities.CrawlJob job, CancellationToken ct = default) =>
+        Task.FromResult(new MultiSourceCrawlReport(job.Id, "", Array.Empty<SourceCrawlSummary>(), 0, 0, 0, 0));
+
+    public Task<MultiSourceCrawlReport> RunAsync(MultiSourceCrawlRequest request, CancellationToken ct = default) =>
+        Task.FromResult(new MultiSourceCrawlReport(request.JobId, request.Keyword, Array.Empty<SourceCrawlSummary>(), 0, 0, 0, 0));
+
+    public Task<MultiSourceCrawlReport> CrawlForTrainingAsync(
+        IReadOnlyList<string> provinces,
+        IReadOnlyList<string> sources,
+        int maxPagesPerProvince = 3,
+        CancellationToken ct = default) =>
+        Task.FromResult(new MultiSourceCrawlReport(null, "ML Training (NoOp)", Array.Empty<SourceCrawlSummary>(), 0, 0, 0, 0));
+
+    public Task<(bool LoggedIn, string Message)> GetFacebookSessionStatusAsync(CancellationToken ct = default) =>
+        Task.FromResult((false, "Chưa đăng nhập Facebook."));
+
+    public Task<(bool Success, string Message)> OpenFacebookLoginWindowAsync(CancellationToken ct = default) =>
+        Task.FromResult((false, "Crawler Playwright chưa được bật."));
+
+    public Task<(bool Success, string Message)> SaveFacebookCookiesAsync(string rawCookieJson, CancellationToken ct = default) =>
+        Task.FromResult((false, "Crawler Playwright chưa được bật."));
+}

@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Services.Contracts;
 
@@ -10,7 +12,9 @@ namespace NhaTot.Web.Services.Crawler;
 public sealed class CrawlJobQueueService(
     NhaTotDbContext db,
     IPublicWebCrawlerService crawler,
-    ILogger<CrawlJobQueueService> logger) : ICrawlJobQueueService
+    ILogger<CrawlJobQueueService> logger,
+    IServiceScopeFactory? scopeFactory = null,
+    IConfiguration? configuration = null) : ICrawlJobQueueService
 {
     private const string AsyncCrawlingMessage = "Đang tự động quét thêm nguồn ngoài";
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> CooldownGates = new(StringComparer.OrdinalIgnoreCase);
@@ -174,6 +178,24 @@ public sealed class CrawlJobQueueService(
                 var primaryRunId = runResult.CrawlRunIds.FirstOrDefault() is > 0
                     ? runResult.CrawlRunIds[0]
                     : runResult.CrawlRunId;
+
+                var multiEnabled = configuration?.GetValue<bool?>("MultiSourceCrawler:Enabled") ?? false;
+                if (multiEnabled && scopeFactory != null)
+                {
+                    var hasLoopbackTestSource = await db.NguonDuLieus.AsNoTracking()
+                        .Where(s => s.TrangThai == "ACTIVE" && s.DiaChiWebsite != null)
+                        .AnyAsync(s => s.DiaChiWebsite!.Contains("127.0.0.1") || s.DiaChiWebsite.Contains("localhost"), ct);
+
+                    if (!hasLoopbackTestSource)
+                    {
+                        using var msScope = scopeFactory.CreateScope();
+                        var multiCrawler = msScope.ServiceProvider.GetService<IMultiSourcePlaywrightCrawler>();
+                        if (multiCrawler != null)
+                        {
+                            await multiCrawler.RunForJobAsync(job, ct);
+                        }
+                    }
+                }
 
                 job.CrawlRunId = primaryRunId;
                 job.CompletedAtUtc = DateTime.UtcNow;
