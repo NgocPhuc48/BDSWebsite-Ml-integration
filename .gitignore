@@ -31,7 +31,7 @@ Thumbs.db
 **/*.suo
 .publish-web/
 
-# Cấu hình nhạy cảm và API token riêng trên từng máy
+# Cấu hình nhạy cảm và tệp tạm/xuất dữ liệu cục bộ
 **/NhaTot.Web/appsettings.Local.json
 **/appsettings.Development.local.json
 **/.env
@@ -40,3 +40,9 @@ Thumbs.db
 **/*.pfx
 **/*.p12
 **/*.key
+**/api.txt
+**/*.csv
+**/*.zip
+**/test.txt
+**/.playwright/
+**/playwright-report/

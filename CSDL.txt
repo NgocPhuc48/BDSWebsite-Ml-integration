@@ -336,12 +336,12 @@ GO
 
 CREATE TABLE dbo.DuLieuThuThap (
     MaDuLieu BIGINT IDENTITY(1,1) PRIMARY KEY,
-    MaNguon INT NULL,
+    MaNguon INT NULL, -- NULL khi thu thập trực tiếp bằng Tool Cào Facebook / TikTok (Playwright)
     MaTinNguon NVARCHAR(200),
-    URLTin NVARCHAR(1500),
+    URLTin NVARCHAR(1500), -- Link bài viết Facebook Group hoặc link video TikTok gốc
     TieuDe NVARCHAR(500),
-    NoiDungGoc NVARCHAR(MAX) NULL,
-    DuLieuGocJson NVARCHAR(MAX) NULL,
+    NoiDungGoc NVARCHAR(MAX) NULL, -- Nội dung đầy đủ bài Facebook hoặc [Mô tả] + [Lời thoại video]/[Khung hình video] TikTok
+    DuLieuGocJson NVARCHAR(MAX) NULL, -- JSON gốc kèm metadata bóc tách (address, phone, priceSource, transcript, groupName)
     MaLoaiBdsDaDuyet INT NULL,
     MaPhuongXaDaDuyet INT NULL,
     LoaiGiaoDichDaDuyet VARCHAR(30) NULL,
@@ -356,7 +356,7 @@ CREATE TABLE dbo.DuLieuThuThap (
     HashNoiDung CHAR(64),
     NgayDangNguon DATETIME2,
     NgayThuThap DATETIME2,
-    TrangThaiXuLy VARCHAR(20),
+    TrangThaiXuLy VARCHAR(20), -- NEW | EXTRACTED | NEEDS_REVIEW | APPROVED | REJECTED
     CONSTRAINT FK_DuLieuThuThap_NguonDuLieu FOREIGN KEY (MaNguon) REFERENCES dbo.NguonDuLieu(MaNguon),
     CONSTRAINT FK_DuLieuThuThap_LoaiBDS FOREIGN KEY (MaLoaiBdsDaDuyet) REFERENCES dbo.LoaiBDS(MaLoaiBDS),
     CONSTRAINT FK_DuLieuThuThap_PhuongXa FOREIGN KEY (MaPhuongXaDaDuyet) REFERENCES dbo.PhuongXa(MaPhuongXa)
@@ -402,7 +402,7 @@ CREATE TABLE dbo.LichCaoDuLieu (
     SourcesJson NVARCHAR(MAX) NULL,
     Status VARCHAR(30) NOT NULL DEFAULT 'IDLE',
     LastMessage NVARCHAR(1000) NULL,
-    EncryptedApifyToken NVARCHAR(MAX) NULL
+    EncryptedApifyToken NVARCHAR(MAX) NULL -- Giữ lại để tương thích ngược schema cũ (Facebook & TikTok hiện chạy Playwright trực tiếp, không dùng Apify)
 );
 GO
 
