@@ -1,0 +1,35 @@
+from dataclasses import dataclass, field, asdict
+from typing import Optional
+
+@dataclass
+class Listing:
+    source: str            # tên nền tảng, vd "chotot"
+    ext_id: str            # id trên nền tảng
+    url: str
+    title: str
+    type: str = ""         # căn hộ / nhà phố / đất nền / ...
+    city: str = ""
+    district: str = ""
+    price: Optional[float] = None   # VND
+    area: Optional[float] = None    # m2
+    bedrooms: Optional[int] = None
+    direction: str = ""
+    description: str = ""
+    image: str = ""
+
+    @property
+    def uid(self): return f"{self.source}:{self.ext_id}"
+    def to_dict(self): return asdict(self)
+
+@dataclass
+class Criteria:
+    type: str = ""
+    city: str = ""
+    district: str = ""
+    price_min: Optional[float] = None   # VND
+    price_max: Optional[float] = None
+    area_min: Optional[float] = None
+    area_max: Optional[float] = None
+    bedrooms: Optional[int] = None
+    direction: str = ""
+    keywords: list = field(default_factory=list)
