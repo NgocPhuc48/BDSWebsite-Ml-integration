@@ -1,0 +1,55 @@
+"""Chấm điểm 0-100. Chỉ tính những tiêu chí khách hàng có nêu."""
+import re, unicodedata
+from models import Listing, Criteria
+
+W = dict(type=15, location=25, price=25, area=15, bedrooms=10, direction=5, keywords=5)
+
+def norm(s: str) -> str:
+    s = (s or "").lower().replace("đ", "d")
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", s).strip()
+
+def _range_score(v, lo, hi, tol=0.10):
+    """Trong khoảng = 1. Lệch tối đa tol (10%) thì giảm tuyến tính. Quá = 0."""
+    if v is None: return 0.0
+    lo = lo if lo is not None else float("-inf")
+    hi = hi if hi is not None else float("inf")
+    if lo <= v <= hi: return 1.0
+    if v < lo: gap = (lo - v) / lo
+    else:      gap = (v - hi) / hi
+    return max(0.0, 1 - gap / tol)
+
+def score(l: Listing, c: Criteria):
+    earned, total, detail = 0.0, 0.0, {}
+
+    def add(key, s):
+        nonlocal earned, total
+        total += W[key]; earned += W[key] * s; detail[key] = round(s, 2)
+
+    if c.type:
+        add("type", 1.0 if norm(c.type) in norm(l.type + " " + l.title) else 0.0)
+    if c.city or c.district:
+        s = 0.0
+        if c.district and norm(c.district) in norm(l.district + " " + l.title):
+            s = 1.0
+        elif c.city and norm(c.city) in norm(l.city):
+            s = 1.0 if not c.district else 0.4
+        add("location", s)
+    if c.price_min is not None or c.price_max is not None:
+        add("price", _range_score(l.price, c.price_min, c.price_max))
+    if c.area_min is not None or c.area_max is not None:
+        add("area", _range_score(l.area, c.area_min, c.area_max, tol=0.15))
+    if c.bedrooms is not None:
+        if l.bedrooms is None: s = 0.0
+        else: s = 1.0 if l.bedrooms == c.bedrooms else (0.5 if abs(l.bedrooms - c.bedrooms) == 1 else 0.0)
+        add("bedrooms", s)
+    if c.direction:
+        add("direction", 1.0 if norm(c.direction) in norm(l.direction + " " + l.description) else 0.0)
+    if c.keywords:
+        text = norm(l.title + " " + l.description)
+        hit = sum(1 for k in c.keywords if norm(k) in text)
+        add("keywords", hit / len(c.keywords))
+
+    if total == 0: return 0.0, detail
+    return round(earned / total * 100, 1), detail
