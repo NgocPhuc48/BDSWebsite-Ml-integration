@@ -1,0 +1,58 @@
+import os, smtplib, requests
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from html import escape
+import db
+
+def fmt_price(p):
+    if p is None: return "Thỏa thuận"
+    return f"{p/1e9:.2f} tỷ" if p >= 1e9 else f"{p/1e6:.0f} triệu"
+
+def text_body(l, score):
+    return (f"🏠 Phù hợp {score}%\n{l.title}\n"
+            f"💰 {fmt_price(l.price)} | 📐 {l.area or '?'} m² | 🛏 {l.bedrooms or '?'} PN\n"
+            f"📍 {l.district}, {l.city}\n🔗 {l.url}\nNguồn: {l.source}")
+
+def send_email(to, l, score, detail):
+    user, pwd = os.getenv("GMAIL_USER"), os.getenv("GMAIL_APP_PASSWORD")
+    if not (user and pwd and to): return False
+    img = f'<img src="{escape(l.image)}" width="420"><br>' if l.image else ""
+    html = f"""<h3>🏠 Phù hợp {score}% với yêu cầu của bạn</h3>{img}
+    <p><b>{escape(l.title)}</b></p>
+    <ul><li>Giá: {fmt_price(l.price)}</li><li>Diện tích: {l.area or '?'} m²</li>
+    <li>Phòng ngủ: {l.bedrooms or '?'}</li><li>Khu vực: {escape(l.district)}, {escape(l.city)}</li></ul>
+    <p><a href="{escape(l.url)}">Xem chi tiết ({escape(l.source)})</a></p>"""
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = f"[BĐS {score}%] {l.title[:80]}"
+    msg["From"], msg["To"] = user, to
+    msg.attach(MIMEText(text_body(l, score), "plain", "utf-8"))
+    msg.attach(MIMEText(html, "html", "utf-8"))
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+        s.login(user, pwd); s.sendmail(user, [to], msg.as_string())
+    return True
+
+# ---------- Zalo OA ----------
+def _zalo_token():
+    return db.kv_get("zalo_access") or os.getenv("ZALO_ACCESS_TOKEN")
+
+def zalo_refresh():
+    rt = db.kv_get("zalo_refresh") or os.getenv("ZALO_REFRESH_TOKEN")
+    r = requests.post("https://oauth.zaloapp.com/v4/oa/access_token",
+        headers={"secret_key": os.getenv("ZALO_APP_SECRET", "")},
+        data={"app_id": os.getenv("ZALO_APP_ID"), "grant_type": "refresh_token", "refresh_token": rt},
+        timeout=20).json()
+    if r.get("access_token"):
+        db.kv_set("zalo_access", r["access_token"]); db.kv_set("zalo_refresh", r["refresh_token"])
+        return True
+    print("Zalo refresh lỗi:", r); return False
+
+def send_zalo(user_id, l, score, _retry=True):
+    if not (user_id and _zalo_token()): return False
+    r = requests.post("https://openapi.zalo.me/v3.0/oa/message/cs",
+        headers={"access_token": _zalo_token(), "Content-Type": "application/json"},
+        json={"recipient": {"user_id": user_id}, "message": {"text": text_body(l, score)}},
+        timeout=20).json()
+    if r.get("error") == 0: return True
+    if _retry and r.get("error") in (-216, -124) and zalo_refresh():  # token hết hạn
+        return send_zalo(user_id, l, score, _retry=False)
+    print("Zalo lỗi:", r); return False
