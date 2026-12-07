@@ -67,7 +67,8 @@ public sealed class SmtpRuntimeConfigStore : ISmtpRuntimeConfigStore, IDisposabl
             MaxAttempts = configuredOptions.MaxAttempts,
             BaseRetryDelaySeconds = configuredOptions.BaseRetryDelaySeconds,
             WorkerPollSeconds = configuredOptions.WorkerPollSeconds,
-            LockTimeoutSeconds = configuredOptions.LockTimeoutSeconds
+            LockTimeoutSeconds = configuredOptions.LockTimeoutSeconds,
+            DailyMaxEmailsPerRecipient = configuredOptions.DailyMaxEmailsPerRecipient
         };
     }
 
@@ -137,6 +138,17 @@ public sealed class SmtpRuntimeConfigStore : ISmtpRuntimeConfigStore, IDisposabl
         if (ContainsControlChars(normalizedPassword))
         {
             return new SmtpRuntimeActionResult(false, "Mật khẩu ứng dụng chứa ký tự điều khiển không hợp lệ.");
+        }
+
+        var isExternalGmail = host.Contains("gmail", StringComparison.OrdinalIgnoreCase)
+            && !SmtpOptions.IsLoopbackHost(host);
+        if (isExternalGmail
+            && !string.IsNullOrWhiteSpace(normalizedPassword)
+            && (normalizedPassword.Length != 16 || !normalizedPassword.All(char.IsAsciiLetter)))
+        {
+            return new SmtpRuntimeActionResult(
+                false,
+                "Gmail SMTP bắt buộc dùng Mật khẩu ứng dụng (App Password) gồm đúng 16 chữ cái (không dùng mật khẩu đăng nhập Gmail thường).");
         }
 
         await _ioLock.WaitAsync(ct);

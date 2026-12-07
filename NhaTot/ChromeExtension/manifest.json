@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "NhaTot Radar - Săn Khách BĐS Facebook",
+  "version": "1.0.0",
+  "description": "Đọc bài viết và bình luận khách hàng tiềm năng ngay trên tab Facebook thật và đồng bộ về Nhà Tốt (giảm rủi ro khóa tài khoản).",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://www.facebook.com/*",
+    "http://localhost:*/*",
+    "https://localhost:*/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "NhaTot Radar - Săn khách trên tab này"
+  }
+}

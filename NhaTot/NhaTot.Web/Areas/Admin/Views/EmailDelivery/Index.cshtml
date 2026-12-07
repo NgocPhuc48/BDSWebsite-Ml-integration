@@ -32,7 +32,13 @@
         </h3>
         <p class="text-muted mb-0">Theo dõi hàng đợi EmailOutbox, Message-ID, trạng thái gửi SMTP, SLA 10 phút và đối soát lỗi mất kết nối</p>
     </div>
-    <div>
+    <div class="d-flex flex-wrap gap-2">
+        <form action="/Admin/EmailDelivery/CancelPlaceholderPending" method="post" class="d-inline">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="btn btn-outline-secondary fw-semibold rounded-pill px-3 py-2">
+                <i class="bi bi-broom me-1"></i>Dọn email mẫu (@@nhatot.vn)
+            </button>
+        </form>
         <form action="/Admin/EmailDelivery/DispatchNow" method="post" class="d-inline">
             @Html.AntiForgeryToken()
             <button type="submit" class="btn btn-primary fw-semibold rounded-pill px-4 py-2 shadow-sm">

@@ -25,7 +25,9 @@ public static class CrawlModuleExtensions
         services.AddScoped<IPublicWebCrawlerService, PublicWebCrawlerService>();
         services.AddScoped<IMultiSourcePlaywrightCrawler, MultiSourcePlaywrightCrawler>();
         services.AddScoped<ICrawlJobQueueService, CrawlJobQueueService>();
+        services.AddScoped<ISaleRadarService, FacebookCommentScannerService>();
         services.AddHostedService<CrawlScheduleWorker>();
+        services.AddHostedService<SaleRadarSchedulerWorker>();
         return services;
     }
 }

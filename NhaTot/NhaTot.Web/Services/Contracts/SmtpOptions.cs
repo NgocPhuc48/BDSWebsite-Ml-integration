@@ -22,6 +22,7 @@ public sealed class SmtpOptions
     public int BaseRetryDelaySeconds { get; set; } = 3;
     public int WorkerPollSeconds { get; set; } = 2;
     public int LockTimeoutSeconds { get; set; } = 120;
+    public int DailyMaxEmailsPerRecipient { get; set; } = 10;
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(Host) &&

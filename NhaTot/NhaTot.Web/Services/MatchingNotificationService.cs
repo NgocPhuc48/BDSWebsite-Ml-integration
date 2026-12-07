@@ -78,7 +78,7 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
 
         var hits = await suggestions.FindRecommendedBySourceAsync(demand, maxPerSource: int.MaxValue);
         var count = 0;
-        var sent = 0;
+        var newItems = new List<(MatchResult Match, KetQuaKhopItemDto Hit)>();
         foreach (var hit in hits.SystemListings.Concat(hits.FacebookPosts))
         {
             count++;
@@ -93,8 +93,15 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
                 ApprovedAtUtc = hit.ApprovedAtUtc ?? DateTime.UtcNow,
                 CreatedAtUtc = DateTime.UtcNow
             };
-            if (await SaveAsync(match, target.EmailNotificationsEnabled, hit.TieuDe ?? "Tin phù hợp", ct)) sent++;
+            if (await PersistMatchOnlyAsync(match, ct))
+            {
+                newItems.Add((match, hit));
+            }
         }
+
+        var sent = newItems.Count > 0
+            ? (await EnqueueBuyerDigestEmailAsync(newItems, target.EmailNotificationsEnabled, ct) ? 1 : 0)
+            : 0;
         if (count == 0 && queueIfEmpty)
         {
             var job = await queue.EnqueueOnDemandAsync(target.MaTinh, target.MaPhuongXa, type, demand.TransactionType, user, id, ct);
@@ -254,10 +261,20 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
                 && (l.NganSachMinVnd == null || l.NganSachMinVnd <= listing.GiaRaoVnd)
                 && (l.NganSachMaxVnd == null || l.NganSachMaxVnd >= listing.GiaRaoVnd)).ToListAsync(ct);
 
+        var newSellerItems = new List<(MatchResult Match, LeadKhachHangNhuCau Lead)>();
         foreach (var lead in leads)
         {
             if (!LeadMatchesListing(lead, property, ward, area)) continue;
-            await SaveSellerMatchAsync(seller, listing, lead, ct);
+            var match = BuildSellerMatch(seller, listing, lead);
+            if (await PersistMatchOnlyAsync(match, ct))
+            {
+                newSellerItems.Add((match, lead));
+            }
+        }
+
+        if (newSellerItems.Count > 0)
+        {
+            await EnqueueSellerDigestEmailAsync(listing, newSellerItems, ct);
         }
     }
 
@@ -359,7 +376,7 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         return (Math.Round(Math.Clamp(score, 0, 100), 1), reasons);
     }
 
-    private Task<bool> SaveSellerMatchAsync(long sellerUserId, TinDang listing, LeadKhachHangNhuCau lead, CancellationToken ct)
+    private MatchResult BuildSellerMatch(long sellerUserId, TinDang listing, LeadKhachHangNhuCau lead)
     {
         var rawUrl = lead.MaDuLieuNavigation?.Urltin ?? lead.LinkProfileMxh;
         CrawlSuggestionService.TryNormalizeHttpUrl(rawUrl, out var validUrl, out _);
@@ -373,7 +390,7 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         var area = property?.DienTichDat ?? property?.DienTichSuDung;
         var (score, reasons) = CalculateSellerLeadScore(lead, property, ward, listing.GiaRaoVnd, area);
 
-        var match = new MatchResult
+        return new MatchResult
         {
             DedupeKey = $"seller:{sellerUserId}:{listing.MaTin}:{lead.MaLead}",
             RecipientUserId = sellerUserId,
@@ -390,10 +407,12 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
             MatchReasons = string.Join(", ", reasons),
             MatchedPriceVnd = listing.GiaRaoVnd
         };
-        return SaveAsync(match, true, "Có nhu cầu mua phù hợp với tin của bạn", ct);
     }
 
-    private async Task<bool> SaveAsync(MatchResult match, bool optedIn, string title, CancellationToken ct)
+    private Task<bool> SaveSellerMatchAsync(long sellerUserId, TinDang listing, LeadKhachHangNhuCau lead, CancellationToken ct) =>
+        SaveAsync(BuildSellerMatch(sellerUserId, listing, lead), true, "Có nhu cầu mua phù hợp với tin của bạn", ct);
+
+    private async Task<bool> PersistMatchOnlyAsync(MatchResult match, CancellationToken ct)
     {
         await using var transaction = db.Database.CurrentTransaction == null ?
             await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
@@ -409,6 +428,8 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         {
             db.MatchResults.Add(match);
             await db.SaveChangesAsync(ct);
+            if (transaction != null) await transaction.CommitAsync(ct);
+            return true;
         }
         catch (DbUpdateException) when (transaction != null)
         {
@@ -416,36 +437,182 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
             db.Entry(match).State = EntityState.Detached;
             return false;
         }
+    }
+
+    private async Task<bool> EnqueueBuyerDigestEmailAsync(
+        List<(MatchResult Match, KetQuaKhopItemDto Hit)> items,
+        bool optedIn,
+        CancellationToken ct)
+    {
+        if (items.Count == 0 || !optedIn) return false;
+
+        var ordered = items.OrderByDescending(x => x.Match.SimilarityScore).ToList();
+        var anchor = ordered[0].Match;
+        var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == anchor.RecipientUserId, ct);
+        if (!user.EmailNotificationsEnabled || string.IsNullOrWhiteSpace(user.Email))
+        {
+            return false;
+        }
+
+        if (ordered.Count == 1)
+        {
+            var singleTitle = ordered[0].Hit.TieuDe ?? "Tin phù hợp";
+            var singleBody = BuildSingleMatchHtml(anchor, singleTitle);
+            return (await outbox.EnqueueMatchEmailAsync(anchor, user.Email, singleTitle, singleBody, ct)).CreatedNew;
+        }
+
+        var encode = HtmlEncoder.Default;
+        var baseUrl = configuration["PublicBaseUrl"]?.TrimEnd('/') ?? "";
+        var targetHref = encode.Encode(baseUrl + anchor.TargetUrl);
+        var subject = $"[Nhà Tốt] Tìm thấy {ordered.Count} tin BĐS phù hợp nhu cầu của bạn";
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"<p>Xin chào <strong>{encode.Encode(user.HoTen ?? "Quý khách")}</strong>,</p>");
+        sb.Append($"<p>Hệ thống <strong>Nhà Tốt</strong> vừa tìm thấy <strong>{ordered.Count}</strong> tin bất động sản phù hợp (&ge; 80%) với mục tiêu Bẫy Giá của bạn:</p>");
+        sb.Append("<table style=\"border-collapse:collapse;width:100%;font-size:14px;\">");
+        foreach (var (m, hit) in ordered.Take(10))
+        {
+            var priceText = m.MatchedPriceVnd is > 0
+                ? RealEstateTextExtractor.FormatVndReadable(m.MatchedPriceVnd.Value)
+                : "Liên hệ";
+            var area = string.IsNullOrWhiteSpace(hit.TenKhuVuc) ? "" : $" &middot; {encode.Encode(hit.TenKhuVuc)}";
+            var titleText = encode.Encode(hit.TieuDe ?? "Tin phù hợp");
+            var reasonsText = encode.Encode(m.MatchReasons ?? "");
+            var linkHtml = CrawlSuggestionService.TryNormalizeHttpUrl(m.SourceUrl, out var extUrl, out _)
+                ? $" &middot; <a href=\"{encode.Encode(extUrl)}\">Nguồn tin</a>"
+                : "";
+            sb.Append("<tr><td style=\"padding:8px 0;border-bottom:1px solid #eee;\">");
+            sb.Append($"<div><strong>{titleText}</strong> <span style=\"color:#0d6efd;\">({m.SimilarityScore:0.#}%)</span></div>");
+            sb.Append($"<div style=\"color:#444;\">Giá: <strong>{encode.Encode(priceText)}</strong>{area}{linkHtml}</div>");
+            if (!string.IsNullOrWhiteSpace(reasonsText))
+            {
+                sb.Append($"<div style=\"color:#666;font-size:12px;\">{reasonsText}</div>");
+            }
+            sb.Append("</td></tr>");
+        }
+        sb.Append("</table>");
+        if (ordered.Count > 10)
+        {
+            sb.Append($"<p style=\"color:#666;\">...và còn <strong>{ordered.Count - 10}</strong> tin phù hợp khác đang chờ bạn xem.</p>");
+        }
+        sb.Append($"<p style=\"margin-top:16px;\"><a href=\"{targetHref}\" style=\"display:inline-block;padding:10px 18px;background:#0d6efd;color:#fff;text-decoration:none;border-radius:6px;\">Xem tất cả {ordered.Count} tin phù hợp</a></p>");
+
+        return (await outbox.EnqueueMatchEmailAsync(anchor, user.Email, subject, sb.ToString(), ct)).CreatedNew;
+    }
+
+    private async Task<bool> EnqueueSellerDigestEmailAsync(
+        TinDang listing,
+        List<(MatchResult Match, LeadKhachHangNhuCau Lead)> items,
+        CancellationToken ct)
+    {
+        if (items.Count == 0 || !listing.ReceiveDemandNotifications) return false;
+
+        var ordered = items.OrderByDescending(x => x.Match.SimilarityScore).ToList();
+        var anchor = ordered[0].Match;
+        var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == anchor.RecipientUserId, ct);
+        if (!user.EmailNotificationsEnabled || string.IsNullOrWhiteSpace(user.Email))
+        {
+            return false;
+        }
+
+        if (ordered.Count == 1)
+        {
+            var singleTitle = "Có nhu cầu mua phù hợp với tin của bạn";
+            var singleBody = BuildSingleMatchHtml(anchor, singleTitle);
+            return (await outbox.EnqueueMatchEmailAsync(anchor, user.Email, singleTitle, singleBody, ct)).CreatedNew;
+        }
+
+        var encode = HtmlEncoder.Default;
+        var baseUrl = configuration["PublicBaseUrl"]?.TrimEnd('/') ?? "";
+        var targetHref = encode.Encode(baseUrl + anchor.TargetUrl);
+        var subject = $"[Nhà Tốt] Có {ordered.Count} khách hàng đang cần mua phù hợp với tin \"{listing.TieuDe}\"";
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"<p>Xin chào <strong>{encode.Encode(user.HoTen ?? "Quý khách")}</strong>,</p>");
+        sb.Append($"<p>Hệ thống vừa tìm thấy <strong>{ordered.Count}</strong> nhu cầu mua phù hợp với tin đăng <strong>{encode.Encode(listing.TieuDe ?? "")}</strong>:</p>");
+        sb.Append("<table style=\"border-collapse:collapse;width:100%;font-size:14px;\">");
+        foreach (var (m, lead) in ordered.Take(10))
+        {
+            var budget = FormatLeadBudget(lead);
+            var snippet = lead.NoiDungNhuCau ?? "";
+            if (snippet.Length > 140) snippet = snippet[..140] + "...";
+            var contact = lead.AllowContactShare && !string.IsNullOrWhiteSpace(lead.SoDienThoai)
+                ? $" &middot; SĐT/Zalo: <strong>{encode.Encode(lead.SoDienThoai)}</strong>"
+                : "";
+            var linkHtml = CrawlSuggestionService.TryNormalizeHttpUrl(m.SourceUrl, out var extUrl, out _)
+                ? $" &middot; <a href=\"{encode.Encode(extUrl)}\">Xem bài gốc</a>"
+                : "";
+            sb.Append("<tr><td style=\"padding:8px 0;border-bottom:1px solid #eee;\">");
+            sb.Append($"<div><strong>{encode.Encode(lead.TenKhachHang ?? "Khách hàng")}</strong> <span style=\"color:#198754;\">(Phù hợp {m.SimilarityScore:0.#}%)</span></div>");
+            sb.Append($"<div style=\"color:#444;\">Ngân sách: <strong>{encode.Encode(budget)}</strong>{contact}{linkHtml}</div>");
+            if (!string.IsNullOrWhiteSpace(snippet))
+            {
+                sb.Append($"<div style=\"color:#666;font-size:12px;\">{encode.Encode(snippet)}</div>");
+            }
+            sb.Append("</td></tr>");
+        }
+        sb.Append("</table>");
+        if (ordered.Count > 10)
+        {
+            sb.Append($"<p style=\"color:#666;\">...và còn <strong>{ordered.Count - 10}</strong> khách hàng phù hợp khác.</p>");
+        }
+        sb.Append($"<p style=\"margin-top:16px;\"><a href=\"{targetHref}\" style=\"display:inline-block;padding:10px 18px;background:#198754;color:#fff;text-decoration:none;border-radius:6px;\">Xem danh sách nhu cầu của tin đăng</a></p>");
+
+        return (await outbox.EnqueueMatchEmailAsync(anchor, user.Email, subject, sb.ToString(), ct)).CreatedNew;
+    }
+
+    private static string FormatLeadBudget(LeadKhachHangNhuCau lead)
+    {
+        if (lead.NganSachMinVnd is > 0 && lead.NganSachMaxVnd is > 0)
+        {
+            return $"{RealEstateTextExtractor.FormatVndReadable(lead.NganSachMinVnd.Value)} - {RealEstateTextExtractor.FormatVndReadable(lead.NganSachMaxVnd.Value)}";
+        }
+        if (lead.NganSachMaxVnd is > 0)
+        {
+            return $"Đến {RealEstateTextExtractor.FormatVndReadable(lead.NganSachMaxVnd.Value)}";
+        }
+        if (lead.NganSachMinVnd is > 0)
+        {
+            return $"Từ {RealEstateTextExtractor.FormatVndReadable(lead.NganSachMinVnd.Value)}";
+        }
+        return "Thỏa thuận";
+    }
+
+    private string BuildSingleMatchHtml(MatchResult match, string title)
+    {
+        var baseUrl = configuration["PublicBaseUrl"]?.TrimEnd('/') ?? "";
+        var encode = HtmlEncoder.Default;
+        var targetHref = encode.Encode(baseUrl + match.TargetUrl);
+        var reasonsText = encode.Encode(match.MatchReasons ?? "");
+        if (match.RecipientType == "BUYER")
+        {
+            var priceText = match.MatchedPriceVnd is > 0
+                ? RealEstateTextExtractor.FormatVndReadable(match.MatchedPriceVnd.Value)
+                : "Liên hệ";
+            return $"<p><strong>{encode.Encode(title)}</strong></p>" +
+                   $"<p>Giá: <strong>{encode.Encode(priceText)}</strong> &middot; Độ tương đồng: {match.SimilarityScore:0.#}%</p>" +
+                   $"<p>Lý do khớp: {reasonsText}</p>" +
+                   $"<p><a href=\"{targetHref}\">Xem kết quả phù hợp</a></p>";
+        }
+
+        return $"<p><strong>{encode.Encode(title)}</strong></p>" +
+               $"<p>Độ phù hợp: <strong>{match.SimilarityScore:0.#}%</strong></p>" +
+               $"<p>Lý do khớp: {reasonsText}</p>" +
+               $"<p><a href=\"{targetHref}\">Xem danh sách nhu cầu của tin đăng</a></p>";
+    }
+
+    private async Task<bool> SaveAsync(MatchResult match, bool optedIn, string title, CancellationToken ct)
+    {
+        if (!await PersistMatchOnlyAsync(match, ct))
+        {
+            return false;
+        }
 
         var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == match.RecipientUserId, ct);
-        var queued = false;
-        if (optedIn && user.EmailNotificationsEnabled && !string.IsNullOrWhiteSpace(user.Email))
+        if (!optedIn || !user.EmailNotificationsEnabled || string.IsNullOrWhiteSpace(user.Email))
         {
-            var baseUrl = configuration["PublicBaseUrl"]?.TrimEnd('/') ?? "";
-            var encode = HtmlEncoder.Default;
-            var targetHref = encode.Encode(baseUrl + match.TargetUrl);
-            var reasonsText = encode.Encode(match.MatchReasons ?? "");
-            string body;
-            if (match.RecipientType == "BUYER")
-            {
-                var priceText = match.MatchedPriceVnd is > 0
-                    ? RealEstateTextExtractor.FormatVndReadable(match.MatchedPriceVnd.Value)
-                    : "Liên hệ";
-                body = $"<p><strong>{encode.Encode(title)}</strong></p>" +
-                       $"<p>Giá: <strong>{encode.Encode(priceText)}</strong> &middot; Độ tương đồng: {match.SimilarityScore:0.#}%</p>" +
-                       $"<p>Lý do khớp: {reasonsText}</p>" +
-                       $"<p><a href=\"{targetHref}\">Xem kết quả phù hợp</a></p>";
-            }
-            else
-            {
-                body = $"<p><strong>{encode.Encode(title)}</strong></p>" +
-                       $"<p>Độ phù hợp: <strong>{match.SimilarityScore:0.#}%</strong></p>" +
-                       $"<p>Lý do khớp: {reasonsText}</p>" +
-                       $"<p><a href=\"{targetHref}\">Xem danh sách nhu cầu của tin đăng</a></p>";
-            }
-            queued = (await outbox.EnqueueMatchEmailAsync(match, user.Email, title, body, ct)).CreatedNew;
+            return false;
         }
-        if (transaction != null) await transaction.CommitAsync(ct);
-        return queued;
+
+        var body = BuildSingleMatchHtml(match, title);
+        return (await outbox.EnqueueMatchEmailAsync(match, user.Email, title, body, ct)).CreatedNew;
     }
 }

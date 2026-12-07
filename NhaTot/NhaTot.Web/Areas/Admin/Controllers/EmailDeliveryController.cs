@@ -330,6 +330,39 @@ public sealed class EmailDeliveryController(
         return RedirectToAction(nameof(Index));
     }
 
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> CancelPlaceholderPending(CancellationToken ct = default)
+    {
+        var candidates = await db.EmailOutboxes
+            .Where(x => x.Status == EmailOutboxService.StatusPending || x.Status == EmailOutboxService.StatusProcessing)
+            .ToListAsync(ct);
+
+        var cancelledCount = 0;
+        foreach (var row in candidates)
+        {
+            if (!EmailOutboxService.IsPlaceholderEmailDomain(row.RecipientEmail))
+            {
+                continue;
+            }
+
+            row.Status = EmailOutboxService.StatusCancelled;
+            row.LockedBy = null;
+            row.LockedAtUtc = null;
+            row.NextAttemptAtUtc = null;
+            row.LastError = "Admin hủy hàng loạt email gửi tới domain giả/mẫu.";
+            cancelledCount++;
+        }
+
+        if (cancelledCount > 0)
+        {
+            await db.SaveChangesAsync(ct);
+        }
+
+        TempData["SuccessMessage"] = $"Đã hủy {cancelledCount} bản ghi EmailOutbox đang chờ gửi tới email mẫu/domain giả.";
+        return RedirectToAction(nameof(Index));
+    }
+
     private SmtpOptions ResolveOptions(ISmtpRuntimeConfigStore? runtimeConfig) =>
         runtimeConfig is not null ? runtimeConfig.ResolveEffectiveOptions(smtpSettings.Value) : smtpSettings.Value;
 

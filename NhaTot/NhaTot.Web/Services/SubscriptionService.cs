@@ -19,7 +19,22 @@ public sealed record UserPlanStatusDto(
     DateTime? NgayBatDau,
     DateTime? NgayHetHan,
     decimal SoDuVi,
-    string? RenewalMessage = null);
+    string? RenewalMessage = null,
+    int RadarScansUsedThisMonth = 0,
+    int RadarScansLimitPerMonth = SubscriptionService.FreeRadarScansPerMonth,
+    int RadarLeadsUsedThisMonth = 0,
+    int RadarLeadsLimitPerMonth = SubscriptionService.FreeRadarLeadsPerMonth,
+    int ActiveWatchChannelsCount = 0,
+    int MaxWatchChannels = SubscriptionService.FreeMaxWatchChannels,
+    bool RadarQuotaReached = false,
+    string? RadarQuotaMessage = null);
+
+public sealed record RadarQuotaCheckResult(
+    bool Allowed,
+    int RemainingScans,
+    int RemainingLeads,
+    UserPlanStatusDto Status,
+    string? BlockReason);
 
 public sealed record SubscriptionActionResult(bool Success, string Message);
 
@@ -30,6 +45,60 @@ public sealed class SubscriptionService(NhaTotDbContext db)
     public const int ProAiLimitPerMonth = 40;
     public const int FreeMaxActiveBayGia = 1;
     public const int ProMaxActiveBayGia = 10;
+
+    // Trần kép Săn khách (chạm mốc nào trước thì dừng trước)
+    public const int FreeRadarScansPerMonth = 10;
+    public const int ProRadarScansPerMonth = 100;
+    public const int FreeRadarLeadsPerMonth = 50;
+    public const int ProRadarLeadsPerMonth = 1000;
+    public const int FreeMaxWatchChannels = 1;
+    public const int ProMaxWatchChannels = 5;
+
+    public static (bool QuotaReached, int ScansLimit, int LeadsLimit, int MaxChannels, string? BlockReason) EvaluateDualQuotaLimits(
+        bool isPro,
+        string planName,
+        int scansUsed,
+        int leadsUsed)
+    {
+        var scansLimit = isPro ? ProRadarScansPerMonth : FreeRadarScansPerMonth;
+        var leadsLimit = isPro ? ProRadarLeadsPerMonth : FreeRadarLeadsPerMonth;
+        var maxChannels = isPro ? ProMaxWatchChannels : FreeMaxWatchChannels;
+
+        if (scansUsed >= scansLimit)
+        {
+            return (
+                true,
+                scansLimit,
+                leadsLimit,
+                maxChannels,
+                $"Đã chạm trần {scansLimit:N0} lượt quét Săn khách trong tháng ({planName}). Hãy nâng cấp Gói Pro để mở rộng lên {ProRadarScansPerMonth:N0} lượt/tháng.");
+        }
+
+        if (leadsUsed >= leadsLimit)
+        {
+            return (
+                true,
+                scansLimit,
+                leadsLimit,
+                maxChannels,
+                $"Đã chạm trần {leadsLimit:N0} hồ sơ khách tiềm năng trong tháng ({planName}). Hãy nâng cấp Gói Pro để mở rộng lên {ProRadarLeadsPerMonth:N0} hồ sơ/tháng.");
+        }
+
+        return (false, scansLimit, leadsLimit, maxChannels, null);
+    }
+
+    public async Task<RadarQuotaCheckResult> CheckRadarQuotaAsync(long userId)
+    {
+        var status = await GetUserPlanStatusAsync(userId);
+        var remScans = Math.Max(0, status.RadarScansLimitPerMonth - status.RadarScansUsedThisMonth);
+        var remLeads = Math.Max(0, status.RadarLeadsLimitPerMonth - status.RadarLeadsUsedThisMonth);
+        return new RadarQuotaCheckResult(
+            Allowed: !status.RadarQuotaReached,
+            RemainingScans: remScans,
+            RemainingLeads: remLeads,
+            Status: status,
+            BlockReason: status.RadarQuotaMessage);
+    }
 
     public async Task<UserPlanStatusDto> GetUserPlanStatusAsync(long userId)
     {
@@ -76,6 +145,8 @@ public sealed class SubscriptionService(NhaTotDbContext db)
 
         var isPro = activePro != null;
         var monthStart = new DateTime(now.Year, now.Month, 1);
+        var utcNow = DateTime.UtcNow;
+        var monthStartUtc = new DateTime(utcNow.Year, utcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 
         var aiUsedThisMonth = await db.LichSuDinhGias
             .AsNoTracking()
@@ -87,13 +158,28 @@ public sealed class SubscriptionService(NhaTotDbContext db)
                              && (x.TrangThai == "DANG_THEO_DOI" || x.TrangThai == "ACTIVE")
                              && (!x.NgayHetHan.HasValue || x.NgayHetHan.Value > now));
 
+        var radarScansUsed = await db.SaleRadarScanLogs
+            .AsNoTracking()
+            .CountAsync(x => x.OwnerUserId == userId && x.CreatedAtUtc >= monthStartUtc);
+
+        var radarLeadsUsed = await db.SocialCommentLeads
+            .AsNoTracking()
+            .CountAsync(x => x.OwnerUserId == userId && x.CreatedAtUtc >= monthStartUtc);
+
+        var activeChannels = await db.SaleWatchChannels
+            .AsNoTracking()
+            .CountAsync(x => x.OwnerUserId == userId && x.IsActive);
+
         var aiLimit = isPro ? ProAiLimitPerMonth : FreeAiLimitPerMonth;
         var maxBayGia = isPro ? ProMaxActiveBayGia : FreeMaxActiveBayGia;
+        var planName = isPro ? "Pro (Tìm nhà & Săn khách)" : "Free";
+        var (radarBlocked, scansLimit, leadsLimit, maxChannels, radarBlockMsg) =
+            EvaluateDualQuotaLimits(isPro, planName, radarScansUsed, radarLeadsUsed);
 
         return new UserPlanStatusDto(
             IsPro: isPro,
             PlanCode: isPro ? "PRO" : "FREE",
-            PlanName: isPro ? "Pro (Người tìm nhà)" : "Free",
+            PlanName: planName,
             PriceVnd: isPro ? ProPriceVnd : 0m,
             AiUsedThisMonth: aiUsedThisMonth,
             AiLimitPerMonth: aiLimit,
@@ -105,7 +191,15 @@ public sealed class SubscriptionService(NhaTotDbContext db)
             NgayBatDau: activePro?.NgayBatDau,
             NgayHetHan: activePro?.NgayHetHan,
             SoDuVi: vi.SoDuDiem ?? 0m,
-            RenewalMessage: renewalMessage);
+            RenewalMessage: renewalMessage,
+            RadarScansUsedThisMonth: radarScansUsed,
+            RadarScansLimitPerMonth: scansLimit,
+            RadarLeadsUsedThisMonth: radarLeadsUsed,
+            RadarLeadsLimitPerMonth: leadsLimit,
+            ActiveWatchChannelsCount: activeChannels,
+            MaxWatchChannels: maxChannels,
+            RadarQuotaReached: radarBlocked,
+            RadarQuotaMessage: radarBlockMsg);
     }
 
     public async Task<SubscriptionActionResult> UpgradeToProAsync(long userId, bool autoRenew = true)

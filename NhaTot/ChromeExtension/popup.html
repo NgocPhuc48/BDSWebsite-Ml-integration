@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      width: 340px;
+      margin: 0;
+      padding: 14px;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    h3 { margin: 0 0 4px 0; font-size: 15px; color: #1d4ed8; }
+    .sub { font-size: 12px; color: #64748b; margin-bottom: 10px; }
+    label { display: block; font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 4px; }
+    input, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    button {
+      width: 100%;
+      padding: 9px 12px;
+      border: none;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+    .btn-secondary { background: #e2e8f0; color: #1e293b; font-size: 12px; padding: 6px 10px; margin-bottom: 6px; }
+    .status { font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
+    .ok { color: #15803d; }
+    .err { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h3>NhaTot Săn Khách Radar</h3>
+    <div class="sub">Quét trực tiếp trên tab Facebook đang mở của bạn</div>
+    <label for="serverUrl">Địa chỉ web Nhà Tốt</label>
+    <input id="serverUrl" type="url" value="http://localhost:5000" placeholder="http://localhost:5000" />
+    <label for="apiKey">API Key cá nhân (lấy tại /SaleRadar)</label>
+    <input id="apiKey" type="password" placeholder="ntk_..." />
+    <label for="scrollSteps">Số lần cuộn trang</label>
+    <select id="scrollSteps">
+      <option value="3">3 lần cuộn (nhanh ~10 bài)</option>
+      <option value="6" selected>6 lần cuộn (vừa ~25 bài)</option>
+      <option value="12">12 lần cuộn (sâu ~50 bài)</option>
+    </select>
+    <button id="btnCheckQuota" class="btn-secondary" type="button">Kiểm tra kết nối &amp; Hạn mức</button>
+    <button id="btnScanTab" class="btn-primary" type="button">Quét bài &amp; Comment trên tab này</button>
+  </div>
+  <div class="card">
+    <div id="statusBox" class="status">Sẵn sàng. Hãy mở 1 Nhóm hoặc Fanpage Facebook rồi bấm Quét.</div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

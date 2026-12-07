@@ -688,6 +688,10 @@ namespace NhaTot.Web.Controllers
         public async Task<IActionResult> QuetNguonNgoai(
             long id,
             [FromServices] NhaTot.Web.Services.Contracts.ICrawlJobQueueService crawlQueue,
+            [FromServices] NhaTot.Web.Services.Contracts.IMultiSourcePlaywrightCrawler multiCrawler,
+            string[]? selectedSources = null,
+            string? customFacebookUrls = null,
+            int? maxItems = null,
             CancellationToken ct = default)
         {
             long userId = GetCurrentUserId();
@@ -695,9 +699,12 @@ namespace NhaTot.Web.Controllers
 
             var target = await _context.MucTieuTheoDoiGias
                 .AsNoTracking()
+                .Include(m => m.MaLoaiBdsNavigation)
                 .Include(m => m.MaQuanHuyenNavigation)
+                    .ThenInclude(q => q!.MaTinhNavigation)
                 .Include(m => m.MaPhuongXaNavigation)
                     .ThenInclude(p => p!.MaQuanHuyenNavigation)
+                        .ThenInclude(q => q!.MaTinhNavigation)
                 .FirstOrDefaultAsync(m => m.MaMucTieu == id, ct);
 
             if (target == null) return NotFound();
@@ -713,6 +720,90 @@ namespace NhaTot.Web.Controllers
             var provinceId = target.MaTinh
                 ?? target.MaQuanHuyenNavigation?.MaTinh
                 ?? target.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinh;
+
+            var cleanSources = (selectedSources ?? Array.Empty<string>())
+                .Select(s => s.Trim().ToLowerInvariant())
+                .Where(s => s is "nhatot" or "batdongsan" or "facebook" or "tiktok")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            var parsedFbUrls = (customFacebookUrls ?? string.Empty)
+                .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Host.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(6)
+                .ToArray();
+
+            var isCustomScan = (cleanSources.Length > 0 && cleanSources.Length < 4)
+                || parsedFbUrls.Length > 0
+                || (maxItems.HasValue && maxItems.Value > 0);
+
+            if (isCustomScan)
+            {
+                if (!User.IsInRole("Admin"))
+                {
+                    var quota = await _subscription.CheckRadarQuotaAsync(userId);
+                    if (!quota.Allowed)
+                    {
+                        TempData["ErrorMessage"] = quota.BlockReason ?? "Bạn đã chạm trần lượt quét tháng này.";
+                        return RedirectToAction(nameof(ChiTiet), new { id });
+                    }
+                }
+
+                string? provinceName = target.MaQuanHuyenNavigation?.MaTinhNavigation?.TenTinh
+                    ?? target.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinhNavigation?.TenTinh;
+                if (string.IsNullOrWhiteSpace(provinceName) && target.MaTinh.HasValue)
+                {
+                    provinceName = await _context.TinhThanhs.AsNoTracking()
+                        .Where(t => t.MaTinh == target.MaTinh.Value)
+                        .Select(t => t.TenTinh)
+                        .FirstOrDefaultAsync(ct);
+                }
+                provinceName = (provinceName ?? "Nghệ An")
+                    .Replace("Tỉnh ", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("Thành phố ", "", StringComparison.OrdinalIgnoreCase)
+                    .Trim();
+
+                var areaPart = target.MaPhuongXaNavigation?.TenPhuongXa
+                    ?? target.MaQuanHuyenNavigation?.TenQuanHuyen
+                    ?? provinceName;
+                var typeName = target.MaLoaiBdsNavigation?.TenLoaiBds ?? "bất động sản";
+                var txLabel = string.Equals(target.LoaiGiaoDich, "CHO_THUE", StringComparison.OrdinalIgnoreCase) ? "cho thuê" : "bán";
+                var keyword = $"{txLabel} {typeName} {areaPart}".Trim();
+                var sourcesToRun = cleanSources.Length > 0 ? cleanSources : ["facebook"];
+                var itemsLimit = Math.Clamp(maxItems ?? 20, 10, 50);
+
+                var report = await multiCrawler.RunAsync(new NhaTot.Web.Services.Contracts.MultiSourceCrawlRequest(
+                    Keyword: keyword,
+                    Province: provinceName,
+                    TransactionType: string.IsNullOrWhiteSpace(target.LoaiGiaoDich) ? "BAN" : target.LoaiGiaoDich,
+                    PropertyTypeId: target.MaLoaiBds,
+                    Sources: sourcesToRun,
+                    MaxItemsPerSource: itemsLimit,
+                    AutoApproveClean: true,
+                    CustomFacebookUrls: parsedFbUrls.Length > 0 ? parsedFbUrls : null), ct);
+
+                _context.SaleRadarScanLogs.Add(new SaleRadarScanLog
+                {
+                    OwnerUserId = userId,
+                    TriggerType = "BAYGIA_CUSTOM",
+                    Status = "COMPLETED",
+                    PostsScanned = report.TotalDiscovered,
+                    CommentsDiscovered = 0,
+                    LeadsInserted = report.TotalInserted,
+                    DuplicateCount = report.Sources.Sum(s => s.Duplicate),
+                    FilteredOutCount = report.TotalFilteredOut,
+                    Summary = $"Bẫy Giá #{id}: {string.Join(", ", sourcesToRun)} — Mới {report.TotalInserted}, Lọc nhiễu {report.TotalFilteredOut}",
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+                await _context.SaveChangesAsync(ct);
+                await _matching.EvaluateNewBuyerTargetAsync(id, ct);
+
+                var dupTotal = report.Sources.Sum(s => s.Duplicate);
+                TempData["SuccessMessage"] =
+                    $"Quét tùy chọn hoàn tất ({string.Join(", ", sourcesToRun)}): Phát hiện {report.TotalDiscovered} = Mới {report.TotalInserted} + Trùng {dupTotal} + Lọc nhiễu {report.TotalFilteredOut}. Tự duyệt: {report.TotalAutoApproved}, Khớp: {report.TotalMatched}.";
+                return RedirectToAction(nameof(ChiTiet), new { id });
+            }
 
             var res = await crawlQueue.EnqueueOnDemandAsync(
                 provinceId,

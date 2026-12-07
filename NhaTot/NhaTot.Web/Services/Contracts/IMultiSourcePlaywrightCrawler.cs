@@ -13,7 +13,8 @@ public sealed record MultiSourceCrawlRequest(
     long? JobId = null,
     int MaxPages = 1,
     bool TrainingOnly = false,
-    bool DemandOnly = false);
+    bool DemandOnly = false,
+    IReadOnlyList<string>? CustomFacebookUrls = null);
 
 public sealed record SourceCrawlSummary(
     string SourceKey,
@@ -24,7 +25,8 @@ public sealed record SourceCrawlSummary(
     int Duplicate,
     int AutoApproved,
     int Matched,
-    string? Message);
+    string? Message,
+    int FilteredOut = 0);
 
 public sealed record MultiSourceCrawlReport(
     long? JobId,
@@ -33,7 +35,8 @@ public sealed record MultiSourceCrawlReport(
     int TotalDiscovered,
     int TotalInserted,
     int TotalAutoApproved,
-    int TotalMatched);
+    int TotalMatched,
+    int TotalFilteredOut = 0);
 
 public interface IMultiSourcePlaywrightCrawler
 {

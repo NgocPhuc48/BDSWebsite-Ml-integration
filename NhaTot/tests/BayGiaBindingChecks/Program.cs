@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using NhaTot.Web.Controllers;
 using NhaTot.Web.Models;
+using NhaTot.Web.Services;
 
 var builder = WebApplication.CreateBuilder();
 builder.Services.AddControllersWithViews();
@@ -286,3 +287,38 @@ if (Directory.Exists(webRoot))
 }
 
 Console.WriteLine("Passed M3 binding, policy strictness, 80.0%/79.9% boundary, controller auth contracts, and static regression guards.");
+
+// --- Stage 2 & 3 checks: Comment Lead Intent, DedupeHash, Dual-Quota & SaleRadar auth ---
+var leadPhone = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EvaluateCommentIntent("Nguyễn A", "ib giá giúp em 0912345678 ạ", "Đất Xanh Nghệ An");
+if (!leadPhone.IsLead || leadPhone.ScorePercent < 80 || leadPhone.Phone != "0912345678")
+    throw new Exception($"Expected strong lead with phone, got IsLead={leadPhone.IsLead}, Score={leadPhone.ScorePercent}, Phone={leadPhone.Phone}");
+
+var leadInquiry = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EvaluateCommentIntent("Trần B", "cho em xin vị trí với sổ đỏ lô này ạ?", "Đất Xanh Nghệ An");
+if (!leadInquiry.IsLead || leadInquiry.ScorePercent < 55)
+    throw new Exception($"Expected inquiry comment to qualify as lead, got IsLead={leadInquiry.IsLead}, Score={leadInquiry.ScorePercent}");
+
+var leadOwnerReply = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EvaluateCommentIntent("Đất Xanh Nghệ An", "ib em gửi giá nha anh", "Đất Xanh Nghệ An");
+if (leadOwnerReply.IsLead)
+    throw new Exception("Page author self-reply must NOT be classified as a buyer lead.");
+
+var leadBrokerSpam = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EvaluateCommentIntent("Môi Giới X", "mình cũng có lô bên cạnh bán ké giá rẻ 0987654321", "Đất Xanh Nghệ An");
+if (leadBrokerSpam.IsLead)
+    throw new Exception("Cross-selling broker spam comment must be rejected.");
+
+var h1 = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ComputeCommentDedupeHash(1, "https://www.facebook.com/groups/1/posts/2/?__cft__[0]=abc", "1000123456", "Nguyễn A");
+var h2 = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ComputeCommentDedupeHash(1, "https://www.facebook.com/groups/1/posts/2", "1000123456", "Nguyễn A");
+if (h1 != h2)
+    throw new Exception("Comment dedupe hash must normalize tracking params deterministically.");
+
+var dqScanHit = SubscriptionService.EvaluateDualQuotaLimits(true, "Pro", 100, 200);
+var dqLeadHit = SubscriptionService.EvaluateDualQuotaLimits(true, "Pro", 15, 1000);
+var dqOk = SubscriptionService.EvaluateDualQuotaLimits(true, "Pro", 15, 200);
+if (!dqScanHit.QuotaReached || !dqLeadHit.QuotaReached || dqOk.QuotaReached)
+    throw new Exception("Dual-Quota must block when either scans or leads hits cap, whichever comes first.");
+
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.AddChannel), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.ScanChannel), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.DeleteChannel), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.RegenerateExtensionKey), typeof(HttpPostAttribute), true, true);
+
+Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, and SaleRadarController auth checks.");

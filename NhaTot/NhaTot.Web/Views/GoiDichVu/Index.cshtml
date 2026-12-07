@@ -106,6 +106,10 @@
                         <div class="small text-muted">Bẫy giá đang chạy</div>
                         <div class="fw-bold text-dark">@plan.ActiveBayGiaCount / @plan.MaxActiveBayGia mục tiêu</div>
                     </div>
+                    <div class="px-3 py-2 bg-light rounded-3 border">
+                        <div class="small text-muted">Săn khách (Trần kép/tháng)</div>
+                        <div class="fw-bold text-dark">@plan.RadarScansUsedThisMonth / @plan.RadarScansLimitPerMonth lượt · @plan.RadarLeadsUsedThisMonth / @plan.RadarLeadsLimitPerMonth.ToString("N0") khách</div>
+                    </div>
                 </div>
 
                 @if (plan.IsPro)
@@ -150,6 +154,10 @@
                     <li class="d-flex align-items-start gap-2">
                         <i class="bi bi-check-circle-fill text-success mt-1"></i>
                         <span>Đăng tin thường &amp; xem gợi ý cơ bản từ <code>TinDang</code></span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-success mt-1"></i>
+                        <span>Săn khách đối thủ: tối đa <strong>@SubscriptionService.FreeRadarScansPerMonth lượt quét</strong> hoặc <strong>@SubscriptionService.FreeRadarLeadsPerMonth khách/tháng</strong> (@SubscriptionService.FreeMaxWatchChannels kênh)</span>
                     </li>
                     <li class="d-flex align-items-start gap-2 text-muted">
                         <i class="bi bi-lock-fill text-secondary mt-1"></i>
@@ -210,6 +218,10 @@
                     <li class="d-flex align-items-start gap-2">
                         <i class="bi bi-check-circle-fill text-primary mt-1"></i>
                         <span>Xem đầy đủ <code>DoTinCay</code>, <code>CanhBao</code> phân tích AI &amp; lịch sử định giá</span>
+                    </li>
+                    <li class="d-flex align-items-start gap-2">
+                        <i class="bi bi-check-circle-fill text-primary mt-1"></i>
+                        <span>Săn khách đối thủ (Trần kép): <strong>@SubscriptionService.ProRadarScansPerMonth lượt quét</strong> hoặc <strong>@SubscriptionService.ProRadarLeadsPerMonth.ToString("N0") hồ sơ khách/tháng</strong> (@SubscriptionService.ProMaxWatchChannels kênh, lịch 30p/1h)</span>
                     </li>
                     <li class="d-flex align-items-start gap-2">
                         <i class="bi bi-check-circle-fill text-primary mt-1"></i>

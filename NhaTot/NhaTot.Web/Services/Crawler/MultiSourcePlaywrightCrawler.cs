@@ -42,6 +42,9 @@ public sealed class MultiSourcePlaywrightCrawler(
         string RawJson,
         DateTime? PostedAtUtc);
 
+    private const string FacebookRecentPostsFilter =
+        "eyJyZWNlbnRfcG9zdHM6MCI6IntcIm5hbWVcIjpcInJlY2VudF9wb3N0c1wiLFwiYXJnc1wiOlwiXCJ9In0%3D";
+
     private static readonly Dictionary<string, SourceDefinition> SourceCatalog = new(StringComparer.OrdinalIgnoreCase)
     {
         ["nhatot"] = new("nhatot", "NhaTot.com (Playwright)", "https://www.nhatot.com", "nhatot.com,www.nhatot.com", "PLAYWRIGHT_WEB"),
@@ -147,7 +150,8 @@ public sealed class MultiSourcePlaywrightCrawler(
             TotalDiscovered: summaries.Sum(s => s.Discovered),
             TotalInserted: summaries.Sum(s => s.Inserted),
             TotalAutoApproved: summaries.Sum(s => s.AutoApproved),
-            TotalMatched: summaries.Sum(s => s.Matched));
+            TotalMatched: summaries.Sum(s => s.Matched),
+            TotalFilteredOut: summaries.Sum(s => s.FilteredOut));
     }
 
     public async Task<MultiSourceCrawlReport> CrawlForTrainingAsync(
@@ -237,7 +241,7 @@ public sealed class MultiSourcePlaywrightCrawler(
         var provinceName = district?.MaTinhNavigation?.TenTinh;
         if (string.IsNullOrWhiteSpace(provinceName))
             provinceName = "Nghệ An";
-        provinceName = StripProvincePrefix(provinceName);
+        provinceName = StripProvincePrefix(provinceName) ?? "Nghệ An";
 
         var areaName = district?.TenQuanHuyen ?? ward?.TenPhuongXa;
         var typeName = prop?.MaLoaiBdsNavigation?.TenLoaiBds;
@@ -292,17 +296,23 @@ public sealed class MultiSourcePlaywrightCrawler(
         var discovered = 0;
         var inserted = 0;
         var duplicate = 0;
+        var filteredOut = 0;
         var autoApproved = 0;
         var matched = 0;
 
         try
         {
+            var effectiveMax = request.TrainingOnly
+                ? Math.Clamp(request.MaxItemsPerSource, 1, 250)
+                : Math.Clamp(request.MaxItemsPerSource <= 0 ? 15 : request.MaxItemsPerSource, 1, 100);
+            var boundedRequest = request with { MaxItemsPerSource = effectiveMax };
+
             var (status, stopReason, candidates) = def.Key switch
             {
-                "nhatot" => await CrawlNhaTotAsync(playwright, request, headless, ct),
-                "batdongsan" => await CrawlBatdongsanAsync(playwright, request, headless, ct),
-                "tiktok" => await CrawlTikTokAsync(playwright, request, headless, ct),
-                "facebook" => await CrawlFacebookAsync(playwright, request, headless, ct),
+                "nhatot" => await CrawlNhaTotAsync(playwright, boundedRequest, headless, ct),
+                "batdongsan" => await CrawlBatdongsanAsync(playwright, boundedRequest, headless, ct),
+                "tiktok" => await CrawlTikTokAsync(playwright, boundedRequest, headless, ct),
+                "facebook" => await CrawlFacebookAsync(playwright, boundedRequest, headless, ct),
                 _ => ("FAILED", "Nguồn không được hỗ trợ.", new List<CrawledItemCandidate>())
             };
 
@@ -312,26 +322,41 @@ public sealed class MultiSourcePlaywrightCrawler(
             var batchCanonicalHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var batchExtIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var item in candidates.Take(Math.Max(request.MaxItemsPerSource * 3, 150)))
+            foreach (var item in candidates.Take(Math.Max(effectiveMax * 3, 250)))
             {
                 if (ct.IsCancellationRequested) break;
-                if (inserted >= request.MaxItemsPerSource) break;
+                if (inserted >= effectiveMax) break;
                 var canonicalUrl = CrawlImportService.CanonicalUrl(item.Url);
                 if (string.IsNullOrWhiteSpace(canonicalUrl) || string.IsNullOrWhiteSpace(item.Content))
+                {
+                    filteredOut++;
                     continue;
+                }
                 if (!IsRelevantRealEstateCandidate(item, request.Province))
+                {
+                    filteredOut++;
                     continue;
+                }
                 if (request.DemandOnly && !IsLikelyBuyerDemandCandidate(item))
+                {
+                    filteredOut++;
                     continue;
+                }
 
                 var cls = nlpModel.Predict(item.Title, item.Content);
                 if (def.Key is "facebook" or "tiktok")
                 {
                     var noiseThreshold = request.DemandOnly ? 0.55 : 0.65;
                     if (cls.Label == PostIntentLabel.Noise && cls.NoiseProb >= noiseThreshold)
+                    {
+                        filteredOut++;
                         continue;
+                    }
                     if (request.DemandOnly && cls.Label == PostIntentLabel.Offer && cls.OfferProb >= 0.78)
+                    {
+                        filteredOut++;
                         continue;
+                    }
                 }
 
                 var canonicalHash = Sha256Hex(canonicalUrl);
@@ -506,7 +531,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                 : null;
             await db.SaveChangesAsync(ct);
 
-            return new SourceCrawlSummary(def.Key, def.Name, status, discovered, inserted, duplicate, autoApproved, matched, stopReason);
+            return new SourceCrawlSummary(def.Key, def.Name, status, discovered, inserted, duplicate, autoApproved, matched, stopReason, filteredOut);
         }
         catch (Exception ex)
         {
@@ -521,7 +546,7 @@ public sealed class MultiSourcePlaywrightCrawler(
             run.CompletedAtUtc = DateTime.UtcNow;
             source.LastError = Truncate(ex.Message, 1000);
             await db.SaveChangesAsync(CancellationToken.None);
-            return new SourceCrawlSummary(def.Key, def.Name, "FAILED", discovered, inserted, duplicate, autoApproved, matched, ex.Message);
+            return new SourceCrawlSummary(def.Key, def.Name, "FAILED", discovered, inserted, duplicate, autoApproved, matched, ex.Message, filteredOut);
         }
     }
 
@@ -984,37 +1009,54 @@ public sealed class MultiSourcePlaywrightCrawler(
             };
 
             var targetUrls = new List<string>();
-            var groupUrls = await GetFacebookGroupUrlsAsync(ct);
+            var customUrls = (request.CustomFacebookUrls ?? Array.Empty<string>())
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u.Trim())
+                .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Host.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(8)
+                .ToList();
+
+            var groupUrls = customUrls.Count > 0 ? customUrls : await GetFacebookGroupUrlsAsync(ct);
             var broadKeyword = BuildBroadKeyword(request);
             if (groupUrls.Count > 0)
             {
-                foreach (var gUrl in groupUrls.Take(5))
+                foreach (var gUrl in groupUrls.Take(8))
                 {
                     var trimmedGroup = gUrl.TrimEnd('/');
-                    targetUrls.Add(string.IsNullOrWhiteSpace(request.Keyword)
-                        ? trimmedGroup
-                        : $"{trimmedGroup}/search/?q={Uri.EscapeDataString(request.Keyword)}");
+                    if (trimmedGroup.Contains("/groups/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(request.Keyword))
+                    {
+                        targetUrls.Add($"{trimmedGroup}/search/?q={Uri.EscapeDataString(request.Keyword)}&filters={FacebookRecentPostsFilter}");
+                    }
+                    else
+                    {
+                        targetUrls.Add(trimmedGroup);
+                    }
                 }
             }
             else
             {
-                targetUrls.Add($"https://www.facebook.com/search/top?q={Uri.EscapeDataString(request.Keyword)}");
+                targetUrls.Add($"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(request.Keyword)}&filters={FacebookRecentPostsFilter}");
                 if (!string.Equals(broadKeyword, request.Keyword, StringComparison.OrdinalIgnoreCase))
                 {
-                    targetUrls.Add($"https://www.facebook.com/search/top?q={Uri.EscapeDataString(broadKeyword)}");
+                    targetUrls.Add($"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(broadKeyword)}&filters={FacebookRecentPostsFilter}");
                 }
-                targetUrls.Add($"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(broadKeyword)}");
+                targetUrls.Add($"https://www.facebook.com/search/top?q={Uri.EscapeDataString(request.Keyword)}");
             }
 
-            foreach (var targetUrl in targetUrls)
+            var maxScrolls = Math.Clamp((request.MaxItemsPerSource / 4) + 4, 6, 26);
+            var domLimit = Math.Max(30, request.MaxItemsPerSource * 2);
+
+            for (var urlIdx = 0; urlIdx < targetUrls.Count; urlIdx++)
             {
+                var targetUrl = targetUrls[urlIdx];
                 if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
                     break;
-                if (groupUrls.Count == 0 && targetUrls.IndexOf(targetUrl) > 0 && items.Count >= 5)
+                if (groupUrls.Count == 0 && urlIdx == targetUrls.Count - 1 && items.Count >= Math.Min(request.MaxItemsPerSource, 10))
                     break;
 
                 await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45_000 });
-                await page.WaitForTimeoutAsync(2500);
+                await page.WaitForTimeoutAsync(Random.Shared.Next(2000, 3200));
 
                 var html = await page.ContentAsync();
                 var title = await page.TitleAsync();
@@ -1022,16 +1064,29 @@ public sealed class MultiSourcePlaywrightCrawler(
                 if (blockReason != null)
                     return (blockReason.Value.Status, blockReason.Value.Message, items);
 
-                var scrollCount = groupUrls.Count > 0 ? 3 : 4;
-                for (var i = 0; i < scrollCount && items.Count < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
+                await TryEnableFacebookRecentPostsToggleAsync(page, ct);
+
+                var staleScrolls = 0;
+                for (var i = 0; i < maxScrolls && items.Count < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
                 {
-                    await page.EvaluateAsync("window.scrollBy(0, 1000)");
-                    await page.WaitForTimeoutAsync(1600);
+                    var beforeCount = items.Count;
+                    await page.EvaluateAsync("window.scrollBy(0, 1200)");
+                    await page.WaitForTimeoutAsync(Random.Shared.Next(1400, 2900));
+                    if (items.Count == beforeCount)
+                    {
+                        staleScrolls++;
+                        if (staleScrolls >= 4 && i >= 5)
+                            break;
+                    }
+                    else
+                    {
+                        staleScrolls = 0;
+                    }
                 }
 
                 if (items.Count < request.MaxItemsPerSource)
                 {
-                    var domRows = await page.EvaluateAsync<JsonElement>(@"() => {
+                    var domRows = await page.EvaluateAsync<JsonElement>(@"(limit) => {
                         const out = [];
                         const seen = new Set();
                         const articles = Array.from(document.querySelectorAll('div[role=""article""]'));
@@ -1056,10 +1111,10 @@ public sealed class MultiSourcePlaywrightCrawler(
                             if (text.length < 15) text = (art.innerText || '').trim();
                             if (text.length < 20) continue;
                             out.push({ href: cleanHref, text: text.slice(0, 4000) });
-                            if (out.length >= 25) break;
+                            if (out.length >= limit) break;
                         }
                         return out;
-                    }");
+                    }", domLimit);
 
                     foreach (var row in domRows.EnumerateArray())
                     {
@@ -1089,6 +1144,42 @@ public sealed class MultiSourcePlaywrightCrawler(
         }
 
         return ("COMPLETED", items.Count == 0 ? "Không tìm thấy bài Facebook phù hợp cho từ khóa." : null, items);
+    }
+
+    private static async Task TryEnableFacebookRecentPostsToggleAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        try
+        {
+            var clicked = await page.EvaluateAsync<bool>(@"() => {
+                const pattern = /recent\s*posts|bài\s*viết\s*gần\s*đây|mới\s*nhất/i;
+                const switches = Array.from(document.querySelectorAll('[role=""switch""], input[role=""switch""], input[type=""checkbox""]'));
+                for (const sw of switches) {
+                    const aria = (sw.getAttribute('aria-label') || '') + ' ' + (sw.closest('[role=""listitem""], label, div')?.innerText || '');
+                    if (!pattern.test(aria)) continue;
+                    const checked = sw.getAttribute('aria-checked') === 'true' || sw.checked === true;
+                    if (!checked) {
+                        sw.click();
+                        return true;
+                    }
+                    return false;
+                }
+                return false;
+            }");
+
+            if (clicked)
+            {
+                await page.WaitForTimeoutAsync(2500);
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu trang hiện tại không có bộ lọc Recent posts
+        }
     }
 
     private async Task LoadOptionalFacebookCookiesAsync(IBrowserContext context)

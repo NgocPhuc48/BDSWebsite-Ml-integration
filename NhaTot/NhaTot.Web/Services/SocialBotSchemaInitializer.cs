@@ -634,15 +634,195 @@ public static class SocialBotSchemaInitializer
             await ExecuteAsync("UPDATE DuLieuThuThap SET GiaMinVND = NULL, GiaMaxVND = NULL WHERE ISNULL(TrangThaiXuLy, '') <> 'APPROVED' AND GiaRaoVND IS NOT NULL AND LTRIM(RTRIM(GiaRaoVND)) <> '' AND GiaMinVND IS NOT NULL");
 
             await ExecuteAsync(@"
+                IF OBJECT_ID('dbo.SaleWatchChannel', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.SaleWatchChannel (
+                        Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        OwnerUserId bigint NOT NULL,
+                        ChannelName nvarchar(200) NOT NULL,
+                        Platform varchar(30) NOT NULL DEFAULT 'FACEBOOK',
+                        ChannelUrl nvarchar(1000) NOT NULL,
+                        WatchMode varchar(20) NOT NULL DEFAULT 'BOTH',
+                        Keywords nvarchar(500) NULL,
+                        IntervalMinutes int NOT NULL DEFAULT 60,
+                        MaxPostsPerScan int NOT NULL DEFAULT 10,
+                        IsActive bit NOT NULL DEFAULT 1,
+                        NotifyByEmail bit NOT NULL DEFAULT 1,
+                        LastScanAtUtc datetime2 NULL,
+                        NextScanAtUtc datetime2 NULL,
+                        LastStatus varchar(40) NULL,
+                        LastSummary nvarchar(500) NULL,
+                        CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                        CONSTRAINT FK_SaleWatchChannel_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                    );
+                    CREATE INDEX IX_SaleWatchChannel_Owner_Active ON dbo.SaleWatchChannel(OwnerUserId, IsActive);
+                END");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID('dbo.SocialCommentLead', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.SocialCommentLead (
+                        Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        ChannelId bigint NULL,
+                        OwnerUserId bigint NOT NULL,
+                        SourcePlatform varchar(30) NOT NULL DEFAULT 'FACEBOOK',
+                        CaptureMethod varchar(30) NOT NULL DEFAULT 'PLAYWRIGHT',
+                        PostUrl nvarchar(1000) NOT NULL,
+                        PostTitle nvarchar(500) NULL,
+                        CommenterName nvarchar(200) NOT NULL,
+                        CommenterUid varchar(120) NULL,
+                        CommenterProfileUrl nvarchar(1000) NULL,
+                        CommentText nvarchar(2000) NOT NULL,
+                        PhoneNumber varchar(30) NULL,
+                        IntentScore decimal(5, 2) NOT NULL DEFAULT 0,
+                        IntentReasons nvarchar(300) NULL,
+                        DedupeHash varchar(64) NOT NULL,
+                        Status varchar(20) NOT NULL DEFAULT 'NEW',
+                        Notes nvarchar(500) NULL,
+                        NotifiedAtUtc datetime2 NULL,
+                        CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                        CONSTRAINT FK_SocialCommentLead_SaleWatchChannel FOREIGN KEY (ChannelId) REFERENCES dbo.SaleWatchChannel(Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_SocialCommentLead_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                    );
+                    CREATE UNIQUE INDEX UX_SocialCommentLead_Owner_DedupeHash ON dbo.SocialCommentLead(OwnerUserId, DedupeHash);
+                    CREATE INDEX IX_SocialCommentLead_Owner_Created ON dbo.SocialCommentLead(OwnerUserId, CreatedAtUtc);
+                END");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID('dbo.SaleRadarScanLog', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.SaleRadarScanLog (
+                        Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        OwnerUserId bigint NOT NULL,
+                        ChannelId bigint NULL,
+                        TriggerType varchar(30) NOT NULL DEFAULT 'MANUAL',
+                        Status varchar(30) NOT NULL DEFAULT 'COMPLETED',
+                        PostsScanned int NOT NULL DEFAULT 0,
+                        CommentsDiscovered int NOT NULL DEFAULT 0,
+                        LeadsInserted int NOT NULL DEFAULT 0,
+                        DuplicateCount int NOT NULL DEFAULT 0,
+                        FilteredOutCount int NOT NULL DEFAULT 0,
+                        Summary nvarchar(500) NULL,
+                        CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                        CONSTRAINT FK_SaleRadarScanLog_SaleWatchChannel FOREIGN KEY (ChannelId) REFERENCES dbo.SaleWatchChannel(Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_SaleRadarScanLog_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                    );
+                    CREATE INDEX IX_SaleRadarScanLog_Owner_Created ON dbo.SaleRadarScanLog(OwnerUserId, CreatedAtUtc);
+                END");
+
+            await ExecuteAsync(@"
+                IF OBJECT_ID('dbo.UserExtensionApiKey', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.UserExtensionApiKey (
+                        Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        UserId bigint NOT NULL,
+                        KeyHash varchar(64) NOT NULL,
+                        KeyPrefix varchar(20) NOT NULL,
+                        KeyCiphertext nvarchar(500) NOT NULL,
+                        CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                        LastUsedAtUtc datetime2 NULL,
+                        CONSTRAINT FK_UserExtensionApiKey_NguoiDung FOREIGN KEY (UserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                    );
+                    CREATE UNIQUE INDEX UX_UserExtensionApiKey_UserId ON dbo.UserExtensionApiKey(UserId);
+                    CREATE UNIQUE INDEX UX_UserExtensionApiKey_KeyHash ON dbo.UserExtensionApiKey(KeyHash);
+                END");
+
+            await ExecuteAsync(@"
                 IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '007-crawl-notify')
                     INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
+            await ExecuteAsync(@"
+                IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '008-sale-radar-dual-quota')
+                    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('008-sale-radar-dual-quota')");
         }
         else
         {
             await ExecuteAsync("UPDATE DuLieuThuThap SET GiaRaoVND = CAST(GiaMinVND AS CHAR(200)), GiaMinVND = NULL, GiaMaxVND = NULL WHERE COALESCE(TrangThaiXuLy, '') <> 'APPROVED' AND GiaMinVND IS NOT NULL AND GiaMaxVND IS NOT NULL AND GiaMinVND = GiaMaxVND");
             await ExecuteAsync("UPDATE DuLieuThuThap SET GiaMinVND = NULL, GiaMaxVND = NULL WHERE COALESCE(TrangThaiXuLy, '') <> 'APPROVED' AND GiaRaoVND IS NOT NULL AND TRIM(GiaRaoVND) <> '' AND GiaMinVND IS NOT NULL");
 
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS SaleWatchChannel (
+                    Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    OwnerUserId BIGINT NOT NULL,
+                    ChannelName VARCHAR(200) NOT NULL,
+                    Platform VARCHAR(30) NOT NULL DEFAULT 'FACEBOOK',
+                    ChannelUrl VARCHAR(1000) NOT NULL,
+                    WatchMode VARCHAR(20) NOT NULL DEFAULT 'BOTH',
+                    Keywords VARCHAR(500) NULL,
+                    IntervalMinutes INT NOT NULL DEFAULT 60,
+                    MaxPostsPerScan INT NOT NULL DEFAULT 10,
+                    IsActive BOOLEAN NOT NULL DEFAULT TRUE,
+                    NotifyByEmail BOOLEAN NOT NULL DEFAULT TRUE,
+                    LastScanAtUtc DATETIME NULL,
+                    NextScanAtUtc DATETIME NULL,
+                    LastStatus VARCHAR(40) NULL,
+                    LastSummary VARCHAR(500) NULL,
+                    CreatedAtUtc DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    INDEX IX_SaleWatchChannel_Owner_Active (OwnerUserId, IsActive),
+                    CONSTRAINT FK_SaleWatchChannel_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES NguoiDung(MaNguoiDung)
+                )");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS SocialCommentLead (
+                    Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    ChannelId BIGINT NULL,
+                    OwnerUserId BIGINT NOT NULL,
+                    SourcePlatform VARCHAR(30) NOT NULL DEFAULT 'FACEBOOK',
+                    CaptureMethod VARCHAR(30) NOT NULL DEFAULT 'PLAYWRIGHT',
+                    PostUrl VARCHAR(1000) NOT NULL,
+                    PostTitle VARCHAR(500) NULL,
+                    CommenterName VARCHAR(200) NOT NULL,
+                    CommenterUid VARCHAR(120) NULL,
+                    CommenterProfileUrl VARCHAR(1000) NULL,
+                    CommentText VARCHAR(2000) NOT NULL,
+                    PhoneNumber VARCHAR(30) NULL,
+                    IntentScore DECIMAL(5, 2) NOT NULL DEFAULT 0,
+                    IntentReasons VARCHAR(300) NULL,
+                    DedupeHash VARCHAR(64) NOT NULL,
+                    Status VARCHAR(20) NOT NULL DEFAULT 'NEW',
+                    Notes VARCHAR(500) NULL,
+                    NotifiedAtUtc DATETIME NULL,
+                    CreatedAtUtc DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE INDEX UX_SocialCommentLead_Owner_DedupeHash (OwnerUserId, DedupeHash),
+                    INDEX IX_SocialCommentLead_Owner_Created (OwnerUserId, CreatedAtUtc),
+                    CONSTRAINT FK_SocialCommentLead_SaleWatchChannel FOREIGN KEY (ChannelId) REFERENCES SaleWatchChannel(Id) ON DELETE SET NULL,
+                    CONSTRAINT FK_SocialCommentLead_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES NguoiDung(MaNguoiDung)
+                )");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS SaleRadarScanLog (
+                    Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    OwnerUserId BIGINT NOT NULL,
+                    ChannelId BIGINT NULL,
+                    TriggerType VARCHAR(30) NOT NULL DEFAULT 'MANUAL',
+                    Status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+                    PostsScanned INT NOT NULL DEFAULT 0,
+                    CommentsDiscovered INT NOT NULL DEFAULT 0,
+                    LeadsInserted INT NOT NULL DEFAULT 0,
+                    DuplicateCount INT NOT NULL DEFAULT 0,
+                    FilteredOutCount INT NOT NULL DEFAULT 0,
+                    Summary VARCHAR(500) NULL,
+                    CreatedAtUtc DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    INDEX IX_SaleRadarScanLog_Owner_Created (OwnerUserId, CreatedAtUtc),
+                    CONSTRAINT FK_SaleRadarScanLog_SaleWatchChannel FOREIGN KEY (ChannelId) REFERENCES SaleWatchChannel(Id) ON DELETE SET NULL,
+                    CONSTRAINT FK_SaleRadarScanLog_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES NguoiDung(MaNguoiDung)
+                )");
+
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS UserExtensionApiKey (
+                    Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    UserId BIGINT NOT NULL,
+                    KeyHash VARCHAR(64) NOT NULL,
+                    KeyPrefix VARCHAR(20) NOT NULL,
+                    KeyCiphertext VARCHAR(500) NOT NULL,
+                    CreatedAtUtc DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    LastUsedAtUtc DATETIME NULL,
+                    UNIQUE INDEX UX_UserExtensionApiKey_UserId (UserId),
+                    UNIQUE INDEX UX_UserExtensionApiKey_KeyHash (KeyHash),
+                    CONSTRAINT FK_UserExtensionApiKey_NguoiDung FOREIGN KEY (UserId) REFERENCES NguoiDung(MaNguoiDung)
+                )");
+
             await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
+            await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('008-sale-radar-dual-quota')");
         }
 
         await transaction.CommitAsync();

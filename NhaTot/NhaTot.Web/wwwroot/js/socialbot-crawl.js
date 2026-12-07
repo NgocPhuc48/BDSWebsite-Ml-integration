@@ -73,6 +73,16 @@
         refreshBtn.addEventListener('click', refreshRuns);
     }
 
+    const fbCheck = el('msSrcFacebook');
+    const fbCustomBox = el('msCustomFbBox');
+    if (fbCheck && fbCustomBox) {
+        const syncFbBox = () => {
+            fbCustomBox.style.display = fbCheck.checked ? '' : 'none';
+        };
+        fbCheck.addEventListener('change', syncFbBox);
+        syncFbBox();
+    }
+
     const msBtn = el('btnRunMultiSource');
     if (msBtn) {
         msBtn.addEventListener('click', async () => {
@@ -82,8 +92,9 @@
                 if (msStatus) msStatus.textContent = 'Vui lòng chọn ít nhất 1 nguồn.';
                 return;
             }
+            const maxItems = Number(el('msMaxItems')?.value || 20);
             msBtn.disabled = true;
-            if (msStatus) msStatus.textContent = 'Đang chạy Playwright trên các nguồn đã chọn...';
+            if (msStatus) msStatus.textContent = `Đang chạy Playwright trên ${selectedSources.join(', ')} (tối đa ${maxItems} bài/nguồn)...`;
             try {
                 const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
                 const response = await fetch('/Admin/SocialBot/RunMultiSource', {
@@ -97,16 +108,17 @@
                         province: el('msProvince')?.value || 'Nghệ An',
                         transactionType: el('msTx')?.value || 'BAN',
                         sources: selectedSources,
-                        maxItemsPerSource: 15,
-                        autoApproveClean: !!el('msAutoApprove')?.checked
+                        maxItemsPerSource: maxItems,
+                        autoApproveClean: !!el('msAutoApprove')?.checked,
+                        customFacebookUrls: el('msCustomFbUrls')?.value || ''
                     })
                 });
                 const report = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(report.message || 'Không chạy được quét đa nguồn.');
                 const summary = (report.sources || [])
-                    .map(s => `${s.sourceKey}: ${s.status} (mới ${s.inserted}, duyệt ${s.autoApproved}, ghép ${s.matched}${s.message ? ' — ' + s.message : ''})`)
+                    .map(s => `${s.sourceKey}: ${s.status} — Phát hiện ${s.discovered} = Mới ${s.inserted} + Trùng ${s.duplicate} + Lọc nhiễu ${s.filteredOut ?? 0} (Duyệt ${s.autoApproved}, Khớp ${s.matched}${s.message ? ' — ' + s.message : ''})`)
                     .join(' | ');
-                if (msStatus) msStatus.textContent = summary || `Tổng mới: ${report.totalInserted || 0}, tự duyệt: ${report.totalAutoApproved || 0}.`;
+                if (msStatus) msStatus.textContent = summary || `Tổng mới: ${report.totalInserted || 0}, lọc nhiễu: ${report.totalFilteredOut || 0}, tự duyệt: ${report.totalAutoApproved || 0}.`;
                 await refreshRuns();
             } catch (err) {
                 if (msStatus) msStatus.textContent = err.message || 'Lỗi khi chạy quét đa nguồn.';

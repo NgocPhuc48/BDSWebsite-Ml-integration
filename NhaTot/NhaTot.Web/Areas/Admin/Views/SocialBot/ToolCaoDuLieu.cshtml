@@ -41,19 +41,26 @@
                 </button>
                 <p id="crawlConnectionStatus" class="small text-muted mt-3 mb-0">Sẵn sàng thu thập dữ liệu từ các nguồn công khai.</p>
                 <hr class="my-3" />
-                <h6 class="fw-bold mb-2"><i class="bi bi-globe2 me-1 text-success"></i>Quét đa nguồn Playwright (4 nền tảng)</h6>
+                <h6 class="fw-bold mb-2"><i class="bi bi-globe2 me-1 text-success"></i>Quét đa nguồn Playwright (tùy chọn nguồn)</h6>
                 <input id="msKeyword" type="text" class="form-control form-control-sm mb-2" value="mua bán nhà đất" placeholder="Từ khóa (VD: bán đất TP Vinh)" />
                 <div class="row g-2 mb-2">
-                    <div class="col-6">
+                    <div class="col-4">
                         <select id="msProvince" class="form-select form-select-sm">
                             <option value="Nghệ An" selected>Nghệ An</option>
                             <option value="Hà Tĩnh">Hà Tĩnh</option>
                         </select>
                     </div>
-                    <div class="col-6">
+                    <div class="col-4">
                         <select id="msTx" class="form-select form-select-sm">
                             <option value="BAN" selected>Mua / Bán</option>
                             <option value="CHO_THUE">Cho thuê</option>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <select id="msMaxItems" class="form-select form-select-sm" title="Số bài mục tiêu mỗi nguồn">
+                            <option value="20" selected>20 bài/nguồn</option>
+                            <option value="50">50 bài/nguồn</option>
+                            <option value="100">100 bài/nguồn</option>
                         </select>
                     </div>
                 </div>
@@ -61,14 +68,17 @@
                     <label class="form-check-label"><input type="checkbox" class="form-check-input ms-src" value="nhatot" checked /> NhaTot</label>
                     <label class="form-check-label"><input type="checkbox" class="form-check-input ms-src" value="batdongsan" checked /> Batdongsan</label>
                     <label class="form-check-label"><input type="checkbox" class="form-check-input ms-src" value="tiktok" checked /> TikTok</label>
-                    <label class="form-check-label"><input type="checkbox" class="form-check-input ms-src" value="facebook" checked /> Facebook</label>
+                    <label class="form-check-label"><input id="msSrcFacebook" type="checkbox" class="form-check-input ms-src" value="facebook" checked /> Facebook</label>
+                </div>
+                <div id="msCustomFbBox" class="mb-2">
+                    <textarea id="msCustomFbUrls" class="form-control form-control-sm" rows="2" placeholder="Link Fanpage / Group Facebook cụ thể (tùy chọn, mỗi dòng 1 link — để trống sẽ dùng Whitelist hoặc tìm Recent posts)"></textarea>
                 </div>
                 <div class="form-check form-switch small mb-2">
                     <input id="msAutoApprove" class="form-check-input" type="checkbox" checked />
                     <label class="form-check-label" for="msAutoApprove">Tự duyệt bài sạch &amp; đẩy lên ghép ngay</label>
                 </div>
-                <button id="btnRunMultiSource" type="button" class="btn btn-success btn-sm w-100">
-                    <i class="bi bi-rocket-takeoff me-1"></i>Quét 4 nguồn (Playwright)
+                <button id="btnRunMultiSource" type="button" class="btn btn-success btn-sm w-100 rounded-pill fw-semibold">
+                    <i class="bi bi-rocket-takeoff me-1"></i>Chạy quét theo nguồn đã chọn
                 </button>
                 <div id="msStatus" class="small text-muted mt-2 mb-0"></div>
 

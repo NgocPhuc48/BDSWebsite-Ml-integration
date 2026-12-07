@@ -125,8 +125,9 @@ public partial class SocialBotController
         string? Province,
         string? TransactionType,
         string[]? Sources,
-        int MaxItemsPerSource = 15,
-        bool AutoApproveClean = true);
+        int MaxItemsPerSource = 20,
+        bool AutoApproveClean = true,
+        string? CustomFacebookUrls = null);
 
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> RunMultiSource(
@@ -137,7 +138,12 @@ public partial class SocialBotController
         var keyword = string.IsNullOrWhiteSpace(input.Keyword) ? "mua bán bất động sản" : input.Keyword.Trim();
         var province = string.Equals(input.Province?.Trim(), "Hà Tĩnh", StringComparison.OrdinalIgnoreCase) ? "Hà Tĩnh" : "Nghệ An";
         var tx = string.Equals(input.TransactionType?.Trim(), "CHO_THUE", StringComparison.OrdinalIgnoreCase) ? "CHO_THUE" : "BAN";
-        var max = Math.Clamp(input.MaxItemsPerSource <= 0 ? 15 : input.MaxItemsPerSource, 1, 40);
+        var max = Math.Clamp(input.MaxItemsPerSource <= 0 ? 20 : input.MaxItemsPerSource, 1, 100);
+        var customFbUrls = (input.CustomFacebookUrls ?? string.Empty)
+            .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Host.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
         var report = await multiCrawler.RunAsync(new MultiSourceCrawlRequest(
             Keyword: keyword,
@@ -146,7 +152,8 @@ public partial class SocialBotController
             PropertyTypeId: null,
             Sources: input.Sources,
             MaxItemsPerSource: max,
-            AutoApproveClean: input.AutoApproveClean), ct);
+            AutoApproveClean: input.AutoApproveClean,
+            CustomFacebookUrls: customFbUrls.Length > 0 ? customFbUrls : null), ct);
 
         return Json(report);
     }

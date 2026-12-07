@@ -1,0 +1,391 @@
+@model NhaTot.Web.Models.SaleRadarIndexViewModel
+@using NhaTot.Web.Services
+@{
+    ViewData["Title"] = "Săn Khách Đối Thủ - Quét Comment & Lập lịch tự động";
+    var plan = Model.PlanStatus;
+    var scanPct = plan.RadarScansLimitPerMonth > 0
+        ? Math.Min(100, (int)Math.Round(plan.RadarScansUsedThisMonth * 100.0 / plan.RadarScansLimitPerMonth))
+        : 0;
+    var leadPct = plan.RadarLeadsLimitPerMonth > 0
+        ? Math.Min(100, (int)Math.Round(plan.RadarLeadsUsedThisMonth * 100.0 / plan.RadarLeadsLimitPerMonth))
+        : 0;
+
+    string StatusBadge(string? s) => (s ?? "NEW").ToUpperInvariant() switch
+    {
+        "CONTACTED" => "bg-success-subtle text-success border border-success-subtle",
+        "IGNORED" => "bg-secondary-subtle text-secondary border border-secondary-subtle",
+        _ => "bg-primary-subtle text-primary border border-primary-subtle"
+    };
+
+    string IntervalLabel(int mins) => mins switch
+    {
+        30 => "Mỗi 30 phút",
+        60 => "Mỗi 1 giờ",
+        180 => "Mỗi 3 giờ",
+        _ => "Thủ công"
+    };
+}
+
+<style>
+    .radar-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+    .radar-hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1e40af 70%, #0284c7 100%);
+        color: #ffffff;
+        border-radius: 18px;
+    }
+</style>
+
+<div class="container py-4">
+    <!-- Hero Bar -->
+    <div class="radar-hero p-4 p-md-5 mb-4 shadow-sm">
+        <div class="row align-items-center g-3">
+            <div class="col-lg-8">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="badge bg-white bg-opacity-20 text-white border border-white border-opacity-25 rounded-pill px-3 py-1">
+                        <i class="bi bi-radar me-1"></i>Săn Khách Đối Thủ
+                    </span>
+                    <span class="badge @(plan.IsPro ? "bg-warning text-dark" : "bg-light text-dark") rounded-pill px-3 py-1">
+                        Gói @plan.PlanCode
+                    </span>
+                </div>
+                <h2 class="fw-bold mb-2">Quét bình luận khách tiềm năng trên Fanpage &amp; Nhóm đối thủ</h2>
+                <p class="mb-0 text-white-50">
+                    Thêm link Fanpage / Group cần theo dõi, đặt lịch tự động (30 phút / 1 giờ / 3 giờ) hoặc dùng Chrome Extension quét trực tiếp trên trình duyệt thật để giảm rủi ro khóa nick.
+                </p>
+            </div>
+            <div class="col-lg-4">
+                <div class="bg-white bg-opacity-10 border border-white border-opacity-20 rounded-4 p-3">
+                    <div class="d-flex justify-content-between small mb-1">
+                        <span>Lượt quét tháng này</span>
+                        <strong>@plan.RadarScansUsedThisMonth / @plan.RadarScansLimitPerMonth</strong>
+                    </div>
+                    <div class="progress mb-3" style="height: 7px;">
+                        <div class="progress-bar @(scanPct >= 90 ? "bg-danger" : "bg-info")" style="width:@scanPct%"></div>
+                    </div>
+                    <div class="d-flex justify-content-between small mb-1">
+                        <span>Hồ sơ khách tháng này</span>
+                        <strong>@plan.RadarLeadsUsedThisMonth / @plan.RadarLeadsLimitPerMonth.ToString("N0")</strong>
+                    </div>
+                    <div class="progress mb-2" style="height: 7px;">
+                        <div class="progress-bar @(leadPct >= 90 ? "bg-danger" : "bg-warning")" style="width:@leadPct%"></div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center small text-white-50 pt-1">
+                        <span>Kênh đang bật: <strong class="text-white">@plan.ActiveWatchChannelsCount / @plan.MaxWatchChannels</strong></span>
+                        @if (!plan.IsPro)
+                        {
+                            <a href="/GoiDichVu" class="btn btn-sm btn-warning rounded-pill fw-semibold px-3">Nâng cấp Pro</a>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+    @if (plan.RadarQuotaReached && !User.IsInRole("Admin"))
+    {
+        <div class="alert alert-warning rounded-3 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span><i class="bi bi-shield-exclamation me-2"></i>@plan.RadarQuotaMessage</span>
+            <a href="/GoiDichVu" class="btn btn-sm btn-primary rounded-pill px-3 fw-semibold">Nâng cấp Gói Pro (100 lượt / 1.000 khách)</a>
+        </div>
+    }
+
+    <div class="row g-4 mb-4">
+        <!-- Left: Add channel + Chrome Extension -->
+        <div class="col-lg-5 d-flex flex-column gap-4">
+            <div class="radar-card p-4">
+                <h5 class="fw-bold mb-1"><i class="bi bi-plus-circle-fill text-primary me-2"></i>Bước 1: Thêm Fanpage / Nhóm theo dõi</h5>
+                <p class="small text-muted mb-3">Hệ thống sẽ vào các bài viết mới nhất và lọc ra comment có nhu cầu mua.</p>
+                <form action="/SaleRadar/AddChannel" method="post" class="row g-3">
+                    @Html.AntiForgeryToken()
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold text-muted">Tên gợi nhớ</label>
+                        <input type="text" name="channelName" class="form-control form-control-sm" placeholder="VD: BĐS Đất Xanh Nghệ An / Nhóm Vinh 66k" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold text-muted">Link Fanpage hoặc Group Facebook</label>
+                        <input type="url" name="channelUrl" class="form-control form-control-sm" required placeholder="https://www.facebook.com/groups/..." />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold text-muted">Lịch quét tự động</label>
+                        <select name="intervalMinutes" class="form-select form-select-sm">
+                            @if (plan.IsPro || User.IsInRole("Admin"))
+                            {
+                                <option value="30">Mỗi 30 phút</option>
+                                <option value="60" selected>Mỗi 1 giờ</option>
+                            }
+                            <option value="180" selected="@(!plan.IsPro && !User.IsInRole("Admin"))">Mỗi 3 giờ</option>
+                            <option value="0">Chỉ quét thủ công</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold text-muted">Số bài mới mỗi lượt</label>
+                        <select name="maxPostsPerScan" class="form-select form-select-sm">
+                            <option value="5">5 bài mới nhất</option>
+                            <option value="10" selected>10 bài mới nhất</option>
+                            <option value="15">15 bài mới nhất</option>
+                            <option value="20">20 bài mới nhất</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <div class="form-check form-switch small">
+                            <input class="form-check-input" type="checkbox" name="notifyByEmail" value="true" id="chkNotify" checked />
+                            <label class="form-check-label" for="chkNotify">Gửi email tổng hợp (Digest) về Gmail khi có khách mới</label>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold w-100">
+                            <i class="bi bi-radar me-1"></i>Lưu &amp; Bật theo dõi kênh
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Chrome Extension Safe Mode -->
+            <div class="radar-card p-4">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-puzzle-fill text-success me-2"></i>Chrome Extension (Chống bay nick)</h6>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Khuyên dùng</span>
+                </div>
+                <p class="small text-muted mb-3">
+                    Quét bài &amp; comment ngay trên tab Chrome thật của bạn rồi đẩy thẳng về bảng bên cạnh, không cần đưa cookie Facebook cho hệ thống.
+                </p>
+                @if (!string.IsNullOrEmpty(Model.ExtensionApiKey))
+                {
+                    <div class="input-group input-group-sm mb-2">
+                        <input id="extApiKeyBox" type="text" class="form-control font-monospace" value="@Model.ExtensionApiKey" readonly />
+                        <button type="button" class="btn btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('extApiKeyBox').value)">Copy Key</button>
+                    </div>
+                }
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <form action="/SaleRadar/RegenerateExtensionKey" method="post" class="d-inline">
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="btn btn-sm btn-outline-dark rounded-pill px-3">
+                            <i class="bi bi-key me-1"></i>@(string.IsNullOrEmpty(Model.ExtensionApiKey) ? "Tạo API Key kết nối" : "Đổi API Key mới")
+                        </button>
+                    </form>
+                    <small class="text-muted">Thư mục cài đặt: <code>NhaTot/ChromeExtension</code></small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Active channels + Recent scans -->
+        <div class="col-lg-7 d-flex flex-column gap-4">
+            <div class="radar-card p-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-broadcast-pin text-primary me-2"></i>Bước 2: Danh sách kênh đang theo dõi (@Model.Channels.Count)</h5>
+                @if (!Model.Channels.Any())
+                {
+                    <div class="text-center py-4 text-muted bg-light rounded-3">
+                        <i class="bi bi-inbox fs-2 d-block mb-2"></i>
+                        Chưa có kênh đối thủ nào. Hãy thêm 1 Fanpage hoặc Group Facebook ở cột bên trái.
+                    </div>
+                }
+                else
+                {
+                    <div class="d-flex flex-column gap-3">
+                        @foreach (var ch in Model.Channels)
+                        {
+                            <div class="border rounded-4 p-3 bg-light bg-opacity-50">
+                                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                                    <div>
+                                        <div class="d-flex flex-wrap align-items-center gap-2">
+                                            <strong class="text-dark">@ch.ChannelName</strong>
+                                            <span class="badge @(ch.IsActive ? "bg-success-subtle text-success" : "bg-secondary-subtle text-secondary") rounded-pill">
+                                                @(ch.IsActive ? "Đang bật" : "Tạm dừng")
+                                            </span>
+                                            <span class="badge bg-info-subtle text-info-emphasis rounded-pill">@IntervalLabel(ch.IntervalMinutes)</span>
+                                        </div>
+                                        <div class="small text-truncate" style="max-width: 440px;">
+                                            <a href="@ch.ChannelUrl" target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none">
+                                                <i class="bi bi-link-45deg me-1"></i>@ch.ChannelUrl
+                                            </a>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(ch.LastSummary))
+                                        {
+                                            <div class="small text-muted mt-1">@ch.LastSummary</div>
+                                        }
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-1">
+                                        <form action="/SaleRadar/ScanChannel/@ch.Id" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3">
+                                                <i class="bi bi-play-fill me-1"></i>Quét ngay
+                                            </button>
+                                        </form>
+                                        <form action="/SaleRadar/ToggleChannel/@ch.Id" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary rounded-pill px-2">
+                                                @(ch.IsActive ? "Tắt" : "Bật")
+                                            </button>
+                                        </form>
+                                        <form action="/SaleRadar/DeleteChannel/@ch.Id" method="post" class="d-inline" onsubmit="return confirm('Xóa kênh này?');">
+                                            @Html.AntiForgeryToken()
+                                            <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (Model.RecentLogs.Any())
+            {
+                <div class="radar-card p-4">
+                    <h6 class="fw-bold mb-3"><i class="bi bi-activity text-primary me-2"></i>Nhật ký quét gần nhất (minh bạch lọc nhiễu)</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0 small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Nguồn</th>
+                                    <th>Bài</th>
+                                    <th>Kết quả (Phát hiện = Mới + Trùng + Lọc nhiễu)</th>
+                                    <th>Thời gian</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var log in Model.RecentLogs)
+                                {
+                                    <tr>
+                                        <td><span class="badge bg-light text-dark border">@log.TriggerType</span></td>
+                                        <td>@log.PostsScanned</td>
+                                        <td>
+                                            <strong>@log.CommentsDiscovered</strong> =
+                                            <span class="text-success fw-semibold">+@log.LeadsInserted mới</span> ·
+                                            <span class="text-muted">@log.DuplicateCount trùng</span> ·
+                                            <span class="text-secondary">@log.FilteredOutCount lọc nhiễu</span>
+                                        </td>
+                                        <td class="text-muted text-nowrap">@log.CreatedAtUtc.AddHours(7).ToString("dd/MM HH:mm")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Step 3: Captured Comment Leads Table -->
+    <div class="radar-card p-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+                <h5 class="fw-bold mb-0"><i class="bi bi-people-fill text-success me-2"></i>Bước 3: Danh sách khách bình luận tiềm năng (@Model.Pagination.TotalItems)</h5>
+                <small class="text-muted">Đã lọc trùng theo tài khoản Facebook + bài đăng và chấm điểm ý định mua.</small>
+            </div>
+            <form action="/SaleRadar" method="get" class="d-flex flex-wrap gap-2 align-items-center">
+                <select name="status" class="form-select form-select-sm" style="width:auto;">
+                    <option value="ALL" selected="@(Model.FilterStatus == "ALL")">Tất cả trạng thái</option>
+                    <option value="NEW" selected="@(Model.FilterStatus == "NEW")">Mới (NEW)</option>
+                    <option value="CONTACTED" selected="@(Model.FilterStatus == "CONTACTED")">Đã liên hệ</option>
+                    <option value="IGNORED" selected="@(Model.FilterStatus == "IGNORED")">Bỏ qua</option>
+                </select>
+                <label class="form-check-label small d-flex align-items-center gap-1">
+                    <input type="checkbox" class="form-check-input" name="onlyWithPhone" value="true" checked="@Model.OnlyWithPhone" />
+                    Chỉ có SĐT
+                </label>
+                <button type="submit" class="btn btn-sm btn-dark rounded-pill px-3">Lọc</button>
+            </form>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Khách hàng &amp; Điểm</th>
+                        <th>Bình luận &amp; SĐT</th>
+                        <th>Bài đăng gốc</th>
+                        <th>Trạng thái</th>
+                        <th class="text-end">Chăm sóc</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (!Model.Leads.Any())
+                    {
+                        <tr>
+                            <td colspan="5" class="text-center py-5 text-muted">
+                                <i class="bi bi-chat-square-dots fs-2 d-block mb-2"></i>
+                                Chưa có khách hàng nào khớp bộ lọc. Hãy bấm <strong>Quét ngay</strong> ở kênh đối thủ hoặc dùng <strong>Chrome Extension</strong>.
+                            </td>
+                        </tr>
+                    }
+                    else
+                    {
+                        foreach (var lead in Model.Leads)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="fw-bold text-dark">@lead.CommenterName</div>
+                                    <div class="d-flex flex-wrap gap-1 mt-1">
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">@lead.IntentScore.ToString("0")% tiềm năng</span>
+                                        <span class="badge bg-light text-secondary border">@lead.CaptureMethod</span>
+                                    </div>
+                                </td>
+                                <td style="max-width:340px;">
+                                    <div class="text-dark">@lead.CommentText</div>
+                                    @if (!string.IsNullOrWhiteSpace(lead.PhoneNumber))
+                                    {
+                                        <span class="badge bg-warning-subtle text-dark border mt-1"><i class="bi bi-telephone-fill me-1 text-danger"></i>@lead.PhoneNumber</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(lead.IntentReasons))
+                                    {
+                                        <div class="small text-muted mt-1">@lead.IntentReasons</div>
+                                    }
+                                </td>
+                                <td style="max-width:240px;">
+                                    <div class="small text-truncate fw-semibold">@(lead.PostTitle ?? "Bài viết Facebook")</div>
+                                    <a href="@lead.PostUrl" target="_blank" rel="noopener noreferrer" class="small text-primary text-decoration-none">
+                                        <i class="bi bi-box-arrow-up-right me-1"></i>Xem bài gốc
+                                    </a>
+                                </td>
+                                <td>
+                                    <span class="badge @StatusBadge(lead.Status) px-2 py-1">@lead.Status</span>
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    @if (!string.IsNullOrWhiteSpace(lead.CommenterProfileUrl))
+                                    {
+                                        <a href="@lead.CommenterProfileUrl" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary rounded-pill px-3 mb-1">
+                                            <i class="bi bi-messenger me-1"></i>Mở Facebook
+                                        </a>
+                                    }
+                                    <form action="/SaleRadar/UpdateLeadStatus/@lead.Id" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="status" value="@(lead.Status == "CONTACTED" ? "NEW" : "CONTACTED")" />
+                                        <button type="submit" class="btn btn-sm btn-outline-success rounded-pill px-2 mb-1">
+                                            @(lead.Status == "CONTACTED" ? "Mở lại" : "Đã chăm")
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="mt-3">
+            @await Html.PartialAsync("_Pagination", Model.Pagination)
+        </div>
+    </div>
+</div>

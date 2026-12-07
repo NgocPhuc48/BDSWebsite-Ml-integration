@@ -34,6 +34,14 @@ public partial class NhaTotDbContext : DbContext
 
     public virtual DbSet<EmailOutbox> EmailOutboxes { get; set; }
 
+    public virtual DbSet<SaleWatchChannel> SaleWatchChannels { get; set; }
+
+    public virtual DbSet<SocialCommentLead> SocialCommentLeads { get; set; }
+
+    public virtual DbSet<SaleRadarScanLog> SaleRadarScanLogs { get; set; }
+
+    public virtual DbSet<UserExtensionApiKey> UserExtensionApiKeys { get; set; }
+
     public virtual DbSet<GoiDichVuNguoiDung> GoiDichVuNguoiDungs { get; set; }
 
     public virtual DbSet<KetQuaDanhGiaMoHinh> KetQuaDanhGiaMoHinhs { get; set; }
@@ -998,6 +1006,87 @@ public partial class NhaTotDbContext : DbContext
                 .HasForeignKey(d => d.RecipientUserId)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_EmailOutbox_NguoiDung");
+        });
+
+        modelBuilder.Entity<SaleWatchChannel>(entity =>
+        {
+            entity.ToTable("SaleWatchChannel");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ChannelName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Platform).HasMaxLength(30).IsUnicode(false).IsRequired();
+            entity.Property(e => e.ChannelUrl).HasMaxLength(1000).IsRequired();
+            entity.Property(e => e.WatchMode).HasMaxLength(20).IsUnicode(false).IsRequired();
+            entity.Property(e => e.Keywords).HasMaxLength(500);
+            entity.Property(e => e.LastStatus).HasMaxLength(40).IsUnicode(false);
+            entity.Property(e => e.LastSummary).HasMaxLength(500);
+            entity.HasIndex(e => new { e.OwnerUserId, e.IsActive }).HasDatabaseName("IX_SaleWatchChannel_Owner_Active");
+            entity.HasOne(d => d.OwnerUserNavigation).WithMany()
+                .HasForeignKey(d => d.OwnerUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_SaleWatchChannel_NguoiDung");
+        });
+
+        modelBuilder.Entity<SocialCommentLead>(entity =>
+        {
+            entity.ToTable("SocialCommentLead");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.SourcePlatform).HasMaxLength(30).IsUnicode(false).IsRequired();
+            entity.Property(e => e.CaptureMethod).HasMaxLength(30).IsUnicode(false).IsRequired();
+            entity.Property(e => e.PostUrl).HasMaxLength(1000).IsRequired();
+            entity.Property(e => e.PostTitle).HasMaxLength(500);
+            entity.Property(e => e.CommenterName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.CommenterUid).HasMaxLength(120).IsUnicode(false);
+            entity.Property(e => e.CommenterProfileUrl).HasMaxLength(1000);
+            entity.Property(e => e.CommentText).HasMaxLength(2000).IsRequired();
+            entity.Property(e => e.PhoneNumber).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.IntentScore).HasColumnType("decimal(5, 2)");
+            entity.Property(e => e.IntentReasons).HasMaxLength(300);
+            entity.Property(e => e.DedupeHash).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(e => e.Status).HasMaxLength(20).IsUnicode(false).IsRequired();
+            entity.Property(e => e.Notes).HasMaxLength(500);
+            entity.HasIndex(e => new { e.OwnerUserId, e.DedupeHash }).IsUnique().HasDatabaseName("UX_SocialCommentLead_Owner_DedupeHash");
+            entity.HasIndex(e => new { e.OwnerUserId, e.CreatedAtUtc }).HasDatabaseName("IX_SocialCommentLead_Owner_Created");
+            entity.HasOne(d => d.ChannelNavigation).WithMany()
+                .HasForeignKey(d => d.ChannelId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_SocialCommentLead_SaleWatchChannel");
+            entity.HasOne(d => d.OwnerUserNavigation).WithMany()
+                .HasForeignKey(d => d.OwnerUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_SocialCommentLead_NguoiDung");
+        });
+
+        modelBuilder.Entity<SaleRadarScanLog>(entity =>
+        {
+            entity.ToTable("SaleRadarScanLog");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.TriggerType).HasMaxLength(30).IsUnicode(false).IsRequired();
+            entity.Property(e => e.Status).HasMaxLength(30).IsUnicode(false).IsRequired();
+            entity.Property(e => e.Summary).HasMaxLength(500);
+            entity.HasIndex(e => new { e.OwnerUserId, e.CreatedAtUtc }).HasDatabaseName("IX_SaleRadarScanLog_Owner_Created");
+            entity.HasOne(d => d.ChannelNavigation).WithMany()
+                .HasForeignKey(d => d.ChannelId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_SaleRadarScanLog_SaleWatchChannel");
+            entity.HasOne(d => d.OwnerUserNavigation).WithMany()
+                .HasForeignKey(d => d.OwnerUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_SaleRadarScanLog_NguoiDung");
+        });
+
+        modelBuilder.Entity<UserExtensionApiKey>(entity =>
+        {
+            entity.ToTable("UserExtensionApiKey");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.KeyHash).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(e => e.KeyPrefix).HasMaxLength(20).IsUnicode(false).IsRequired();
+            entity.Property(e => e.KeyCiphertext).HasMaxLength(500).IsRequired();
+            entity.HasIndex(e => e.UserId).IsUnique().HasDatabaseName("UX_UserExtensionApiKey_UserId");
+            entity.HasIndex(e => e.KeyHash).IsUnique().HasDatabaseName("UX_UserExtensionApiKey_KeyHash");
+            entity.HasOne(d => d.UserNavigation).WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_UserExtensionApiKey_NguoiDung");
         });
 
         OnModelCreatingPartial(modelBuilder);

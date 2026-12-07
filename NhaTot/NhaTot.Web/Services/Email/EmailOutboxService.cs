@@ -174,7 +174,7 @@ public sealed class EmailOutboxService(
                 row.MessageId = ComputeDeterministicMessageId(row.MatchResultId, row.IdempotencyKey, options.ResolveFromAddress());
             }
 
-            var (eligible, cancelReason) = EvaluatePreSendEligibility(eligibilityRow);
+            var (eligible, cancelReason) = EvaluatePreSendEligibility(eligibilityRow, options);
             if (!eligible)
             {
                 row.Status = StatusCancelled;
@@ -195,6 +195,29 @@ public sealed class EmailOutboxService(
                 break;
             }
 
+            var isExternalSmtp = !SmtpOptions.IsLoopbackHost(options.Host);
+            if (isExternalSmtp && options.DailyMaxEmailsPerRecipient > 0)
+            {
+                var windowStart = DateTime.UtcNow.AddHours(-24);
+                var recipientNormalized = row.RecipientEmail.Trim();
+                var sentLast24h = await db.EmailOutboxes
+                    .AsNoTracking()
+                    .CountAsync(m => m.Status == StatusSent
+                        && m.RecipientEmail == recipientNormalized
+                        && m.SentAtUtc != null
+                        && m.SentAtUtc >= windowStart, CancellationToken.None);
+                if (sentLast24h >= options.DailyMaxEmailsPerRecipient)
+                {
+                    row.Status = StatusPending;
+                    row.LockedBy = null;
+                    row.LockedAtUtc = null;
+                    row.NextAttemptAtUtc = DateTime.UtcNow.AddHours(6);
+                    row.LastError = $"Deferred: reached daily cap ({options.DailyMaxEmailsPerRecipient} emails/24h) for recipient.";
+                    await db.SaveChangesAsync(CancellationToken.None);
+                    continue;
+                }
+            }
+
             // Persist AttemptCount and MessageId before opening SMTP connection.
             row.AttemptCount += 1;
             await db.SaveChangesAsync(CancellationToken.None);
@@ -207,6 +230,7 @@ public sealed class EmailOutboxService(
                 row.MessageId);
 
             var result = await transport.SendAsync(payload, options, ct);
+            var hitAuthThrottle = false;
 
             switch (result.Outcome)
             {
@@ -231,7 +255,10 @@ public sealed class EmailOutboxService(
 
                 case SmtpSendOutcome.TransientFailure when row.AttemptCount < row.MaxAttempts:
                     row.Status = StatusPending;
-                    var delaySec = ComputeBackoffSeconds(options.BaseRetryDelaySeconds, row.AttemptCount);
+                    hitAuthThrottle = IsAuthThrottleError(result.ErrorMessage);
+                    var delaySec = hitAuthThrottle
+                        ? Math.Max(900, ComputeBackoffSeconds(options.BaseRetryDelaySeconds, row.AttemptCount))
+                        : ComputeBackoffSeconds(options.BaseRetryDelaySeconds, row.AttemptCount);
                     row.NextAttemptAtUtc = DateTime.UtcNow.AddSeconds(delaySec);
                     row.LastError = SanitizeError(
                         result.ErrorMessage ?? "Transient SMTP failure; scheduled for retry.",
@@ -246,6 +273,7 @@ public sealed class EmailOutboxService(
 
                 default:
                     row.Status = StatusFailed;
+                    hitAuthThrottle = IsAuthThrottleError(result.ErrorMessage);
                     row.NextAttemptAtUtc = null;
                     row.LastError = SanitizeError(
                         result.ErrorMessage ?? "Permanent SMTP failure.",
@@ -262,6 +290,12 @@ public sealed class EmailOutboxService(
             row.LockedBy = null;
             row.LockedAtUtc = null;
             await db.SaveChangesAsync(CancellationToken.None);
+
+            if (hitAuthThrottle)
+            {
+                logger.LogWarning("Pausing remaining email batch dispatch because SMTP authentication/rate-limit failed.");
+                break;
+            }
         }
 
         return sentCount;
@@ -283,7 +317,50 @@ public sealed class EmailOutboxService(
         return Math.Min(300, baseDelay * (1 << exponent));
     }
 
-    private static (bool Eligible, string Reason) EvaluatePreSendEligibility(EmailOutbox row)
+    internal static bool IsPlaceholderEmailDomain(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return true;
+        }
+
+        var trimmed = email.Trim();
+        var at = trimmed.LastIndexOf('@');
+        if (at < 0 || at + 1 >= trimmed.Length)
+        {
+            return true;
+        }
+
+        var domain = trimmed[(at + 1)..].Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(domain))
+        {
+            return true;
+        }
+
+        if (domain is "nhatot.vn" or "nhatot.local" or "example.com" or "example.org" or "example.net" or "localhost" or "test.local")
+        {
+            return true;
+        }
+
+        return domain.EndsWith(".local", StringComparison.Ordinal)
+            || domain.EndsWith(".invalid", StringComparison.Ordinal)
+            || domain.EndsWith(".test", StringComparison.Ordinal)
+            || domain.EndsWith(".example", StringComparison.Ordinal);
+    }
+
+    private static bool IsAuthThrottleError(string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return errorMessage.Contains("SMTP authentication failed", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("454 ", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("535 ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (bool Eligible, string Reason) EvaluatePreSendEligibility(EmailOutbox row, SmtpOptions options)
     {
         var user = row.RecipientUserNavigation;
         if (user is null)
@@ -306,6 +383,11 @@ public sealed class EmailOutboxService(
             || !string.Equals(user.Email.Trim(), row.RecipientEmail.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             return (false, "Cancelled at pre-send check: recipient email mismatch or missing.");
+        }
+
+        if (!SmtpOptions.IsLoopbackHost(options.Host) && IsPlaceholderEmailDomain(row.RecipientEmail))
+        {
+            return (false, "Cancelled at pre-send check: placeholder/non-routable recipient domain blocked for external SMTP.");
         }
 
         var match = row.MatchResultNavigation;
