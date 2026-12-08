@@ -41,7 +41,9 @@ public partial class SocialBotController
         ViewBag.CurrentStatus = currentStatus;
 
         var items = await query.Include(x => x.MaNguonNavigation)
-            .OrderByDescending(x => x.MaDuLieu)
+            .OrderByDescending(x => x.NgayDangNguon ?? x.NgayThuThap)
+            .ThenByDescending(x => x.NgayThuThap)
+            .ThenByDescending(x => x.MaDuLieu)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
@@ -67,7 +69,9 @@ public partial class SocialBotController
         var pendingItems = await _context.DuLieuThuThaps
             .Include(x => x.MaNguonNavigation)
             .Where(x => x.TrangThaiXuLy == "NEW" || x.TrangThaiXuLy == "EXTRACTED" || x.TrangThaiXuLy == "NEEDS_REVIEW")
-            .OrderByDescending(x => x.MaDuLieu)
+            .OrderByDescending(x => x.NgayDangNguon ?? x.NgayThuThap)
+            .ThenByDescending(x => x.NgayThuThap)
+            .ThenByDescending(x => x.MaDuLieu)
             .Take(200)
             .ToListAsync(ct);
 

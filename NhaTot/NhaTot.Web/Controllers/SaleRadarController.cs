@@ -18,17 +18,17 @@ public sealed class SaleRadarController(
     IMultiSourcePlaywrightCrawler crawler) : Controller
 {
     private const int PageSize = 15;
+    private static readonly object _geoCacheLock = new();
+    private static (IReadOnlyList<string> Provinces, IReadOnlyList<WardCandidate> Wards, DateTime LoadedAtUtc)? _geoCache;
 
-    private long GetCurrentUserId()
+    private async Task<(IReadOnlyList<string> Provinces, IReadOnlyList<WardCandidate> Wards)> GetGeoCatalogAsync(CancellationToken ct)
     {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        return long.TryParse(raw, out var id) ? id : 0;
-    }
+        lock (_geoCacheLock)
+        {
+            if (_geoCache is { } cached && DateTime.UtcNow - cached.LoadedAtUtc < TimeSpan.FromMinutes(15))
+                return (cached.Provinces, cached.Wards);
+        }
 
-    private async Task<(IReadOnlyList<string> Provinces, IReadOnlyList<WardCandidate> Wards, List<SalerBuyerDemandDto> Buyers, List<SalerSellerOfferDto> Offers, List<SalerDealPairDto> Deals)> LoadSalerWorkspaceDataAsync(
-        long userId,
-        CancellationToken ct)
-    {
         var provinces = await db.TinhThanhs
             .AsNoTracking()
             .Where(t => t.TenTinh != null)
@@ -44,8 +44,28 @@ public sealed class SaleRadarController(
                 w.TenPhuongXa!,
                 w.MaQuanHuyenNavigation != null && w.MaQuanHuyenNavigation.MaTinhNavigation != null
                     ? w.MaQuanHuyenNavigation.MaTinhNavigation.TenTinh
-                    : null))
+                    : null,
+                w.MaQuanHuyenNavigation != null ? w.MaQuanHuyenNavigation.TenQuanHuyen : null))
             .ToListAsync(ct);
+
+        lock (_geoCacheLock)
+        {
+            _geoCache = (provinces, wards, DateTime.UtcNow);
+        }
+        return (provinces, wards);
+    }
+
+    private long GetCurrentUserId()
+    {
+        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        return long.TryParse(raw, out var id) ? id : 0;
+    }
+
+    private async Task<(IReadOnlyList<string> Provinces, IReadOnlyList<WardCandidate> Wards, List<SalerBuyerDemandDto> Buyers, List<SalerSellerOfferDto> Offers, List<SalerDealPairDto> Deals)> LoadSalerWorkspaceDataAsync(
+        long userId,
+        CancellationToken ct)
+    {
+        var (provinces, wards) = await GetGeoCatalogAsync(ct);
 
         var commentLeads = await db.SocialCommentLeads
             .AsNoTracking()
@@ -56,55 +76,157 @@ public sealed class SaleRadarController(
             .Take(120)
             .ToListAsync(ct);
 
-        var demandPosts = await db.DuLieuThuThaps
+        var demandIds = await db.DuLieuThuThaps
             .AsNoTracking()
-            .Include(d => d.MaNguonNavigation)
             .Where(d => d.TrangThaiXuLy != "REJECTED" && d.LoaiNoiDungDaDuyet == "DEMAND")
-            .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
+            .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+            .ThenByDescending(d => d.NgayThuThap)
             .ThenByDescending(d => d.MaDuLieu)
+            .Select(d => d.MaDuLieu)
             .Take(60)
             .ToListAsync(ct);
+
+        var demandPosts = demandIds.Count == 0
+            ? new List<DuLieuThuThap>()
+            : (await db.DuLieuThuThaps
+                .AsNoTracking()
+                .Where(d => demandIds.Contains(d.MaDuLieu))
+                .Select(d => new DuLieuThuThap
+                {
+                    MaDuLieu = d.MaDuLieu,
+                    TieuDe = d.TieuDe,
+                    NoiDungGoc = d.NoiDungGoc,
+                    Urltin = d.Urltin,
+                    GiaRaoVnd = d.GiaRaoVnd,
+                    GiaMinVnd = d.GiaMinVnd,
+                    GiaMaxVnd = d.GiaMaxVnd,
+                    DienTich = d.DienTich,
+                    TinhNguon = d.TinhNguon,
+                    PhuongXaNguon = d.PhuongXaNguon,
+                    LoaiBdsnguon = d.LoaiBdsnguon,
+                    LoaiGiaoDichDaDuyet = d.LoaiGiaoDichDaDuyet,
+                    NgayDangNguon = d.NgayDangNguon,
+                    NgayThuThap = d.NgayThuThap,
+                    MaNguonNavigation = d.MaNguonNavigation != null
+                        ? new NguonDuLieu { TenNguon = d.MaNguonNavigation.TenNguon }
+                        : null
+                })
+                .ToListAsync(ct))
+                .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+                .ThenByDescending(d => d.NgayThuThap)
+                .ThenByDescending(d => d.MaDuLieu)
+                .ToList();
 
         var now = DateTime.UtcNow;
         var approvedListings = await db.TinDangs
             .AsNoTracking()
-            .Include(t => t.MaBdsNavigation)
-                .ThenInclude(b => b!.MaLoaiBdsNavigation)
-            .Include(t => t.MaBdsNavigation)
-                .ThenInclude(b => b!.MaPhuongXaNavigation)
-                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
-                        .ThenInclude(q => q!.MaTinhNavigation)
-            .Include(t => t.MaNguoiDangNavigation)
             .Where(t => t.TrangThai == "APPROVED"
                 && t.ClosedAtUtc == null
                 && (!t.NgayHetHan.HasValue || t.NgayHetHan > now))
             .OrderByDescending(t => t.NgayDang)
             .Take(80)
+            .Select(t => new TinDang
+            {
+                MaTin = t.MaTin,
+                TieuDe = t.TieuDe,
+                GiaRaoVnd = t.GiaRaoVnd,
+                LoaiGiaoDich = t.LoaiGiaoDich,
+                NgayDang = t.NgayDang,
+                MaBdsNavigation = t.MaBdsNavigation == null ? null : new BatDongSan
+                {
+                    DienTichDat = t.MaBdsNavigation.DienTichDat,
+                    DienTichSuDung = t.MaBdsNavigation.DienTichSuDung,
+                    MaLoaiBdsNavigation = t.MaBdsNavigation.MaLoaiBdsNavigation == null ? null : new LoaiBd
+                    {
+                        TenLoaiBds = t.MaBdsNavigation.MaLoaiBdsNavigation.TenLoaiBds
+                    },
+                    MaPhuongXaNavigation = t.MaBdsNavigation.MaPhuongXaNavigation == null ? null : new PhuongXa
+                    {
+                        TenPhuongXa = t.MaBdsNavigation.MaPhuongXaNavigation.TenPhuongXa,
+                        MaQuanHuyenNavigation = t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation == null ? null : new QuanHuyen
+                        {
+                            TenQuanHuyen = t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation.TenQuanHuyen,
+                            MaTinhNavigation = t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation.MaTinhNavigation == null ? null : new TinhThanh
+                            {
+                                TenTinh = t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyenNavigation.MaTinhNavigation.TenTinh
+                            }
+                        }
+                    }
+                },
+                MaNguoiDangNavigation = t.MaNguoiDangNavigation == null ? null : new NguoiDung
+                {
+                    HoTen = t.MaNguoiDangNavigation.HoTen,
+                    SoDienThoai = t.MaNguoiDangNavigation.SoDienThoai
+                }
+            })
             .ToListAsync(ct);
 
-        var crawledOffers = await db.DuLieuThuThaps
+        var offerIds = await db.DuLieuThuThaps
             .AsNoTracking()
-            .Include(d => d.MaNguonNavigation)
             .Where(d => d.TrangThaiXuLy != "REJECTED"
                 && (d.LoaiNoiDungDaDuyet == "OFFER" || string.IsNullOrEmpty(d.LoaiNoiDungDaDuyet)))
-            .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
+            .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+            .ThenByDescending(d => d.NgayThuThap)
             .ThenByDescending(d => d.MaDuLieu)
+            .Select(d => d.MaDuLieu)
             .Take(120)
             .ToListAsync(ct);
+
+        var crawledOffers = offerIds.Count == 0
+            ? new List<DuLieuThuThap>()
+            : (await db.DuLieuThuThaps
+                .AsNoTracking()
+                .Where(d => offerIds.Contains(d.MaDuLieu))
+                .Select(d => new DuLieuThuThap
+                {
+                    MaDuLieu = d.MaDuLieu,
+                    TieuDe = d.TieuDe,
+                    NoiDungGoc = d.NoiDungGoc,
+                    Urltin = d.Urltin,
+                    GiaRaoVnd = d.GiaRaoVnd,
+                    GiaMinVnd = d.GiaMinVnd,
+                    GiaMaxVnd = d.GiaMaxVnd,
+                    DienTich = d.DienTich,
+                    TinhNguon = d.TinhNguon,
+                    PhuongXaNguon = d.PhuongXaNguon,
+                    LoaiBdsnguon = d.LoaiBdsnguon,
+                    LoaiGiaoDichDaDuyet = d.LoaiGiaoDichDaDuyet,
+                    NgayDangNguon = d.NgayDangNguon,
+                    NgayThuThap = d.NgayThuThap,
+                    MaNguonNavigation = d.MaNguonNavigation != null
+                        ? new NguonDuLieu { TenNguon = d.MaNguonNavigation.TenNguon }
+                        : null
+                })
+                .ToListAsync(ct))
+                .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+                .ThenByDescending(d => d.NgayThuThap)
+                .ThenByDescending(d => d.MaDuLieu)
+                .ToList();
 
         var buyers = new List<SalerBuyerDemandDto>(commentLeads.Count + demandPosts.Count);
         foreach (var lead in commentLeads)
             buyers.Add(SalerDealMatcher.BuildBuyerFromComment(lead, provinces, wards));
         foreach (var row in demandPosts)
+        {
+            if (!SalerDealMatcher.IsGenuineBuyerDemand(row.TieuDe, row.NoiDungGoc))
+                continue;
             buyers.Add(SalerDealMatcher.BuildBuyerFromDemandPost(row, provinces, wards));
+        }
 
         var offers = new List<SalerSellerOfferDto>(approvedListings.Count + crawledOffers.Count);
         foreach (var listing in approvedListings)
             offers.Add(SalerDealMatcher.BuildOfferFromListing(listing));
         foreach (var row in crawledOffers)
+        {
+            if (SalerDealMatcher.IsSocialDirectoryNoise(row.TieuDe, row.NoiDungGoc))
+                continue;
+            if (SalerDealMatcher.IsGenuineBuyerDemand(row.TieuDe, row.NoiDungGoc))
+                continue;
             offers.Add(SalerDealMatcher.BuildOfferFromCrawledPost(row, provinces, wards));
+        }
 
-        var deals = SalerDealMatcher.MatchDeals(buyers, offers, minScore: 55, maxOffersPerBuyer: 3);
+        var activeBuyers = buyers.Where(b => !string.Equals(b.Status, "IGNORED", StringComparison.OrdinalIgnoreCase)).ToList();
+        var deals = SalerDealMatcher.MatchDeals(activeBuyers, offers, minScore: 55, maxOffersPerBuyer: 3);
         return (provinces, wards, buyers, offers, deals);
     }
 
@@ -196,11 +318,14 @@ public sealed class SaleRadarController(
         var filteredDeals = allDeals.Where(d => MatchesBuyerFilter(d.Buyer)).ToList();
         var filteredBuyers = allBuyers
             .Where(MatchesBuyerFilter)
-            .OrderByDescending(b => matchCounts.GetValueOrDefault(b.DemandKey, 0) > 0)
+            .OrderByDescending(b => b.CreatedAtUtc)
+            .ThenByDescending(b => matchCounts.GetValueOrDefault(b.DemandKey, 0) > 0)
             .ThenByDescending(b => !string.IsNullOrWhiteSpace(b.BuyerPhone))
-            .ThenByDescending(b => b.CreatedAtUtc)
             .ToList();
-        var filteredOffers = allOffers.Where(MatchesOfferFilter).ToList();
+        var filteredOffers = allOffers
+            .Where(MatchesOfferFilter)
+            .OrderByDescending(o => o.CreatedAtUtc)
+            .ToList();
 
         var totalItemsForPage = activeTab switch
         {

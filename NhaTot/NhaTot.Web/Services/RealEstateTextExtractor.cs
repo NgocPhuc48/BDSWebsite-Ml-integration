@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace NhaTot.Web.Services;
 
-public sealed record WardCandidate(string Name, string? Province);
+public sealed record WardCandidate(string Name, string? Province, string? District)
+{
+    public WardCandidate(string Name, string? Province) : this(Name, Province, null) { }
+}
 public sealed record ExtractedProperty(decimal? ExactPrice, decimal? PriceMin, decimal? PriceMax, decimal? Area, string? Type, string? Province, string? Ward)
 {
     public bool Complete => (ExactPrice.HasValue || (PriceMin.HasValue && PriceMax.HasValue)) && Area.HasValue && Type != null && Province != null && Ward != null;
@@ -285,6 +288,18 @@ public static class RealEstateTextExtractor
             }
         }
 
+        // 8. Dạng viết tắt "t" = "tỷ" khi đi kèm nhãn tài chính/giá: "tài chính 2,5t quay đầu"
+        var shorthandTy = Matches(normalizedText, @"\b(?:tai\s*chinh|ngan\s*sach|gia\s*ban|gia\s*chao|tam)\s*[:\-~]?\s*(?<n>\d{1,2}(?:[.,]\d{1,2})?)\s*t\b(?!\s*(?:ang|hang|rieu|m2|ha))");
+        if (shorthandTy.Count >= 1)
+        {
+            var n = ParseNumber(shorthandTy[0].Groups["n"].Value);
+            if (n is >= 0.3m and <= 50m)
+            {
+                var exact = n.Value * 1_000_000_000m;
+                return (exact, exact);
+            }
+        }
+
         return (null, null);
     }
 
@@ -298,14 +313,21 @@ public static class RealEstateTextExtractor
 
     private static (string? ContentType, string? TransactionType) ClassifyContentAndTransaction(string normalizedText)
     {
-        var demandMatch = Regex.Match(
+        var isAdviceOrBrokerPitch = Regex.IsMatch(
             normalizedText,
-            @"\b(can\s+(?:tim\s+)?mua|tim\s+mua|muon\s+mua|nhu\s+cau\s+mua|can\s+(?:tim\s+)?thue|tim\s+thue|muon\s+thue|nhu\s+cau\s+thue|khach\s+(?:tim|can\s+(?:mua|thue)))\b",
+            @"(?:muon\s+mua\s+(?:dat|nha)\s+an\s+toan|khong\s+duoc\s+bo\s+qua|kinh\s+nghiem\s+mua|luu\s+y\s+khi\s+mua|(?:ace|anh\s*chi|ai|khach)\s+nao.{0,60}(?:can\s+mua|tim\s+mua).{0,80}\b(?:lh|lien\s+he|goi|ib)\b)",
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+        var demandMatch = isAdviceOrBrokerPitch
+            ? Match.Empty
+            : Regex.Match(
+                normalizedText,
+                @"\b(can\s+(?:tim\s+)?mua|tim\s+mua|muon\s+mua|nhu\s+cau\s+mua|can\s+(?:tim\s+)?thue|tim\s+thue|muon\s+thue|nhu\s+cau\s+thue|khach\s+(?:tim|can\s+(?:mua|thue)))\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
         var offerMatch = Regex.Match(
             normalizedText,
-            @"\b(can\s+ban|chinh\s+chu\s+ban|ban\s+(?:dat|nha|can\s+ho|chung\s+cu|biet\s+thu|lo|nhanh|gap)|gia\s+ban|gia\s+chao|chot\s+gia|cho\s+thue|sang\s+nhuong)\b",
+            @"(?:\b(can\s+ban|chinh\s+chu\s+ban|chinh\s+chu\s+gui\s+ban|ban\s+(?:dat|nha|can\s+ho|chung\s+cu|biet\s+thu|lo|nhanh|gap)|gia\s+ban|gia\s+chao|chot\s+gia|cho\s+thue|sang\s+nhuong|nen\s+tham\s+khao\s+lo\s+dat|tai\s+chinh\s+thap\s+chi|nguon\s+f0|em\s+co\s+vai\s+lo)\b|\bb[\.\-\s/_]+an\b)",
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
         string? contentType = null;

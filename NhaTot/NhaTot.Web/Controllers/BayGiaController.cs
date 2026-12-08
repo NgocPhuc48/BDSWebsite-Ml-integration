@@ -298,7 +298,10 @@ namespace NhaTot.Web.Controllers
                     TieuChiChiTiet = tieuChiDetail,
                     DanhSachMoTaTieuChi = moTaList,
                     DanhSachKhop = danhSachKhop,
-                    GoiYTuongDong = goiY.OrderByDescending(x => x.DoTuongDongPhanTram ?? 0).ThenByDescending(x => x.NgayDang).ToList()
+                    GoiYTuongDong = goiY
+                        .OrderByDescending(x => x.NgayDang ?? DateTime.MinValue)
+                        .ThenByDescending(x => x.DoTuongDongPhanTram ?? 0)
+                        .ToList()
                 };
 
                 viewModel.DanhSachMucTieu.Add(itemDto);
@@ -978,6 +981,7 @@ namespace NhaTot.Web.Controllers
                 {
                     NguonTin = "TinDang",
                     Id = t.MaTin,
+                    LoaiGiaoDich = string.IsNullOrWhiteSpace(t.LoaiGiaoDich) ? "BAN" : t.LoaiGiaoDich,
                     TieuDe = t.TieuDe ?? "Bất động sản chính chủ",
                     GiaRaoVnd = t.GiaRaoVnd,
                     GiaHienThi = giaHienThi,

@@ -75,7 +75,8 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             var area = x.Property.DienTichDat ?? x.Property.DienTichSuDung;
             if (!CrawlSuggestionPolicy.Fits(x.Post.GiaRaoVnd, area, minimumPrice, maximumPrice, minimumArea)) continue;
             result.Add(new KetQuaKhopItemDto {
-                Id = x.Post.MaTin, NguonTin = "TinDang", TieuDe = x.Post.TieuDe ?? "Tin đăng Nhà Tốt",
+                Id = x.Post.MaTin, NguonTin = "TinDang", LoaiGiaoDich = string.IsNullOrWhiteSpace(x.Post.LoaiGiaoDich) ? transaction : x.Post.LoaiGiaoDich,
+                TieuDe = x.Post.TieuDe ?? "Tin đăng Nhà Tốt",
                 GiaRaoVnd = x.Post.GiaRaoVnd,
                 GiaHienThi = $"{x.Post.GiaRaoVnd:N0} đ" + (transaction == "CHO_THUE" ? "/tháng" : ""),
                 DienTich = area, TenLoaiBds = x.Type.TenLoaiBds, TenKhuVuc = x.Ward.TenPhuongXa,
@@ -128,7 +129,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             var priceLabel = basePriceLabel
                 + (transaction == "CHO_THUE" && (parsedGia.HasValue || (post.GiaMinVnd.HasValue && post.GiaMaxVnd.HasValue)) ? "/tháng" : "");
             result.Add(new KetQuaKhopItemDto {
-                Id = post.MaDuLieu, NguonTin = "CrawlApproved",
+                Id = post.MaDuLieu, NguonTin = "CrawlApproved", LoaiGiaoDich = string.IsNullOrWhiteSpace(post.LoaiGiaoDichDaDuyet) ? transaction : post.LoaiGiaoDichDaDuyet,
                 TieuDe = string.IsNullOrWhiteSpace(post.TieuDe) ? "Tin thu thập đã duyệt" : post.TieuDe,
                 GiaRaoVnd = midPrice, GiaHienThi = priceLabel,
                 DienTich = post.DienTich, TenLoaiBds = x.Type.TenLoaiBds,
@@ -200,6 +201,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         {
             Id = t.MaTin,
             NguonTin = "TinDang",
+            LoaiGiaoDich = cand.TransactionType,
             TieuDe = string.IsNullOrWhiteSpace(t.TieuDe) ? "Tin đăng Nhà Tốt" : t.TieuDe,
             GiaRaoVnd = cand.Price,
             GiaHienThi = giaHienThi,
@@ -298,6 +300,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         {
             Id = post.MaDuLieu,
             NguonTin = "CrawlApproved",
+            LoaiGiaoDich = cand.TransactionType,
             TieuDe = string.IsNullOrWhiteSpace(post.TieuDe) ? "Tin thu thập đã duyệt" : post.TieuDe,
             GiaRaoVnd = midPrice,
             GiaHienThi = priceLabel,
@@ -382,8 +385,8 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             if (dto != null) tinResults.Add(dto);
         }
         tinResults = tinResults
-            .OrderByDescending(x => x.DoTuongDongPhanTram ?? 0)
-            .ThenByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .OrderByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .ThenByDescending(x => x.DoTuongDongPhanTram ?? 0)
             .Take(maxPerSource)
             .ToList();
 
@@ -432,8 +435,8 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             if (dto != null) fbResults.Add(dto);
         }
         fbResults = fbResults
-            .OrderByDescending(x => x.DoTuongDongPhanTram ?? 0)
-            .ThenByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .OrderByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .ThenByDescending(x => x.DoTuongDongPhanTram ?? 0)
             .Take(maxPerSource)
             .ToList();
 
@@ -451,8 +454,8 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
     {
         var (tinResults, fbResults) = await FindRecommendedBySourceAsync(demand, excludeListingIds, minSimilarityPercent, maxResults);
         return tinResults.Concat(fbResults)
-            .OrderByDescending(x => x.DoTuongDongPhanTram ?? 0)
-            .ThenByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .OrderByDescending(x => x.NgayDang ?? DateTime.MinValue)
+            .ThenByDescending(x => x.DoTuongDongPhanTram ?? 0)
             .Take(maxResults)
             .ToList();
     }

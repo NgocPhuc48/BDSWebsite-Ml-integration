@@ -1,0 +1,33 @@
+# Trạng thái thực hiện Báo cáo Đồ án CNPM — Nhóm 06
+
+- **Giai đoạn hiện tại**: Hoàn thành toàn bộ 6 giai đoạn và kiểm định tự động.
+- **Công việc đã hoàn thành**:
+  - Giai đoạn 1: Khảo sát mã nguồn dự án `QLHS` và tài liệu mẫu; tạo `analysis.md`, `schema.json` (21 bảng thực tế), `outline.md`.
+  - Giai đoạn 2: Sinh 13 biểu đồ UML (7 Use Case, 6 Sequence) và 9 bản thiết kế giao diện minh họa (300 DPI) bằng `scripts/generate_uml.py`; chụp 17 ảnh giao diện sản phẩm thực tế từ ứng dụng đang chạy cục bộ với dữ liệu thử nghiệm bằng `scripts/capture_screenshots.py`.
+  - Giai đoạn 3: Biên soạn `chapters/introduction.md` và `chapters/chapter_01.md`.
+  - Giai đoạn 4: Biên soạn `chapters/chapter_02.md` (Sprint 1–4).
+  - Giai đoạn 5: Biên soạn `chapters/chapter_03.md` và `chapters/references.md`.
+  - Giai đoạn 6: Lắp ráp `BaoCao_Nhom06_DenSprint4.docx` kế thừa trực tiếp `Mau-do-an-CNPM.docx`, cập nhật toàn bộ trường TOC/Danh mục hình/Danh mục bảng/SEQ/số trang qua Microsoft Word COM, xuất PDF kiểm tra `BaoCao_Nhom06_DenSprint4.pdf` và kiểm định bằng `scripts/validate_report.py`.
+- **Các Sprint và chương đã viết**: Mở đầu, Chương 1, Chương 2 (Sprint 1–4), Chương 3 (Sprint 1–4), Tài liệu tham khảo.
+- **Những tệp đã tạo**:
+  - `d:\File\QLHS\BaoCao\report_workspace\analysis.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\schema.json`
+  - `d:\File\QLHS\BaoCao\report_workspace\outline.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\progress.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\chapters\introduction.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\chapters\chapter_01.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\chapters\chapter_02.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\chapters\chapter_03.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\chapters\references.md`
+  - `d:\File\QLHS\BaoCao\report_workspace\scripts\generate_uml.py`
+  - `d:\File\QLHS\BaoCao\report_workspace\scripts\capture_screenshots.py`
+  - `d:\File\QLHS\BaoCao\report_workspace\scripts\build_report.py`
+  - `d:\File\QLHS\BaoCao\report_workspace\scripts\validate_report.py`
+  - `d:\File\QLHS\BaoCao\report_workspace\images\uml\*` (13 PNG)
+  - `d:\File\QLHS\BaoCao\report_workspace\images\mockups\*` (9 PNG)
+  - `d:\File\QLHS\BaoCao\report_workspace\images\screenshots\*` (17 PNG)
+  - `d:\File\QLHS\BaoCao\report_workspace\output\BaoCao_Nhom06_DenSprint4.docx`
+  - `d:\File\QLHS\BaoCao\report_workspace\output\BaoCao_Nhom06_DenSprint4.pdf`
+  - `d:\File\QLHS\BaoCao\report_workspace\output\validation.md`
+- **Bước thực hiện tiếp theo**: Nhóm bổ sung các mục thủ công (Lời cảm ơn, ảnh bảng Trello thực tế tại Mục 3.2, và kết quả chạy kiểm thử thực tế tại các bảng kiểm thử Chương 3 nếu có).
+- **Những vấn đề chưa giải quyết**: Các mục thủ công liệt kê chi tiết trong `output/validation.md`.

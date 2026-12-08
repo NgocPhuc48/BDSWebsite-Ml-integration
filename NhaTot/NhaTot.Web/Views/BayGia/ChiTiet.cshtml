@@ -168,8 +168,8 @@
                     <h3 class="fw-bold text-dark mb-0">
                         Mục tiêu #@mt.MaMucTieu · @(mt.TenLoaiBds ?? "Bất động sản")
                     </h3>
-                    <span class="badge rounded-pill @(mt.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger")">
-                        @(mt.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Mua bán")
+                    <span class="badge rounded-pill @(mt.LoaiGiaoDich == "CHO_THUE" ? "bg-info-subtle text-info-emphasis border border-info-subtle" : "bg-primary-subtle text-primary border border-primary-subtle")">
+                        @(mt.LoaiGiaoDich == "CHO_THUE" ? "Cần thuê" : "Cần mua")
                     </span>
                     <span class="badge rounded-pill @(active ? "bg-primary-subtle text-primary" : "bg-secondary-subtle text-secondary")">
                         @statusText
@@ -280,7 +280,12 @@
                             <div class="col-md-6 col-lg-4">
                                 <article class="rec-card h-100 p-3 d-flex flex-column">
                                     <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                                        <span class="badge rounded-pill bg-light text-secondary border">Hệ thống Nhà Tốt</span>
+                                        <div class="d-flex flex-wrap align-items-center gap-1">
+                                            <span class="badge rounded-pill bg-light text-secondary border">Hệ thống Nhà Tốt</span>
+                                            <span class="badge rounded-pill @(item.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">
+                                                @(item.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Bán")
+                                            </span>
+                                        </div>
                                         <span class="badge rounded-pill fw-semibold @badgeClass">@score.ToString("0.#")% tương đồng</span>
                                     </div>
                                     <div class="progress mb-2" style="height: 4px;">
@@ -360,9 +365,14 @@
                             <div class="col-md-6 col-lg-4">
                                 <article class="rec-card h-100 p-3 d-flex flex-column">
                                     <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                                        <span class="badge rounded-pill @(item.CoLinkMxh ? "bg-primary-subtle text-primary" : "bg-info-subtle text-info-emphasis")">
-                                            <i class="bi @(item.CoLinkMxh ? "bi-share" : "bi-globe2") me-1"></i>@(item.CoLinkMxh ? "MXH" : "Nguồn web")
-                                        </span>
+                                        <div class="d-flex flex-wrap align-items-center gap-1">
+                                            <span class="badge rounded-pill @(item.CoLinkMxh ? "bg-primary-subtle text-primary" : "bg-info-subtle text-info-emphasis")">
+                                                <i class="bi @(item.CoLinkMxh ? "bi-share" : "bi-globe2") me-1"></i>@(item.CoLinkMxh ? "MXH" : "Nguồn web")
+                                            </span>
+                                            <span class="badge rounded-pill @(item.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">
+                                                @(item.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Bán")
+                                            </span>
+                                        </div>
                                         <span class="badge rounded-pill fw-semibold @badgeClass">@score.ToString("0.#")% tương đồng</span>
                                     </div>
                                     <div class="progress mb-2" style="height: 4px;">

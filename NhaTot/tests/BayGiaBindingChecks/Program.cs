@@ -384,4 +384,262 @@ var deals = SalerDealMatcher.MatchDeals([buyerFromCmt], [offerWrongProvince, off
 if (deals.Count != 1 || deals[0].MatchedOffers.Count != 1 || string.IsNullOrWhiteSpace(deals[0].MatchedOffers[0].SellerOutreachScript) || string.IsNullOrWhiteSpace(deals[0].MatchedOffers[0].BuyerOutreachScript))
     throw new Exception("MatchDeals should produce 1 deal with both seller and buyer outreach scripts.");
 
-Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, and SalerDealMatcher checks.");
+// --- Newest-first enforcement checks ---
+var newestGroup1 = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/groups/batdongsannghean");
+if (!newestGroup1.Contains("sorting_setting=CHRONOLOGICAL", StringComparison.Ordinal))
+    throw new Exception($"Expected CHRONOLOGICAL query on group URL, got: {newestGroup1}");
+
+var newestGroup2 = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/groups/batdongsannghean/?sorting_setting=TOP_POSTS&ref=share");
+if (!newestGroup2.Contains("sorting_setting=CHRONOLOGICAL", StringComparison.Ordinal)
+    || newestGroup2.Contains("TOP_POSTS", StringComparison.Ordinal)
+    || !newestGroup2.Contains("ref=share", StringComparison.Ordinal))
+    throw new Exception($"Expected TOP_POSTS replaced with CHRONOLOGICAL preserving ref=share, got: {newestGroup2}");
+
+var postUrlInput = "https://www.facebook.com/groups/1/posts/123";
+if (NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl(postUrlInput) != postUrlInput)
+    throw new Exception("Individual post URL should not be modified.");
+
+if (Directory.Exists(webRoot))
+{
+    var crawlerSrc = File.ReadAllText(Path.Combine(webRoot, "Services", "Crawler", "MultiSourcePlaywrightCrawler.cs"));
+    if (crawlerSrc.Contains("/search/top", StringComparison.OrdinalIgnoreCase))
+        throw new Exception("MultiSourcePlaywrightCrawler must NOT use /search/top.");
+    if (!crawlerSrc.Contains("sortValue=1", StringComparison.Ordinal))
+        throw new Exception("MultiSourcePlaywrightCrawler should enforce sortValue=1 (newest) on Batdongsan.");
+}
+
+var olderOffer = new SalerSellerOfferDto
+{
+    OfferKey = "OFFER_OLD",
+    Title = "Đất mặt đường Hưng Bình cũ hơn",
+    Province = "Tỉnh Nghệ An",
+    Ward = "Phường Hưng Bình",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 1_950_000_000m,
+    SellerPhone = "0988777665",
+    CreatedAtUtc = DateTime.UtcNow.AddDays(-10)
+};
+var newerOffer = new SalerSellerOfferDto
+{
+    OfferKey = "OFFER_NEW",
+    Title = "Đất mặt đường Hưng Bình mới đăng",
+    Province = "Tỉnh Nghệ An",
+    Ward = "Phường Hưng Bình",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 1_900_000_000m,
+    SellerPhone = "0988777666",
+    CreatedAtUtc = DateTime.UtcNow.AddMinutes(-5)
+};
+var olderBuyer = new SalerBuyerDemandDto
+{
+    DemandKey = "BUYER_OLD",
+    BuyerName = "Khách Cũ",
+    Province = "Tỉnh Nghệ An",
+    Ward = "Phường Hưng Bình",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    BudgetMaxVnd = 2_000_000_000m,
+    CreatedAtUtc = DateTime.UtcNow.AddDays(-5)
+};
+var newerBuyer = new SalerBuyerDemandDto
+{
+    DemandKey = "BUYER_NEW",
+    BuyerName = "Khách Mới",
+    Province = "Tỉnh Nghệ An",
+    Ward = "Phường Hưng Bình",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    BudgetMaxVnd = 2_000_000_000m,
+    CreatedAtUtc = DateTime.UtcNow.AddMinutes(-2)
+};
+var orderedDeals = SalerDealMatcher.MatchDeals([olderBuyer, newerBuyer], [olderOffer, newerOffer]);
+if (orderedDeals.Count != 2
+    || orderedDeals[0].Buyer.DemandKey != "BUYER_NEW"
+    || orderedDeals[0].MatchedOffers[0].Offer.OfferKey != "OFFER_NEW")
+{
+    throw new Exception("MatchDeals must rank newest qualifying buyer and newest qualifying offer first.");
+}
+
+// --- Buyer demand precision & noise guards ---
+string[] realBuyerSamples =
+[
+    "Cần mua nhà đất hoặc đất vuông vắn khu vực Nghi Kim, Hưng Nguyên, Hưng Chính…(quanh Vsip).",
+    "💥Tài chính ~4tỷ! Khách cần mua đất đẹp khu vực Hưng Nguyên, Hưng Chính gần trục QL46.",
+    "Khách cần mua dự án tối thiểu 1hecta dọc đường ql46 ra Kcn Nam Cấm hoặc Cửa Lò"
+];
+foreach (var sample in realBuyerSamples)
+{
+    if (!SalerDealMatcher.IsGenuineBuyerDemand(sample, sample))
+        throw new Exception($"Genuine buyer sample was falsely rejected: {sample}");
+}
+
+string[] fakeBuyerSamples =
+[
+    "Tài chính 1.X tỷ, đất Nghi Ân đoạn gần Nghi Phú #bđsvinh #bđsnghệan #cuongvinhland #datnghian",
+    "👉Cần tiền làm việc lớn B.án lô Đất đẹp Trung Tâm Thị trấn Hưng Nguyên(nay là xóm Tân Hưng xã Hưng Nguyên,Nghệ An)",
+    "Tài chính dưới 4ty nên tham khảo lô đất này.Ngõ Nguyễn Kiệm,tp.Vinh - Nghệ An",
+    "18 cơ quan đơn vị về trung tâm hành chính tỉnh nghệ an. Ace nào sắp tới cần mua đất trên các tuyến đường quy hoạch lớn thì lh e : 097.297.8118 đất chính chủ.",
+    "Muốn mua đất an toàn? Nhất định không được bỏ qua bước này! #batdongsannghean"
+];
+foreach (var fake in fakeBuyerSamples)
+{
+    if (SalerDealMatcher.IsGenuineBuyerDemand(fake, fake))
+        throw new Exception($"Fake buyer/seller/advice sample should have been rejected: {fake}");
+}
+
+if (!SalerDealMatcher.IsSocialDirectoryNoise("Pages", "Pages\nCần Mua Đất Chính Chủ Tại Vinh\nEstate agent · 1.8K followers\nSee all")
+    || !SalerDealMatcher.IsSocialDirectoryNoise("Groups", "Groups\nHội mua bán đất Nghệ An"))
+{
+    throw new Exception("Social directory DOM noise (Pages/Groups) must be detected.");
+}
+
+var brokerF0Comment = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EvaluateCommentIntent(
+    "Phan Thanh Ngọc",
+    "NGUỒN F0 EM CÓ VÀI LÔ LH : 0372 38 3456 LÔ 1 : ĐẤT CỬA NAM - NGÕ SIÊU HẢI",
+    "Đất Xanh Nghệ An");
+if (brokerF0Comment.IsLead)
+    throw new Exception("Broker F0 self-advertisement comment must NOT be flagged as a buyer lead.");
+
+var timestampNameComment = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EvaluateCommentIntent(
+    "59m",
+    "ib giá giúp em 0912345678",
+    "Đất Xanh Nghệ An");
+if (timestampNameComment.IsLead)
+    throw new Exception("Timestamp-only commenter name ('59m') must be rejected.");
+
+// --- Shorthand "2,5t", 3-tier location & asymmetric price tolerance checks ---
+var shorthandPrice = RealEstateTextExtractor.ExtractPriceInfo("Cần mua nhà đất Nghi Kim. Tài chính 2,5t quay đầu.");
+if (shorthandPrice.ExactPrice != 2_500_000_000m)
+    throw new Exception($"Expected 2.5 billion for 'Tài chính 2,5t quay đầu', got Exact={shorthandPrice.ExactPrice}, Min={shorthandPrice.PriceMin}, Max={shorthandPrice.PriceMax}");
+
+var tierBuyer = new SalerBuyerDemandDto
+{
+    DemandKey = "TIER_BUYER",
+    BuyerName = "Khách Nghi Kim",
+    Province = "Tỉnh Nghệ An",
+    District = "Thành phố Vinh",
+    Ward = "Xã Nghi Kim",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    BudgetMinVnd = 2_000_000_000m,
+    BudgetMaxVnd = 2_000_000_000m,
+    SummaryText = "Cần mua đất Nghi Kim tài chính 2 tỷ",
+    CreatedAtUtc = DateTime.UtcNow
+};
+var offerTier1 = new SalerSellerOfferDto
+{
+    OfferKey = "TIER1",
+    Title = "Đất Xã Nghi Kim đẹp",
+    Province = "Tỉnh Nghệ An",
+    District = "Thành phố Vinh",
+    Ward = "Xã Nghi Kim",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 2_050_000_000m,
+    CreatedAtUtc = DateTime.UtcNow.AddDays(-3)
+};
+var offerTier2 = new SalerSellerOfferDto
+{
+    OfferKey = "TIER2",
+    Title = "Đất Xã Hưng Chính gần Vsip",
+    Province = "Tỉnh Nghệ An",
+    District = "Thành phố Vinh",
+    Ward = "Xã Hưng Chính",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 2_050_000_000m,
+    CreatedAtUtc = DateTime.UtcNow.AddDays(-2)
+};
+var offerTier3 = new SalerSellerOfferDto
+{
+    OfferKey = "TIER3",
+    Title = "Đất Thị xã Hoàng Mai",
+    Province = "Tỉnh Nghệ An",
+    District = "Thị xã Hoàng Mai",
+    Ward = "Phường Quỳnh Thiện",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 2_050_000_000m,
+    CreatedAtUtc = DateTime.UtcNow.AddMinutes(-1)
+};
+var tieredDeals = SalerDealMatcher.MatchDeals([tierBuyer], [offerTier3, offerTier2, offerTier1]);
+if (tieredDeals.Count != 1
+    || tieredDeals[0].MatchedOffers.Count != 3
+    || tieredDeals[0].MatchedOffers[0].Offer.OfferKey != "TIER1"
+    || tieredDeals[0].MatchedOffers[1].Offer.OfferKey != "TIER2"
+    || tieredDeals[0].MatchedOffers[2].Offer.OfferKey != "TIER3")
+{
+    throw new Exception("3-tier location ranking must prioritize Tier 1 (Exact) -> Tier 2 (Nearby/District) -> Tier 3 (Province) even when Tier 3 is newer.");
+}
+
+var tightLow = new SalerSellerOfferDto { OfferKey = "TL", Title = "Đất Nghi Kim 1.75 tỷ", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", PropertyType = "Đất nền", TransactionType = "BAN", PriceVnd = 1_750_000_000m, CreatedAtUtc = DateTime.UtcNow };
+var tightHigh = new SalerSellerOfferDto { OfferKey = "TH", Title = "Đất Nghi Kim 2.18 tỷ", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", PropertyType = "Đất nền", TransactionType = "BAN", PriceVnd = 2_180_000_000m, CreatedAtUtc = DateTime.UtcNow };
+var extHigh = new SalerSellerOfferDto { OfferKey = "EH", Title = "Đất Nghi Kim 2.38 tỷ", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", PropertyType = "Đất nền", TransactionType = "BAN", PriceVnd = 2_380_000_000m, CreatedAtUtc = DateTime.UtcNow };
+var tooHigh = new SalerSellerOfferDto { OfferKey = "TOOHIGH", Title = "Đất Nghi Kim 2.6 tỷ", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", PropertyType = "Đất nền", TransactionType = "BAN", PriceVnd = 2_600_000_000m, CreatedAtUtc = DateTime.UtcNow };
+var tooLow = new SalerSellerOfferDto { OfferKey = "TOOLOW", Title = "Đất Nghi Kim 1.1 tỷ", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", PropertyType = "Đất nền", TransactionType = "BAN", PriceVnd = 1_100_000_000m, CreatedAtUtc = DateTime.UtcNow };
+
+if (SalerDealMatcher.ScoreMatchDetailed(tierBuyer, tightLow).Score < 80
+    || SalerDealMatcher.ScoreMatchDetailed(tierBuyer, tightHigh).Score < 80)
+    throw new Exception("Tight price band (-15%..+10%) on Tier 1 should score >= 80.");
+if (SalerDealMatcher.ScoreMatchDetailed(tierBuyer, extHigh).Score < 55)
+    throw new Exception("Extended price band (+19% <= +20%) on Tier 1 should qualify.");
+if (SalerDealMatcher.ScoreMatchDetailed(tierBuyer, tooHigh).Score != 0
+    || SalerDealMatcher.ScoreMatchDetailed(tierBuyer, tooLow).Score != 0)
+    throw new Exception("Prices > +25% or < -40% must be hard-rejected with score 0.");
+
+var quayDauBuyer = new SalerBuyerDemandDto
+{
+    DemandKey = "QUAY_DAU",
+    BuyerName = "Khách quay đầu",
+    Province = "Tỉnh Nghệ An",
+    Ward = "Xã Nghi Kim",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    BudgetMinVnd = 2_000_000_000m,
+    BudgetMaxVnd = 2_000_000_000m,
+    SummaryText = "Cần mua đất Nghi Kim tài chính 2t quay đầu",
+    CreatedAtUtc = DateTime.UtcNow
+};
+var overQuayDau = new SalerSellerOfferDto { OfferKey = "OQD", Title = "Đất Nghi Kim 2.35 tỷ", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", PropertyType = "Đất nền", TransactionType = "BAN", PriceVnd = 2_350_000_000m, CreatedAtUtc = DateTime.UtcNow };
+if (SalerDealMatcher.ScoreMatchDetailed(quayDauBuyer, overQuayDau).Score != 0)
+    throw new Exception("Strict ceiling ('quay đầu') must hard-reject prices > +15%.");
+
+// --- Newest-first URL builder checks across all crawler modes ---
+var fbGroupFeed = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/groups/bdsnghean");
+var fbGroupTop = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/groups/bdsnghean?sorting_setting=TOP_POSTS");
+var fbGroupSearch = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/groups/bdsnghean/search/?q=dat");
+var fbSearchTop = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/search/top?q=dat");
+var fbSearchPosts = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/search/posts?q=dat");
+var fbPermalink = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.EnsureNewestFacebookUrl("https://www.facebook.com/groups/bdsnghean/posts/123456/");
+
+if (!fbGroupFeed.Contains("sorting_setting=CHRONOLOGICAL", StringComparison.Ordinal)
+    || !fbGroupTop.Contains("sorting_setting=CHRONOLOGICAL", StringComparison.Ordinal)
+    || fbGroupTop.Contains("TOP_POSTS", StringComparison.Ordinal))
+    throw new Exception("Facebook group feed URLs must enforce sorting_setting=CHRONOLOGICAL.");
+if (!fbGroupSearch.Contains("filters=", StringComparison.Ordinal)
+    || !fbSearchPosts.Contains("filters=", StringComparison.Ordinal)
+    || !fbSearchTop.Contains("/search/posts", StringComparison.Ordinal)
+    || !fbSearchTop.Contains("filters=", StringComparison.Ordinal))
+    throw new Exception("Facebook search URLs (including /search/top) must rewrite to /search/posts with newest filters.");
+if (fbPermalink != "https://www.facebook.com/groups/bdsnghean/posts/123456/")
+    throw new Exception("Facebook post permalink must remain unchanged.");
+
+var ntPage1 = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildNhaTotSearchUrl("mua-ban-bat-dong-san", "nghe-an", "đất vinh", 1);
+var ntPage2 = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildNhaTotSearchUrl("mua-ban-bat-dong-san", "nghe-an", null, 2);
+if (!ntPage1.Contains("sp=0", StringComparison.Ordinal) || !ntPage1.Contains("q=", StringComparison.Ordinal)
+    || !ntPage2.Contains("sp=0", StringComparison.Ordinal) || !ntPage2.Contains("page=2", StringComparison.Ordinal))
+    throw new Exception("BuildNhaTotSearchUrl must always enforce sp=0 (newest-first).");
+
+var bdsGeneric = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildBatdongsanSearchUrl("nha-dat-ban", "nghe-an", "mua ban nha dat", 1);
+var bdsSpecific = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildBatdongsanSearchUrl("nha-dat-ban", "nghe-an", "đất Nghi Kim", 2);
+if (!bdsGeneric.Contains("sortValue=1", StringComparison.Ordinal) || bdsGeneric.Contains("?k=", StringComparison.Ordinal)
+    || !bdsSpecific.Contains("sortValue=1", StringComparison.Ordinal) || !bdsSpecific.Contains("/p2?k=", StringComparison.Ordinal))
+    throw new Exception("BuildBatdongsanSearchUrl must always enforce sortValue=1 (newest-first).");
+
+var tiktokSearch = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildTikTokSearchUrl("bán đất TP Vinh");
+if (!tiktokSearch.StartsWith("https://www.tiktok.com/search/video?q=", StringComparison.Ordinal))
+    throw new Exception($"BuildTikTokSearchUrl must target /search/video?q=, got {tiktokSearch}");
+
+Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, SalerDealMatcher, newest-first across all modes, buyer-demand, 3-tier location, and price tolerance checks.");

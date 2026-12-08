@@ -486,8 +486,8 @@ namespace NhaTot.Web.Controllers
 
             const int pageSize = 8;
             var allLeads = leadsById.Values
-                .OrderByDescending(l => l.DoPhuHopPhanTram)
-                .ThenByDescending(l => l.NgayTao ?? DateTime.MinValue)
+                .OrderByDescending(l => l.NgayTao ?? DateTime.MinValue)
+                .ThenByDescending(l => l.DoPhuHopPhanTram)
                 .ToList();
             var tongNhuCau = allLeads.Count;
             var tongCoLink = allLeads.Count(l => !string.IsNullOrWhiteSpace(l.UrlNguon));

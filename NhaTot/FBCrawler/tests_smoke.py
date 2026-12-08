@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.crawler import build_facebook_search_url, normalize_playwright_cookies
+from src.crawler import build_facebook_search_url, ensure_newest_facebook_url, normalize_playwright_cookies
 from src.graphql_parser import parse_graphql_response_text
 from src.storage import PostCacheStorage
 from src.text_extractor import (
@@ -107,6 +107,22 @@ class CrawlerUnitSmokeTests(unittest.TestCase):
     def test_cookie_and_url_helpers(self) -> None:
         url = build_facebook_search_url("bán đất TP Vinh", sort_by_recent=True)
         self.assertIn("filters=", url)
+        url_forced = build_facebook_search_url("bán đất TP Vinh", sort_by_recent=False)
+        self.assertIn("filters=", url_forced)
+        self.assertEqual(url, url_forced)
+
+        self.assertIn(
+            "sorting_setting=CHRONOLOGICAL",
+            ensure_newest_facebook_url("https://www.facebook.com/groups/bdsnghean?sorting_setting=TOP_POSTS"),
+        )
+        self.assertIn(
+            "filters=",
+            ensure_newest_facebook_url("https://www.facebook.com/groups/bdsnghean/search/?q=dat"),
+        )
+        top_rewritten = ensure_newest_facebook_url("https://www.facebook.com/search/top?q=dat")
+        self.assertIn("/search/posts", top_rewritten)
+        self.assertIn("filters=", top_rewritten)
+
         cookies = normalize_playwright_cookies(
             [{"name": "c_user", "value": "10001", "sameSite": "no_restriction", "expirationDate": 1800000000}]
         )

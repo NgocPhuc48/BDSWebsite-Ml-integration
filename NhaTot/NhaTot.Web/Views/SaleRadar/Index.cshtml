@@ -91,11 +91,14 @@
         <div class="row align-items-center g-3">
             <div class="col-lg-8">
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                    <span class="badge bg-white bg-opacity-20 text-white border border-white border-opacity-25 rounded-pill px-3 py-1">
+                    <span class="badge bg-white bg-opacity-25 text-white border border-white border-opacity-25 rounded-pill px-3 py-1">
                         <i class="bi bi-briefcase-fill me-1"></i>Bàn Làm Việc Saler BĐS
                     </span>
                     <span class="badge @(plan.IsPro ? "bg-warning text-dark" : "bg-light text-dark") rounded-pill px-3 py-1">
                         Gói @plan.PlanCode
+                    </span>
+                    <span class="badge bg-success text-white rounded-pill px-3 py-1">
+                        <i class="bi bi-clock-history me-1"></i>Luôn ưu tiên bài mới nhất
                     </span>
                 </div>
                 <h2 class="fw-bold mb-2">Bắt khách cần mua &amp; Tự ghép nguồn bán để chốt hoa hồng</h2>
@@ -124,7 +127,7 @@
                 </div>
             </div>
             <div class="col-lg-4">
-                <div class="bg-white bg-opacity-10 border border-white border-opacity-20 rounded-4 p-3">
+                <div class="bg-white bg-opacity-10 border border-white border-opacity-25 rounded-4 p-3">
                     <div class="d-flex justify-content-between small mb-1">
                         <span>Lượt quét tháng này</span>
                         <strong>@plan.RadarScansUsedThisMonth / @plan.RadarScansLimitPerMonth</strong>
@@ -279,6 +282,7 @@
                         <div class="bg-light px-4 py-2 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <span class="badge bg-success rounded-pill px-3">Độ khớp cao nhất: @pair.BestScore%</span>
+                                <span class="badge @(buyer.TransactionType == "THUE" ? "bg-info text-dark" : "bg-primary text-white") rounded-pill">@(buyer.TransactionType == "THUE" ? "Cần thuê" : "Cần mua")</span>
                                 <span class="badge bg-white text-dark border">@buyer.SourceBadge</span>
                                 <span class="badge @StatusBadge(buyer.Status) status-badge">@StatusLabel(buyer.Status)</span>
                             </div>
@@ -289,7 +293,7 @@
                             <!-- Left Column: Buyer Demand -->
                             <div class="col-lg-5 p-4 border-end bg-light bg-opacity-25">
                                 <div class="small text-uppercase fw-bold text-primary mb-2">
-                                    <i class="bi bi-person-raised-hand me-1"></i>Đầu cầu: Khách đang cần mua
+                                    <i class="bi bi-person-raised-hand me-1"></i>@(buyer.TransactionType == "THUE" ? "Đầu cầu: Khách đang cần thuê" : "Đầu cầu: Khách đang cần mua")
                                 </div>
                                 <h5 class="fw-bold text-dark mb-1">@buyer.BuyerName</h5>
                                 <div class="d-flex flex-wrap gap-1 mb-2">
@@ -354,6 +358,7 @@
                                             <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
                                                 <div>
                                                     <span class="badge bg-success text-white me-1">Khớp @mo.MatchScore%</span>
+                                                    <span class="badge @(offer.TransactionType == "THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle") me-1">@(offer.TransactionType == "THUE" ? "Cho thuê" : "Bán")</span>
                                                     <span class="badge bg-white text-dark border me-1">@offer.SourceLabel</span>
                                                     <strong class="text-dark">@offer.Title</strong>
                                                 </div>
@@ -450,7 +455,7 @@
         <div class="saler-card p-4">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div>
-                    <h5 class="fw-bold mb-0"><i class="bi bi-people-fill text-primary me-2"></i>Danh sách khách cần mua (Bình luận &amp; Bài đăng DEMAND)</h5>
+                    <h5 class="fw-bold mb-0"><i class="bi bi-people-fill text-primary me-2"></i>Danh sách khách cần mua / cần thuê (Bình luận &amp; Bài đăng)</h5>
                     <small class="text-muted">Bấm vào số nguồn bán khớp để chuyển sang thẻ Ghép Kèo 2 Đầu.</small>
                 </div>
             </div>
@@ -483,6 +488,7 @@
                                     <td>
                                         <div class="fw-bold text-dark">@b.BuyerName</div>
                                         <div class="d-flex flex-wrap gap-1 mt-1">
+                                            <span class="badge @(b.TransactionType == "THUE" ? "bg-info-subtle text-info-emphasis border border-info-subtle" : "bg-primary-subtle text-primary border border-primary-subtle")">@(b.TransactionType == "THUE" ? "Cần thuê" : "Cần mua")</span>
                                             <span class="badge bg-light text-dark border">@b.SourceBadge</span>
                                             <span class="badge bg-success-subtle text-success border">@b.IntentScore.ToString("0")%</span>
                                         </div>
@@ -529,7 +535,7 @@
                                         }
                                         else
                                         {
-                                            <span class="badge bg-info-subtle text-info-emphasis border">Bài DEMAND</span>
+                                            <span class="badge @(b.TransactionType == "THUE" ? "bg-info-subtle text-info-emphasis border border-info-subtle" : "bg-primary-subtle text-primary border border-primary-subtle")">@(b.TransactionType == "THUE" ? "Tin cần thuê" : "Tin cần mua")</span>
                                         }
                                     </td>
                                     <td class="text-end text-nowrap">
@@ -560,7 +566,7 @@
     {
         <div class="saler-card p-4 mb-4">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <h5 class="fw-bold mb-0"><i class="bi bi-cloud-download-fill text-primary me-2"></i>Quét bổ sung nguồn bán (OFFER) hoặc bài tìm mua (DEMAND) 4 nền tảng</h5>
+                <h5 class="fw-bold mb-0"><i class="bi bi-cloud-download-fill text-primary me-2"></i>Quét bổ sung nguồn đang rao bán / cho thuê hoặc khách đăng cần mua / cần thuê</h5>
                 <button class="btn btn-sm btn-outline-primary rounded-pill px-3" type="button" data-bs-toggle="collapse" data-bs-target="#quickSalerCrawlBox">
                     Mở / Thu gọn công cụ quét
                 </button>
@@ -590,8 +596,8 @@
                     <div class="col-md-3">
                         <label class="form-label small fw-semibold text-muted">Mục tiêu cào</label>
                         <select name="demandOnly" class="form-select form-select-sm">
-                            <option value="false" selected>Nguồn đang rao bán (OFFER)</option>
-                            <option value="true">Khách đăng tìm mua (DEMAND)</option>
+                            <option value="false" selected>Nguồn đang rao bán / cho thuê</option>
+                            <option value="true">Khách đăng cần mua / cần thuê</option>
                         </select>
                     </div>
                     <div class="col-md-6">
@@ -641,7 +647,10 @@
                                 var zaloSeller = SalerDealMatcher.BuildZaloUrl(o.SellerPhone);
                                 <tr>
                                     <td style="max-width:340px;">
-                                        <span class="badge bg-light text-dark border mb-1">@o.SourceLabel</span>
+                                        <div class="d-flex flex-wrap gap-1 mb-1">
+                                            <span class="badge @(o.TransactionType == "THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">@(o.TransactionType == "THUE" ? "Cho thuê" : "Bán")</span>
+                                            <span class="badge bg-light text-dark border">@o.SourceLabel</span>
+                                        </div>
                                         <div class="fw-semibold text-dark">@o.Title</div>
                                     </td>
                                     <td>

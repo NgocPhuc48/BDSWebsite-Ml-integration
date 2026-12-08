@@ -42,8 +42,35 @@ public sealed class MultiSourcePlaywrightCrawler(
         string RawJson,
         DateTime? PostedAtUtc);
 
-    private const string FacebookRecentPostsFilter =
-        "eyJyZWNlbnRfcG9zdHM6MCI6IntcIm5hbWVcIjpcInJlY2VudF9wb3N0c1wiLFwiYXJnc1wiOlwiXCJ9In0%3D";
+    /// <summary>Tạo URL tìm kiếm Nhà Tốt luôn kèm sắp xếp tin mới nhất (sp=0).</summary>
+    public static string BuildNhaTotSearchUrl(string txSlug, string provinceSlug, string? keyword, int pageNo = 1)
+    {
+        var queryParts = new List<string> { "sp=0" };
+        if (!string.IsNullOrWhiteSpace(keyword))
+            queryParts.Add($"q={Uri.EscapeDataString(keyword.Trim())}");
+        if (pageNo > 1)
+            queryParts.Add($"page={pageNo}");
+        return $"https://www.nhatot.com/{txSlug}-{provinceSlug}?{string.Join("&", queryParts)}";
+    }
+
+    /// <summary>Tạo URL tìm kiếm Batdongsan luôn kèm bộ lọc Tin mới nhất (sortValue=1).</summary>
+    public static string BuildBatdongsanSearchUrl(string txSlug, string provinceSlug, string? keyword, int pageNo = 1)
+    {
+        var basePath = $"https://batdongsan.com.vn/{txSlug}-{provinceSlug}";
+        var kwNorm = RealEstateTextExtractor.Normalize(keyword ?? "");
+        var isGenericKeyword = string.IsNullOrWhiteSpace(kwNorm)
+            || kwNorm is "mua ban nha dat" or "mua ban bat dong san" or "cho thue nha dat" or "cho thue bat dong san";
+        var querySuffix = !isGenericKeyword
+            ? $"?k={Uri.EscapeDataString(keyword!.Trim())}&sortValue=1"
+            : "?sortValue=1";
+        return pageNo <= 1
+            ? $"{basePath}{querySuffix}"
+            : $"{basePath}/p{pageNo}{querySuffix}";
+    }
+
+    /// <summary>Tạo URL tìm kiếm video TikTok theo từ khóa.</summary>
+    public static string BuildTikTokSearchUrl(string query)
+        => $"https://www.tiktok.com/search/video?q={Uri.EscapeDataString((query ?? "").Trim())}";
 
     private static readonly Dictionary<string, SourceDefinition> SourceCatalog = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -322,7 +349,7 @@ public sealed class MultiSourcePlaywrightCrawler(
             var batchCanonicalHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var batchExtIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var item in candidates.Take(Math.Max(effectiveMax * 3, 250)))
+            foreach (var item in candidates.OrderByDescending(c => c.PostedAtUtc ?? DateTime.MinValue).Take(Math.Max(effectiveMax * 3, 250)))
             {
                 if (ct.IsCancellationRequested) break;
                 if (inserted >= effectiveMax) break;
@@ -559,11 +586,6 @@ public sealed class MultiSourcePlaywrightCrawler(
         var txSlug = string.Equals(request.TransactionType, "CHO_THUE", StringComparison.OrdinalIgnoreCase)
             ? "thue-bat-dong-san"
             : "mua-ban-bat-dong-san";
-        var baseUrl = $"https://www.nhatot.com/{txSlug}-{provinceSlug}";
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-        {
-            baseUrl += $"?q={Uri.EscapeDataString(request.Keyword.Trim())}";
-        }
 
         await using var browser = await LaunchBrowserAsync(playwright, headless);
         await using var context = await NewContextAsync(browser);
@@ -576,14 +598,14 @@ public sealed class MultiSourcePlaywrightCrawler(
             if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
                 break;
 
-            var pageUrl = pageNo == 1
-                ? baseUrl
-                : baseUrl.Contains('?', StringComparison.Ordinal)
-                    ? $"{baseUrl}&page={pageNo}"
-                    : $"{baseUrl}?page={pageNo}";
+            var pageUrl = BuildNhaTotSearchUrl(txSlug, provinceSlug, request.Keyword, pageNo);
 
             await page.GotoAsync(pageUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
             await page.WaitForTimeoutAsync(pageNo == 1 ? 2000 : 1200);
+            if (pageNo == 1)
+            {
+                await TrySelectNewestNhaTotSortAsync(page, ct);
+            }
 
             var html = await page.ContentAsync();
             var title = await page.TitleAsync();
@@ -699,6 +721,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                 break;
         }
 
+        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
         return ("COMPLETED", items.Count == 0 ? "Đã truy cập NhaTot.com nhưng không bóc được tin phù hợp." : null, items);
     }
 
@@ -711,11 +734,6 @@ public sealed class MultiSourcePlaywrightCrawler(
         var txSlug = string.Equals(request.TransactionType, "CHO_THUE", StringComparison.OrdinalIgnoreCase)
             ? "nha-dat-cho-thue"
             : "nha-dat-ban";
-        var basePath = $"https://batdongsan.com.vn/{txSlug}-{provinceSlug}";
-        var kwNorm = RealEstateTextExtractor.Normalize(request.Keyword);
-        var isGenericKeyword = string.IsNullOrWhiteSpace(kwNorm)
-            || kwNorm is "mua ban nha dat" or "mua ban bat dong san" or "cho thue nha dat" or "cho thue bat dong san";
-        var querySuffix = !isGenericKeyword ? $"?k={Uri.EscapeDataString(request.Keyword.Trim())}" : "";
 
         await using var browser = await LaunchBrowserAsync(playwright, headless);
         await using var context = await NewContextAsync(browser);
@@ -728,9 +746,7 @@ public sealed class MultiSourcePlaywrightCrawler(
             if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
                 break;
 
-            var pageUrl = pageNo == 1
-                ? $"{basePath}{querySuffix}"
-                : $"{basePath}/p{pageNo}{querySuffix}";
+            var pageUrl = BuildBatdongsanSearchUrl(txSlug, provinceSlug, request.Keyword, pageNo);
 
             await page.GotoAsync(pageUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
             await page.WaitForTimeoutAsync(pageNo == 1 ? 2500 : 1800);
@@ -820,6 +836,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                 break;
         }
 
+        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
         return ("COMPLETED", items.Count == 0 ? "Đã truy cập Batdongsan.com.vn nhưng không bóc được tin phù hợp." : null, items);
     }
 
@@ -831,7 +848,7 @@ public sealed class MultiSourcePlaywrightCrawler(
         var searchQuery = request.Keyword.Contains(request.Province, StringComparison.OrdinalIgnoreCase)
             ? request.Keyword
             : $"{request.Keyword} {request.Province}";
-        var url = $"https://www.tiktok.com/search?q={Uri.EscapeDataString(searchQuery)}";
+        var url = BuildTikTokSearchUrl(searchQuery);
 
         await using var browser = await LaunchBrowserAsync(playwright, headless);
         await using var context = await NewContextAsync(browser);
@@ -866,7 +883,7 @@ public sealed class MultiSourcePlaywrightCrawler(
         var queriesToTry = new List<string> { url };
         if (!string.Equals(broadQuery, searchQuery, StringComparison.OrdinalIgnoreCase))
         {
-            queriesToTry.Add($"https://www.tiktok.com/search?q={Uri.EscapeDataString(broadQuery)}");
+            queriesToTry.Add(BuildTikTokSearchUrl(broadQuery));
         }
 
         foreach (var targetSearchUrl in queriesToTry)
@@ -876,6 +893,7 @@ public sealed class MultiSourcePlaywrightCrawler(
 
             await page.GotoAsync(targetSearchUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
             await page.WaitForTimeoutAsync(3000);
+            await TrySelectNewestTikTokFilterAsync(page, ct);
 
             for (var i = 0; i < 3 && items.Count < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
             {
@@ -944,6 +962,7 @@ public sealed class MultiSourcePlaywrightCrawler(
             }
         }
 
+        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
         return ("COMPLETED", items.Count == 0 ? "Không đọc được video TikTok phù hợp (hoặc bị giới hạn tìm kiếm)." : null, items);
     }
 
@@ -1023,25 +1042,29 @@ public sealed class MultiSourcePlaywrightCrawler(
             {
                 foreach (var gUrl in groupUrls.Take(8))
                 {
-                    var trimmedGroup = gUrl.TrimEnd('/');
-                    if (trimmedGroup.Contains("/groups/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(request.Keyword))
+                    var cleanBase = Uri.TryCreate(gUrl, UriKind.Absolute, out var parsedGroup)
+                        ? parsedGroup.GetLeftPart(UriPartial.Path).TrimEnd('/')
+                        : gUrl.TrimEnd('/');
+                    if (cleanBase.Contains("/groups/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(request.Keyword))
                     {
-                        targetUrls.Add($"{trimmedGroup}/search/?q={Uri.EscapeDataString(request.Keyword)}&filters={FacebookRecentPostsFilter}");
+                        targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
+                            $"{cleanBase}/search/?q={Uri.EscapeDataString(request.Keyword)}"));
                     }
                     else
                     {
-                        targetUrls.Add(trimmedGroup);
+                        targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(gUrl));
                     }
                 }
             }
             else
             {
-                targetUrls.Add($"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(request.Keyword)}&filters={FacebookRecentPostsFilter}");
+                targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
+                    $"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(request.Keyword)}"));
                 if (!string.Equals(broadKeyword, request.Keyword, StringComparison.OrdinalIgnoreCase))
                 {
-                    targetUrls.Add($"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(broadKeyword)}&filters={FacebookRecentPostsFilter}");
+                    targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
+                        $"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(broadKeyword)}"));
                 }
-                targetUrls.Add($"https://www.facebook.com/search/top?q={Uri.EscapeDataString(request.Keyword)}");
             }
 
             var maxScrolls = Math.Clamp((request.MaxItemsPerSource / 4) + 4, 6, 26);
@@ -1052,7 +1075,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                 var targetUrl = targetUrls[urlIdx];
                 if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
                     break;
-                if (groupUrls.Count == 0 && urlIdx == targetUrls.Count - 1 && items.Count >= Math.Min(request.MaxItemsPerSource, 10))
+                if (groupUrls.Count == 0 && urlIdx > 0 && items.Count >= Math.Min(request.MaxItemsPerSource, 10))
                     break;
 
                 await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45_000 });
@@ -1065,6 +1088,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                     return (blockReason.Value.Status, blockReason.Value.Message, items);
 
                 await TryEnableFacebookRecentPostsToggleAsync(page, ct);
+                await TrySelectNewestFacebookGroupSortAsync(page, ct);
 
                 var staleScrolls = 0;
                 for (var i = 0; i < maxScrolls && items.Count < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
@@ -1143,7 +1167,80 @@ public sealed class MultiSourcePlaywrightCrawler(
             }
         }
 
+        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
         return ("COMPLETED", items.Count == 0 ? "Không tìm thấy bài Facebook phù hợp cho từ khóa." : null, items);
+    }
+
+    private static async Task TrySelectNewestNhaTotSortAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        try
+        {
+            var opened = await page.EvaluateAsync<bool>(@"() => {
+                const triggerPattern = /^(tin liên quan|giá thấp|giá cao|phổ biến|sắp xếp)/i;
+                const nodes = Array.from(document.querySelectorAll('button, div[role=""button""], span[role=""button""], a[role=""button""]'));
+                for (const el of nodes) {
+                    const txt = (el.innerText || '').trim().split('\n')[0].trim();
+                    if (txt.length <= 40 && triggerPattern.test(txt)) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+            if (!opened) return;
+            await page.WaitForTimeoutAsync(700);
+            var picked = await page.EvaluateAsync<bool>(@"() => {
+                const newestPattern = /(tin mới trước|mới nhất)/i;
+                const options = Array.from(document.querySelectorAll('li, div[role=""option""], div[role=""menuitem""], button, a, span'));
+                for (const opt of options) {
+                    const txt = (opt.innerText || '').trim();
+                    if (txt.length > 0 && txt.length <= 40 && newestPattern.test(txt)) {
+                        opt.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+            if (picked) await page.WaitForTimeoutAsync(1500);
+        }
+        catch { }
+    }
+
+    private static async Task TrySelectNewestTikTokFilterAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        try
+        {
+            var opened = await page.EvaluateAsync<bool>(@"() => {
+                const triggerPattern = /(bộ lọc|sắp xếp|filter|sort by|ngày đăng|date posted)/i;
+                const nodes = Array.from(document.querySelectorAll('button, div[role=""button""], span[role=""button""]'));
+                for (const el of nodes) {
+                    const txt = (el.innerText || '').trim().split('\n')[0].trim();
+                    if (txt.length > 0 && txt.length <= 40 && triggerPattern.test(txt)) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+            if (!opened) return;
+            await page.WaitForTimeoutAsync(700);
+            var picked = await page.EvaluateAsync<bool>(@"() => {
+                const newestPattern = /(mới nhất|most recent|tuần này|this week|hôm nay|today)/i;
+                const options = Array.from(document.querySelectorAll('div[role=""option""], div[role=""menuitem""], li, label, span, button'));
+                for (const opt of options) {
+                    const txt = (opt.innerText || '').trim();
+                    if (txt.length > 0 && txt.length <= 40 && newestPattern.test(txt)) {
+                        opt.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+            if (picked) await page.WaitForTimeoutAsync(1500);
+        }
+        catch { }
     }
 
     private static async Task TryEnableFacebookRecentPostsToggleAsync(IPage page, CancellationToken ct)
@@ -1179,6 +1276,56 @@ public sealed class MultiSourcePlaywrightCrawler(
         catch
         {
             // Bỏ qua nếu trang hiện tại không có bộ lọc Recent posts
+        }
+    }
+
+    private static async Task TrySelectNewestFacebookGroupSortAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !page.Url.Contains("/groups/", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            var opened = await page.EvaluateAsync<bool>(@"() => {
+                const triggerPattern = /^(phù hợp nhất|hoạt động gần đây|bài viết nổi bật|most relevant|recent activity|top posts)$/i;
+                const nodes = Array.from(document.querySelectorAll('div[role=""button""], span[role=""button""], a[role=""button""]'));
+                for (const el of nodes) {
+                    const txt = (el.innerText || '').trim().split('\n')[0].trim();
+                    if (triggerPattern.test(txt)) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+
+            if (!opened) return;
+            await page.WaitForTimeoutAsync(900);
+
+            var picked = await page.EvaluateAsync<bool>(@"() => {
+                const newestPattern = /(bài viết mới|mới nhất|new posts|most recent)/i;
+                const options = Array.from(document.querySelectorAll('div[role=""menuitem""], div[role=""menuitemradio""], span'));
+                for (const opt of options) {
+                    const txt = (opt.innerText || '').trim();
+                    if (txt.length > 40) continue;
+                    if (newestPattern.test(txt)) {
+                        opt.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+
+            if (picked)
+            {
+                await page.WaitForTimeoutAsync(1800);
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu trang nhóm không hiển thị menu sắp xếp
         }
     }
 
@@ -2052,19 +2199,7 @@ public sealed class MultiSourcePlaywrightCrawler(
     }
 
     private static bool IsLikelyBuyerDemandCandidate(CrawledItemCandidate item)
-    {
-        var combined = RealEstateTextExtractor.Normalize($"{item.Title} {item.Content}");
-        if (string.IsNullOrWhiteSpace(combined))
-            return false;
-
-        string[] demandSignals =
-        [
-            "can mua", "tim mua", "can thue", "tim thue", "tai chinh", "ngan sach",
-            "ai co", "can tim", "muon mua", "muon thue", "nhu cau mua", "khach tim",
-            "tim dat", "tim nha"
-        ];
-        return demandSignals.Any(s => combined.Contains(s, StringComparison.Ordinal));
-    }
+        => SalerDealMatcher.IsGenuineBuyerDemand(item.Title, item.Content);
 
     private static bool IsNhaTotRealEstateCategory(string? category)
     {
@@ -2084,6 +2219,8 @@ public sealed class MultiSourcePlaywrightCrawler(
 
     private static bool IsRelevantRealEstateCandidate(CrawledItemCandidate item, string targetProvince)
     {
+        if (SalerDealMatcher.IsSocialDirectoryNoise(item.Title, item.Content))
+            return false;
         if (!IsNhaTotRealEstateCategory(item.PropertyTypeHint))
             return false;
         if (!IsTargetProvince(item.ProvinceHint, targetProvince))

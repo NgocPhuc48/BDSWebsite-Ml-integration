@@ -71,8 +71,8 @@
                                 <a href="/BayGia/ChiTiet/@target.MaMucTieu" class="fw-semibold text-primary text-decoration-none">
                                     #@target.MaMucTieu · @(target.TenLoaiBds ?? "Bất động sản")
                                 </a>
-                                <span class="badge rounded-pill @(target.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger")" style="font-size: 0.72rem;">
-                                    @(target.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Mua bán")
+                                <span class="badge rounded-pill @(target.LoaiGiaoDich == "CHO_THUE" ? "bg-info-subtle text-info-emphasis border border-info-subtle" : "bg-primary-subtle text-primary border border-primary-subtle")" style="font-size: 0.72rem;">
+                                    @(target.LoaiGiaoDich == "CHO_THUE" ? "Cần thuê" : "Cần mua")
                                 </span>
                             </div>
                             @if (criteriaList.Count > 0)

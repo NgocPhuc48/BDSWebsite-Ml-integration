@@ -6,7 +6,7 @@ import json
 import logging
 import random
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Page, Response, Route
@@ -29,21 +29,64 @@ logger = logging.getLogger(__name__)
 BLOCKED_RESOURCE_TYPES = {"image", "media", "font"}
 
 
-def build_facebook_search_url(keyword: str, sort_by_recent: bool = True) -> str:
-    """Tạo đường dẫn tìm kiếm bài đăng Facebook kèm bộ lọc thời gian mới nhất (rp_chrono_sort)."""
-    encoded_keyword = quote(keyword.strip())
-    base_url = f"https://www.facebook.com/search/posts?q={encoded_keyword}"
-
-    if not sort_by_recent:
-        return base_url
-
-    chrono_filter = {
-        "rp_chrono_sort:0": json.dumps({"name": "chronosort", "args": ""})
+def build_facebook_newest_filter_param() -> str:
+    """Tạo chuỗi query filters ép Facebook trả về bài viết mới nhất theo thời gian thực."""
+    combined_filter = {
+        "rp_chrono_sort:0": json.dumps({"name": "chronosort", "args": ""}),
+        "recent_posts:0": json.dumps({"name": "recent_posts", "args": ""}),
     }
     encoded_filter = base64.b64encode(
-        json.dumps(chrono_filter).encode("utf-8")
+        json.dumps(combined_filter, separators=(",", ":")).encode("utf-8")
     ).decode("utf-8")
-    return f"{base_url}&filters={quote(encoded_filter)}"
+    return quote(encoded_filter)
+
+
+def build_facebook_search_url(keyword: str, sort_by_recent: bool = True) -> str:
+    """Tạo đường dẫn tìm kiếm bài đăng Facebook luôn kèm bộ lọc bài viết mới nhất (rp_chrono_sort + recent_posts)."""
+    del sort_by_recent  # Mọi chế độ đều bắt buộc lọc bài viết mới nhất
+    encoded_keyword = quote(keyword.strip())
+    base_url = f"https://www.facebook.com/search/posts?q={encoded_keyword}"
+    return f"{base_url}&filters={build_facebook_newest_filter_param()}"
+
+
+def ensure_newest_facebook_url(url: str) -> str:
+    """Chuẩn hóa mọi URL Facebook (nhóm, tìm kiếm nhóm, tìm kiếm toàn cục) sang chế độ mới nhất."""
+    trimmed = (url or "").strip()
+    if not trimmed:
+        return ""
+    parsed = urlsplit(trimmed)
+    host = (parsed.hostname or "").lower()
+    if "facebook.com" not in host:
+        return trimmed
+
+    path = parsed.path or ""
+    lowered_path = path.lower()
+    lowered_all = trimmed.lower()
+    if any(p in lowered_path for p in ("/posts/", "/permalink/", "/videos/", "/reel/", "/photo")) or any(
+        k in lowered_all for k in ("story_fbid", "pfbid")
+    ):
+        return trimmed
+
+    is_search_top = lowered_path in ("/search/top", "/search/top/")
+    is_search_posts = lowered_path in ("/search/posts", "/search/posts/")
+    is_group = "/groups/" in lowered_path
+    is_group_search = is_group and (lowered_path.endswith("/search") or lowered_path.endswith("/search/"))
+
+    if not (is_search_top or is_search_posts or is_group):
+        return trimmed
+
+    new_path = "/search/posts" if is_search_top else path
+    if is_search_top or is_search_posts or is_group_search:
+        raw_pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "filters"]
+        query_parts = [f"{quote(k)}={quote(v)}" for k, v in raw_pairs]
+        query_parts.append(f"filters={build_facebook_newest_filter_param()}")
+        new_query = "&".join(query_parts)
+    else:
+        pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "sorting_setting"]
+        pairs.append(("sorting_setting", "CHRONOLOGICAL"))
+        new_query = urlencode(pairs)
+
+    return urlunsplit((parsed.scheme, parsed.netloc, new_path, new_query, ""))
 
 
 def normalize_playwright_cookies(raw_cookies: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -276,6 +319,64 @@ class FacebookKeywordCrawler:
             )
         return fallback_list
 
+    async def _try_enable_newest_ui(self, page: Page) -> None:
+        """Cố gắng bật bộ lọc bài viết mới nhất trên giao diện Facebook nếu đang hiển thị công tắc/menu."""
+        try:
+            toggled = await page.evaluate(
+                """() => {
+                    const pattern = /recent\\s*posts|bài\\s*viết\\s*gần\\s*đây|mới\\s*nhất/i;
+                    const switches = Array.from(document.querySelectorAll('[role="switch"], input[role="switch"], input[type="checkbox"]'));
+                    for (const sw of switches) {
+                        const aria = (sw.getAttribute('aria-label') || '') + ' ' + (sw.closest('[role="listitem"], label, div')?.innerText || '');
+                        if (!pattern.test(aria)) continue;
+                        const checked = sw.getAttribute('aria-checked') === 'true' || sw.checked === true;
+                        if (!checked) {
+                            sw.click();
+                            return true;
+                        }
+                        return false;
+                    }
+                    return false;
+                }"""
+            )
+            if toggled:
+                await asyncio.sleep(2.0)
+
+            opened = await page.evaluate(
+                """() => {
+                    const triggerPattern = /^(phù hợp nhất|hoạt động gần đây|bài viết nổi bật|most relevant|recent activity|top posts)$/i;
+                    const nodes = Array.from(document.querySelectorAll('div[role="button"], span[role="button"], a[role="button"]'));
+                    for (const el of nodes) {
+                        const txt = (el.innerText || '').trim().split('\\n')[0].trim();
+                        if (triggerPattern.test(txt)) {
+                            el.click();
+                            return true;
+                        }
+                    }
+                    return false;
+                }"""
+            )
+            if opened:
+                await asyncio.sleep(0.8)
+                picked = await page.evaluate(
+                    """() => {
+                        const newestPattern = /(bài viết mới|mới nhất|new posts|most recent)/i;
+                        const options = Array.from(document.querySelectorAll('div[role="menuitem"], div[role="menuitemradio"], span'));
+                        for (const opt of options) {
+                            const txt = (opt.innerText || '').trim();
+                            if (txt.length > 0 && txt.length <= 40 && newestPattern.test(txt)) {
+                                opt.click();
+                                return true;
+                            }
+                        }
+                        return false;
+                    }"""
+                )
+                if picked:
+                    await asyncio.sleep(1.5)
+        except Exception as exc:
+            logger.debug("Bỏ qua bật UI lọc mới nhất trên trang hiện tại: %s", exc)
+
     async def crawl_single_keyword(
         self, page: Page, keyword: str, max_posts: int
     ) -> list[CrawledPost]:
@@ -302,8 +403,8 @@ class FacebookKeywordCrawler:
         page.on("response", on_response)
 
         try:
-            target_url = build_facebook_search_url(keyword, sort_by_recent=self.config.sort_by_recent)
-            logger.info("Bắt đầu tìm kiếm từ khóa: '%s'", keyword)
+            target_url = ensure_newest_facebook_url(build_facebook_search_url(keyword, sort_by_recent=True))
+            logger.info("Bắt đầu tìm kiếm từ khóa (lọc mới nhất): '%s'", keyword)
 
             await page.goto(
                 target_url,
@@ -314,6 +415,8 @@ class FacebookKeywordCrawler:
 
             if not await self._is_session_healthy(page):
                 return []
+
+            await self._try_enable_newest_ui(page)
 
             # 1. Thu thập ngay loạt bài viết đầu tiên nằm sẵn trong SSR JSON
             for post in await self._extract_initial_ssr_posts(page, keyword):
@@ -356,7 +459,12 @@ class FacebookKeywordCrawler:
             if pending_tasks:
                 await asyncio.gather(*list(pending_tasks), return_exceptions=True)
 
-        final_posts = list(collected.values())[:max_posts]
+        sorted_posts = sorted(
+            collected.values(),
+            key=lambda p: p.posted_time or "",
+            reverse=True,
+        )
+        final_posts = sorted_posts[:max_posts]
         saved_count = self.storage.save_posts(final_posts)
         logger.info("Hoàn tất từ khóa '%s': %d bài thu được (%d bài lưu mới vào SQLite)", keyword, len(final_posts), saved_count)
         return final_posts
@@ -399,7 +507,12 @@ class FacebookKeywordCrawler:
             finally:
                 await context.close()
 
+        ordered_merged = sorted(
+            merged_posts.values(),
+            key=lambda p: p.posted_time or "",
+            reverse=True,
+        )
         return [
             post.to_dict(include_enriched=self.config.include_enriched_fields)
-            for post in merged_posts.values()
+            for post in ordered_merged
         ]

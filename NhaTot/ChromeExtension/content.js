@@ -21,9 +21,51 @@
     return null;
   }
 
+  async function trySelectNewestSortOnPage() {
+    try {
+      const feedTrigger = /^(phù hợp nhất|hoạt động gần đây|bài viết nổi bật|most relevant|recent activity|top posts)$/i;
+      const feedNewest = /(bài viết mới|mới nhất|new posts|most recent)/i;
+      const buttons = Array.from(document.querySelectorAll('div[role="button"], span[role="button"], a[role="button"]'));
+      const openFeedBtn = buttons.find(el => feedTrigger.test((el.innerText || '').trim().split('\n')[0].trim()));
+      if (openFeedBtn) {
+        openFeedBtn.click();
+        await sleep(700);
+        const options = Array.from(document.querySelectorAll('div[role="menuitem"], div[role="menuitemradio"], span'));
+        const newestOpt = options.find(opt => {
+          const txt = (opt.innerText || '').trim();
+          return txt.length > 0 && txt.length <= 40 && feedNewest.test(txt);
+        });
+        if (newestOpt) {
+          newestOpt.click();
+          await sleep(1200);
+        }
+      }
+
+      const commentTrigger = /^(phù hợp nhất|bình luận hàng đầu|most relevant|top comments)$/i;
+      const commentNewest = /(mới nhất|newest)/i;
+      const commentBtns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'));
+      const openCmtBtn = commentBtns.find(el => commentTrigger.test((el.innerText || '').trim().split('\n')[0].trim()));
+      if (openCmtBtn) {
+        openCmtBtn.click();
+        await sleep(500);
+        const cOptions = Array.from(document.querySelectorAll('div[role="menuitem"], div[role="menuitemradio"], span'));
+        const newestCmtOpt = cOptions.find(opt => {
+          const txt = (opt.innerText || '').trim();
+          return txt.length > 0 && txt.length <= 40 && commentNewest.test(txt);
+        });
+        if (newestCmtOpt) {
+          newestCmtOpt.click();
+          await sleep(800);
+        }
+      }
+    } catch {}
+  }
+
   async function scrapeCurrentFacebookTab(scrollSteps) {
     const channelName = (document.querySelector('h1')?.innerText || document.title || 'Facebook').trim();
     const steps = Math.max(1, Math.min(20, Number(scrollSteps) || 6));
+
+    await trySelectNewestSortOnPage();
 
     for (let i = 0; i < steps; i++) {
       window.scrollBy(0, 1100);
@@ -64,9 +106,13 @@
       }
 
       const entry = postsMap.get(postUrl);
+      const tsRegex = /^\d+\s*(?:s|m|h|d|w|y|giây|phút|giờ|ngày|tuần|năm|sec|min|hr|day|wk|yr)s?$/i;
       const subArticles = Array.from(art.querySelectorAll('div[role="article"]'));
       for (const cArt of subArticles) {
-        const cLink = cArt.querySelector('a[href*="facebook.com/"]');
+        const cCandidates = Array.from(cArt.querySelectorAll('a[href*="facebook.com/"]'))
+          .map(a => ({ a, txt: (a.innerText || '').trim(), href: a.href || '' }))
+          .filter(x => x.txt && !tsRegex.test(x.txt) && !noiseBtnRegex.test(x.txt));
+        const cLink = (cCandidates.find(x => !x.href.includes('comment_id=')) || cCandidates[0])?.a;
         const commenterName = (cLink?.innerText || '').trim();
         const commenterProfileUrl = cleanHref(cLink?.href || '');
         const parts = Array.from(cArt.querySelectorAll('div[dir="auto"], span[dir="auto"]'))

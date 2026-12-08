@@ -80,6 +80,7 @@ namespace NhaTot.Web.Models
     {
         public string NguonTin { get; set; } = string.Empty; // "TinDang" hoặc "LeadMXH"
         public long Id { get; set; }
+        public string LoaiGiaoDich { get; set; } = "BAN";
         public string TieuDe { get; set; } = string.Empty;
         public decimal? GiaRaoVnd { get; set; }
         public string GiaHienThi { get; set; } = string.Empty;

@@ -24,9 +24,14 @@
                 <div class="col-md-6 col-lg-4">
                     <article class="baygia-result-card h-100 p-3 d-flex flex-column">
                         <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                            <span class="badge rounded-pill @(item.CoLinkMxh ? "bg-primary-subtle text-primary" : "bg-light text-secondary border")">
-                                @(item.CoLinkMxh ? "MXH" : (item.NguonTin == "TinDang" ? "Nhà Tốt" : "Nguồn web"))
-                            </span>
+                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                <span class="badge rounded-pill @(item.CoLinkMxh ? "bg-primary-subtle text-primary" : "bg-light text-secondary border")">
+                                    @(item.CoLinkMxh ? "MXH" : (item.NguonTin == "TinDang" ? "Nhà Tốt" : "Nguồn web"))
+                                </span>
+                                <span class="badge rounded-pill @(item.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">
+                                    @(item.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Bán")
+                                </span>
+                            </div>
                             <span class="badge rounded-pill fw-semibold @scoreBadge">
                                 @score.ToString("0.#")% tương đồng
                             </span>

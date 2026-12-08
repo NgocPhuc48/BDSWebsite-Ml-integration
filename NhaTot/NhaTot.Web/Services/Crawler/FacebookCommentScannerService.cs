@@ -27,6 +27,98 @@ public sealed class FacebookCommentScannerService(
 {
     private const string ApiKeyPurpose = "NhaTot.SaleRadar.ExtensionApiKey.v1";
 
+    public static readonly string FacebookRecentPostsFilter = Uri.EscapeDataString(
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            "{\"rp_chrono_sort:0\":\"{\\\"name\\\":\\\"chronosort\\\",\\\"args\\\":\\\"\\\"}\",\"recent_posts:0\":\"{\\\"name\\\":\\\"recent_posts\\\",\\\"args\\\":\\\"\\\"}\"}")));
+
+    /// <summary>Bảo đảm mọi URL Facebook (nhóm, tìm kiếm nhóm, tìm kiếm toàn cục) luôn ép chế độ sắp xếp bài viết mới nhất.</summary>
+    public static string EnsureNewestFacebookUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return string.Empty;
+
+        var trimmed = url.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || !uri.Host.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        var path = uri.AbsolutePath;
+        if (path.Contains("/posts/", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/permalink/", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/videos/", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/reel/", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/photo", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("story_fbid", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("pfbid", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        var isSearchTop = string.Equals(path, "/search/top", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/search/top/", StringComparison.OrdinalIgnoreCase);
+        var isSearchPosts = string.Equals(path, "/search/posts", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/search/posts/", StringComparison.OrdinalIgnoreCase);
+        var isGroup = path.Contains("/groups/", StringComparison.OrdinalIgnoreCase);
+        var isGroupSearch = isGroup && (path.EndsWith("/search", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith("/search/", StringComparison.OrdinalIgnoreCase));
+
+        if (!isSearchTop && !isSearchPosts && !isGroup)
+            return trimmed;
+
+        string targetKey;
+        string targetVal;
+        string basePart;
+
+        if (isSearchTop || isSearchPosts || isGroupSearch)
+        {
+            targetKey = "filters";
+            targetVal = FacebookRecentPostsFilter;
+            basePart = isSearchTop
+                ? $"{uri.Scheme}://{uri.Authority}/search/posts"
+                : uri.GetLeftPart(UriPartial.Path);
+        }
+        else
+        {
+            targetKey = "sorting_setting";
+            targetVal = "CHRONOLOGICAL";
+            basePart = uri.GetLeftPart(UriPartial.Path);
+        }
+
+        var pairs = new List<(string Key, string RawPart)>();
+        var rawQuery = uri.Query.TrimStart('?');
+        var replaced = false;
+
+        if (!string.IsNullOrEmpty(rawQuery))
+        {
+            foreach (var part in rawQuery.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eqIdx = part.IndexOf('=');
+                var key = eqIdx >= 0 ? part[..eqIdx] : part;
+                if (string.Equals(key, targetKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!replaced)
+                    {
+                        pairs.Add((targetKey, $"{targetKey}={targetVal}"));
+                        replaced = true;
+                    }
+                }
+                else
+                {
+                    pairs.Add((key, part));
+                }
+            }
+        }
+
+        if (!replaced)
+        {
+            pairs.Add((targetKey, $"{targetKey}={targetVal}"));
+        }
+
+        return $"{basePart}?{string.Join("&", pairs.Select(p => p.RawPart))}";
+    }
+
     private static readonly Regex PhoneRegex = new(
         @"(?:\+?84|0)(?:3|5|7|8|9)[0-9\.\-\s]{7,10}[0-9]",
         RegexOptions.Compiled);
@@ -57,8 +149,15 @@ public sealed class FacebookCommentScannerService(
     private static readonly string[] SpamBrokerPhrases =
     [
         "ban ke", "ke bai", "minh cung co lo", "ben em cung co", "tuyen ctv",
-        "tuyen cong tac vien", "vay von", "sim so dep", "cho vay tien", "ban sim"
+        "tuyen cong tac vien", "vay von", "sim so dep", "cho vay tien", "ban sim",
+        "nguon f0", "em co vai lo", "co vai lo", "co lo dat", "em co lo",
+        "ben em co", "chinh chu ban", "gui ban", "lo 1 :", "lo 2 :",
+        "ban nhanh", "ban gap", "gia f0", "hang f0"
     ];
+
+    private static readonly Regex BareTimestampNameRegex = new(
+        @"^\d+\s*(?:s|m|h|d|w|y|giay|phut|gio|ngay|tuan|nam)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static (bool IsLead, double ScorePercent, string Reasons, string? Phone) EvaluateCommentIntent(
         string? commenterName,
@@ -68,6 +167,11 @@ public sealed class FacebookCommentScannerService(
         if (string.IsNullOrWhiteSpace(commentText))
         {
             return (false, 0, "Nội dung bình luận trống.", null);
+        }
+
+        if (!string.IsNullOrWhiteSpace(commenterName) && BareTimestampNameRegex.IsMatch(NormalizeAscii(commenterName)))
+        {
+            return (false, 0, "Tên người bình luận chỉ là nhãn thời gian không hợp lệ.", null);
         }
 
         if (!string.IsNullOrWhiteSpace(commenterName)
@@ -234,7 +338,8 @@ public sealed class FacebookCommentScannerService(
                         }
                     });
 
-                    await page.GotoAsync(channel.ChannelUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45_000 });
+                    var targetUrl = EnsureNewestFacebookUrl(channel.ChannelUrl);
+                    await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45_000 });
                     await page.WaitForTimeoutAsync(Random.Shared.Next(2000, 3200));
 
                     var title = await page.TitleAsync();
@@ -246,6 +351,8 @@ public sealed class FacebookCommentScannerService(
                     }
                     else
                     {
+                        await TrySelectNewestGroupSortAsync(page, ct);
+
                         for (var s = 0; s < 3 && !ct.IsCancellationRequested; s++)
                         {
                             await page.EvaluateAsync("window.scrollBy(0, 1200)");
@@ -286,6 +393,8 @@ public sealed class FacebookCommentScannerService(
                             await page.GotoAsync(postUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
                             await page.WaitForTimeoutAsync(Random.Shared.Next(1500, 2700));
 
+                            await TrySelectNewestCommentsSortAsync(page, ct);
+
                             await page.EvaluateAsync(@"() => {
                                 const btns = Array.from(document.querySelectorAll('div[role=""button""], span[role=""button""]'));
                                 for (const b of btns.slice(0, 25)) {
@@ -300,11 +409,16 @@ public sealed class FacebookCommentScannerService(
                             var commentsJson = await page.EvaluateAsync<JsonElement>(@"() => {
                                 const out = [];
                                 const seen = new Set();
+                                const tsRegex = /^\d+\s*(?:s|m|h|d|w|y|giây|phút|giờ|ngày|tuần|năm|sec|min|hr|day|wk|yr)s?$/i;
+                                const actionRegex = /^(Follow|Theo dõi|Like|Thích|Reply|Trả lời|Phản hồi|Share|Chia sẻ|Comment|Bình luận)$/i;
                                 const items = Array.from(document.querySelectorAll('div[role=""article""]'));
                                 for (const item of items) {
-                                    const link = item.querySelector('a[href*=""facebook.com/""]');
-                                    const name = (link?.innerText || '').trim();
-                                    const profileUrl = link?.href ? link.href.split('?__cft__')[0].split('&__cft__')[0] : '';
+                                    const candidateLinks = Array.from(item.querySelectorAll('a[href*=""facebook.com/""]'))
+                                        .map(a => ({ a, txt: (a.innerText || '').trim(), href: a.href || '' }))
+                                        .filter(x => x.txt && !tsRegex.test(x.txt) && !actionRegex.test(x.txt));
+                                    const picked = candidateLinks.find(x => !x.href.includes('comment_id=')) || candidateLinks[0];
+                                    const name = picked?.txt || '';
+                                    const profileUrl = picked?.href ? picked.href.split('?__cft__')[0].split('&__cft__')[0] : '';
                                     const texts = Array.from(item.querySelectorAll('div[dir=""auto""], span[dir=""auto""]'))
                                         .map(x => (x.innerText || '').trim())
                                         .filter(t => t && t !== name && !/^(Thích|Trả lời|Phản hồi|Like|Reply|Share)$/i.test(t));
@@ -779,6 +893,97 @@ public sealed class FacebookCommentScannerService(
 
     private static string Sha256Hex(string input) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
+
+    private static async Task TrySelectNewestGroupSortAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        try
+        {
+            var opened = await page.EvaluateAsync<bool>(@"() => {
+                const triggerPattern = /^(phù hợp nhất|hoạt động gần đây|bài viết nổi bật|most relevant|recent activity|top posts)$/i;
+                const nodes = Array.from(document.querySelectorAll('div[role=""button""], span[role=""button""], a[role=""button""]'));
+                for (const el of nodes) {
+                    const txt = (el.innerText || '').trim().split('\n')[0].trim();
+                    if (triggerPattern.test(txt)) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+
+            if (!opened) return;
+            await page.WaitForTimeoutAsync(900);
+
+            var picked = await page.EvaluateAsync<bool>(@"() => {
+                const newestPattern = /(bài viết mới|mới nhất|new posts|most recent)/i;
+                const options = Array.from(document.querySelectorAll('div[role=""menuitem""], div[role=""menuitemradio""], span'));
+                for (const opt of options) {
+                    const txt = (opt.innerText || '').trim();
+                    if (txt.length > 40) continue;
+                    if (newestPattern.test(txt)) {
+                        opt.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+
+            if (picked)
+            {
+                await page.WaitForTimeoutAsync(1800);
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu Facebook không hiển thị bộ chọn sắp xếp nhóm
+        }
+    }
+
+    private static async Task TrySelectNewestCommentsSortAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        try
+        {
+            var opened = await page.EvaluateAsync<bool>(@"() => {
+                const triggerPattern = /^(phù hợp nhất|bình luận hàng đầu|most relevant|top comments)$/i;
+                const nodes = Array.from(document.querySelectorAll('div[role=""button""], span[role=""button""]'));
+                for (const el of nodes) {
+                    const txt = (el.innerText || '').trim().split('\n')[0].trim();
+                    if (triggerPattern.test(txt)) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+
+            if (!opened) return;
+            await page.WaitForTimeoutAsync(700);
+
+            var picked = await page.EvaluateAsync<bool>(@"() => {
+                const newestPattern = /^(mới nhất|newest|tất cả bình luận|all comments)$/i;
+                const options = Array.from(document.querySelectorAll('div[role=""menuitem""], div[role=""menuitemradio""], span'));
+                for (const opt of options) {
+                    const txt = (opt.innerText || '').trim();
+                    if (newestPattern.test(txt)) {
+                        opt.click();
+                        return true;
+                    }
+                }
+                return false;
+            }");
+
+            if (picked)
+            {
+                await page.WaitForTimeoutAsync(1500);
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu bài viết không có bộ chọn sắp xếp bình luận
+        }
+    }
 
     private static string? Truncate(string? value, int maxLen) =>
         value == null ? null : (value.Length <= maxLen ? value : value[..maxLen]);

@@ -1,0 +1,264 @@
+{
+  "database": "QLHS",
+  "engine": "Microsoft SQL Server",
+  "orm": "Entity Framework Core 8.0",
+  "total_tables": 21,
+  "tables": [
+    {
+      "name": "tai_khoan",
+      "sprint": 1,
+      "purpose": "Lưu trữ thông tin tài khoản đăng nhập, vai trò phân quyền và trạng thái hoạt động của người dùng.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh tài khoản tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Tên đăng nhập hệ thống", "name": "ten_dang_nhap", "type": "varchar(50)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không rỗng, không trùng"},
+        {"stt": 3, "desc": "Chuỗi mật khẩu lưu trữ", "name": "mat_khau_hash", "type": "varchar(255)", "default": "NULL", "constraint": "NULL", "note": "Mặc định 123456 khi tạo giáo viên"},
+        {"stt": 4, "desc": "Địa chỉ thư điện tử", "name": "email", "type": "varchar(100)", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 5, "desc": "Số điện thoại liên hệ", "name": "so_dien_thoai", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 6, "desc": "Vai trò phân quyền", "name": "vai_tro", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "admin, giao_vien, phu_huynh"},
+        {"stt": 7, "desc": "Trạng thái tài khoản", "name": "trang_thai", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "hoat_dong, bi_khoa (hoặc 1/0)"},
+        {"stt": 8, "desc": "Thời điểm khởi tạo tài khoản", "name": "ngay_tao", "type": "datetime", "default": "NULL", "constraint": "NULL", "note": "Gán DateTime.Now tại ứng dụng"}
+      ]
+    },
+    {
+      "name": "nam_hoc",
+      "sprint": 1,
+      "purpose": "Lưu trữ danh mục năm học, học kỳ hiện hành và trạng thái mở khóa thao tác.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh năm học tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Tên niên khóa (ví dụ 2026 - 2027)", "name": "ten_nam_hoc", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không rỗng, không trùng cặp tên + học kỳ"},
+        {"stt": 3, "desc": "Học kỳ hiện tại (1 hoặc 2)", "name": "hoc_ky_hien_tai", "type": "int", "default": "NULL", "constraint": "NULL", "note": "Giá trị 1 hoặc 2"},
+        {"stt": 4, "desc": "Trạng thái đang mở khóa", "name": "dang_mo_khoa", "type": "bit", "default": "NULL", "constraint": "NULL", "note": "1: đang mở, 0: đã khóa"}
+      ]
+    },
+    {
+      "name": "hoc_ky",
+      "sprint": 1,
+      "purpose": "Lưu trữ thông tin các học kỳ thuộc từng năm học kèm mốc ngày bắt đầu và kết thúc.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh học kỳ tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã năm học liên kết", "name": "nam_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu nam_hoc(id)"},
+        {"stt": 3, "desc": "Số thứ tự học kỳ", "name": "so_hoc_ky", "type": "tinyint", "default": "NULL", "constraint": "NULL", "note": "1: Học kỳ I, 2: Học kỳ II"},
+        {"stt": 4, "desc": "Ngày bắt đầu học kỳ", "name": "tu_ngay", "type": "date", "default": "NULL", "constraint": "NULL", "note": "Mặc định 05/09 (HK1) hoặc 16/01 (HK2)"},
+        {"stt": 5, "desc": "Ngày kết thúc học kỳ", "name": "den_ngay", "type": "date", "default": "NULL", "constraint": "NULL", "note": "Mặc định 15/01 (HK1) hoặc 31/05 (HK2)"}
+      ]
+    },
+    {
+      "name": "khoi_lop",
+      "sprint": 1,
+      "purpose": "Lưu trữ danh mục các khối lớp bậc tiểu học (từ Khối 1 đến Khối 5).",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh khối lớp tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Số thứ tự khối lớp", "name": "so_khoi", "type": "int", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra trong khoảng 1..5 và không trùng"}
+      ]
+    },
+    {
+      "name": "mon_hoc",
+      "sprint": 1,
+      "purpose": "Lưu trữ danh mục môn học và hình thức đánh giá theo Thông tư 27.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh môn học tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Tên môn học", "name": "ten_mon", "type": "nvarchar(100)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không rỗng, không trùng"},
+        {"stt": 3, "desc": "Hình thức đánh giá", "name": "hinh_thuc_danh_gia", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "diem_nhan_xet hoặc chi_nhan_xet"}
+      ]
+    },
+    {
+      "name": "cau_hinh_mon_khoi",
+      "sprint": 1,
+      "purpose": "Lưu trữ cấu hình môn học áp dụng cho từng khối lớp theo học kỳ (số tiết/tuần và kiểm tra giữa kỳ).",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh cấu hình tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã khối lớp áp dụng", "name": "khoi_lop_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu khoi_lop(id)"},
+        {"stt": 3, "desc": "Mã môn học áp dụng", "name": "mon_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu mon_hoc(id)"},
+        {"stt": 4, "desc": "Có bài kiểm tra giữa kỳ", "name": "co_kiem_tra_giua_ky", "type": "bit", "default": "NULL", "constraint": "NULL", "note": "Phục vụ hiển thị bảng điểm"},
+        {"stt": 5, "desc": "Mã học kỳ áp dụng", "name": "hoc_ky_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu hoc_ky(id)"},
+        {"stt": 6, "desc": "Số tiết chuẩn mỗi tuần", "name": "so_tiet_tuan", "type": "smallint", "default": "NULL", "constraint": "NULL", "note": "Làm chuẩn cho phân công và xếp TKB"}
+      ]
+    },
+    {
+      "name": "lop_hoc",
+      "sprint": 2,
+      "purpose": "Lưu trữ thông tin các lớp học theo khối lớp, năm học và giáo viên chủ nhiệm phụ trách.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh lớp học tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Tên lớp học (ví dụ 1A, 5B)", "name": "ten_lop", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không trùng trong cùng năm học"},
+        {"stt": 3, "desc": "Mã khối lớp", "name": "khoi_lop_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu khoi_lop(id)"},
+        {"stt": 4, "desc": "Mã năm học", "name": "nam_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu nam_hoc(id)"},
+        {"stt": 5, "desc": "Mã giáo viên chủ nhiệm", "name": "giao_vien_chu_nhiem_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu giao_vien(id)"}
+      ]
+    },
+    {
+      "name": "hoc_sinh",
+      "sprint": 2,
+      "purpose": "Lưu trữ hồ sơ học sinh tiểu học, lớp học hiện tại, trạng thái học và mốc xóa mềm.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh học sinh tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã học sinh (chuẩn hóa viết hoa)", "name": "ma_hoc_sinh", "type": "varchar(50)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không rỗng, không trùng khi chưa xóa mềm"},
+        {"stt": 3, "desc": "Họ và tên học sinh", "name": "ho_ten", "type": "nvarchar(100)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không rỗng"},
+        {"stt": 4, "desc": "Ngày sinh học sinh", "name": "ngay_sinh", "type": "date", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 5, "desc": "Giới tính", "name": "gioi_tinh", "type": "nvarchar(10)", "default": "NULL", "constraint": "NULL", "note": "Mặc định Nam tại ứng dụng nếu bỏ trống"},
+        {"stt": 6, "desc": "Trạng thái học tập", "name": "trang_thai_hoc", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "Mặc định dang_hoc tại ứng dụng"},
+        {"stt": 7, "desc": "Mã lớp học hiện tại", "name": "lop_hoc_hien_tai_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu lop_hoc(id)"},
+        {"stt": 8, "desc": "Thời điểm xóa mềm bản ghi", "name": "ngay_xoa_mem", "type": "datetime", "default": "NULL", "constraint": "NULL", "note": "NULL là đang hiệu lực"}
+      ]
+    },
+    {
+      "name": "giao_vien",
+      "sprint": 2,
+      "purpose": "Lưu trữ hồ sơ giáo viên và liên kết với tài khoản đăng nhập tương ứng.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh giáo viên tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã tài khoản đăng nhập", "name": "tai_khoan_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu tai_khoan(id)"},
+        {"stt": 3, "desc": "Họ và tên giáo viên", "name": "ho_ten", "type": "nvarchar(100)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không rỗng"},
+        {"stt": 4, "desc": "Số Căn cước công dân", "name": "cccd", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng kiểm tra không trùng nếu có nhập"}
+      ]
+    },
+    {
+      "name": "giao_vien_mon_hoc",
+      "sprint": 2,
+      "purpose": "Bảng trung gian lưu chuyên môn giảng dạy (quan hệ nhiều-nhiều giữa giáo viên và môn học), được đảm bảo tồn tại khi khởi động ứng dụng.",
+      "columns": [
+        {"stt": 1, "desc": "Mã giáo viên", "name": "giao_vien_id", "type": "int", "default": "", "constraint": "PK, FK, NOT NULL", "note": "Tham chiếu giao_vien(id), ON DELETE CASCADE"},
+        {"stt": 2, "desc": "Mã môn học chuyên môn", "name": "mon_hoc_id", "type": "int", "default": "", "constraint": "PK, FK, NOT NULL", "note": "Tham chiếu mon_hoc(id), ON DELETE CASCADE"}
+      ]
+    },
+    {
+      "name": "phu_huynh",
+      "sprint": 2,
+      "purpose": "Lưu trữ hồ sơ phụ huynh và liên kết tới tài khoản đăng nhập của phụ huynh.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh phụ huynh tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã tài khoản đăng nhập", "name": "tai_khoan_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu tai_khoan(id)"},
+        {"stt": 3, "desc": "Họ và tên phụ huynh", "name": "ho_ten", "type": "nvarchar(100)", "default": "NULL", "constraint": "NULL", "note": ""}
+      ]
+    },
+    {
+      "name": "phu_huynh_hoc_sinh",
+      "sprint": 2,
+      "purpose": "Bảng liên kết quan hệ giữa tài khoản hồ sơ phụ huynh và các học sinh là con em.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh liên kết tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã phụ huynh", "name": "phu_huynh_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu phu_huynh(id)"},
+        {"stt": 3, "desc": "Mã học sinh", "name": "hoc_sinh_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu hoc_sinh(id)"}
+      ]
+    },
+    {
+      "name": "phan_cong_giang_day",
+      "sprint": 3,
+      "purpose": "Lưu trữ phân công giáo viên dạy môn học cho lớp học trong học kỳ kèm số tiết/tuần và hiệu lực thời gian.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh phân công tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã giáo viên giảng dạy", "name": "giao_vien_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu giao_vien(id)"},
+        {"stt": 3, "desc": "Mã lớp học được phân công", "name": "lop_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu lop_hoc(id)"},
+        {"stt": 4, "desc": "Mã môn học giảng dạy", "name": "mon_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu mon_hoc(id)"},
+        {"stt": 5, "desc": "Mã học kỳ áp dụng", "name": "hoc_ky_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu hoc_ky(id)"},
+        {"stt": 6, "desc": "Số tiết giảng dạy mỗi tuần", "name": "so_tiet_tuan", "type": "smallint", "default": "NULL", "constraint": "NULL", "note": "Ứng dụng giới hạn từ 1 đến 15"},
+        {"stt": 7, "desc": "Ngày bắt đầu hiệu lực", "name": "tu_ngay", "type": "date", "default": "NULL", "constraint": "NULL", "note": "Mặc định lấy từ học kỳ"},
+        {"stt": 8, "desc": "Ngày kết thúc hiệu lực", "name": "den_ngay", "type": "date", "default": "NULL", "constraint": "NULL", "note": "Mặc định lấy từ học kỳ"},
+        {"stt": 9, "desc": "Trạng thái xác nhận phân công", "name": "trang_thai_xac_nhan", "type": "varchar(24)", "default": "NULL", "constraint": "NULL", "note": "DA_XAC_NHAN, CAN_DIEU_CHINH, ..."},
+        {"stt": 10, "desc": "Mã tài khoản người phản hồi", "name": "nguoi_phan_hoi_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu tai_khoan(id)"},
+        {"stt": 11, "desc": "Thời điểm phản hồi", "name": "ngay_phan_hoi", "type": "datetime2(0)", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 12, "desc": "Ý kiến phản hồi phân công", "name": "y_kien", "type": "nvarchar(500)", "default": "NULL", "constraint": "NULL", "note": ""}
+      ]
+    },
+    {
+      "name": "khung_tiet_hoc",
+      "sprint": 3,
+      "purpose": "Lưu trữ danh mục 35 khung tiết học chuẩn trong tuần của từng học kỳ (Thứ 2–6, Sáng 4 tiết, Chiều 3 tiết).",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh khung tiết tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã học kỳ", "name": "hoc_ky_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu hoc_ky(id)"},
+        {"stt": 3, "desc": "Thứ trong tuần (2 đến 6)", "name": "thu_trong_tuan", "type": "tinyint", "default": "NULL", "constraint": "NULL", "note": "2: Thứ Hai .. 6: Thứ Sáu"},
+        {"stt": 4, "desc": "Buổi học (SANG / CHIEU)", "name": "buoi_hoc", "type": "varchar(10)", "default": "NULL", "constraint": "NULL", "note": "SANG hoặc CHIEU"},
+        {"stt": 5, "desc": "Số thứ tự tiết trong buổi", "name": "tiet_hoc", "type": "tinyint", "default": "NULL", "constraint": "NULL", "note": "Sáng 1..4, Chiều 1..3"},
+        {"stt": 6, "desc": "Giờ bắt đầu tiết học", "name": "gio_bat_dau", "type": "time(0)", "default": "NULL", "constraint": "NULL", "note": "Dùng kiểm tra giao nhau giờ thực"},
+        {"stt": 7, "desc": "Giờ kết thúc tiết học", "name": "gio_ket_thuc", "type": "time(0)", "default": "NULL", "constraint": "NULL", "note": "Dùng kiểm tra giao nhau giờ thực"}
+      ]
+    },
+    {
+      "name": "gio_ban_giao_vien",
+      "sprint": 3,
+      "purpose": "Lưu trữ danh sách khung tiết bận của giáo viên (bắt buộc tránh hoặc nguyện vọng tránh) phục vụ bộ giải xếp lịch.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh giờ bận tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã giáo viên", "name": "giao_vien_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu giao_vien(id)"},
+        {"stt": 3, "desc": "Mã khung tiết bận", "name": "khung_tiet_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu khung_tiet_hoc(id)"},
+        {"stt": 4, "desc": "Cờ bắt buộc tránh", "name": "bat_buoc", "type": "bit", "default": "NULL", "constraint": "NULL", "note": "1: ràng buộc cứng, 0: ưu tiên mềm"},
+        {"stt": 5, "desc": "Ghi chú lý do bận", "name": "ghi_chu", "type": "nvarchar(300)", "default": "NULL", "constraint": "NULL", "note": ""}
+      ]
+    },
+    {
+      "name": "ban_tkb",
+      "sprint": 3,
+      "purpose": "Quản lý từng phiên bản thời khóa biểu, cấu hình đợt xếp, bản chụp đầu vào bất biến và dấu vết chốt/duyệt/công bố.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh bản TKB tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã học kỳ", "name": "hoc_ky_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu hoc_ky(id)"},
+        {"stt": 3, "desc": "Số thứ tự phiên bản trong học kỳ", "name": "so_phien_ban", "type": "int", "default": "NULL", "constraint": "NULL", "note": "Tự tăng theo học kỳ"},
+        {"stt": 4, "desc": "Ngày bắt đầu áp dụng", "name": "tu_ngay", "type": "date", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 5, "desc": "Ngày kết thúc áp dụng", "name": "den_ngay", "type": "date", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 6, "desc": "Trạng thái quy trình bản TKB", "name": "trang_thai", "type": "varchar(24)", "default": "NULL", "constraint": "NULL", "note": "NHAP_DAU_VAO, DA_XAC_NHAN, DANG_XEP, XEP_THAT_BAI, LICH_NHAP, CHO_GV_XAC_NHAN, DA_DUYET, DA_CONG_BO, NGUNG_AP_DUNG"},
+        {"stt": 7, "desc": "Cấu hình điều kiện xếp lịch (JSON)", "name": "dieu_kien_json", "type": "nvarchar(max)", "default": "NULL", "constraint": "NULL", "note": "Lưu CauHinhDotXepModel"},
+        {"stt": 8, "desc": "Bản chụp đầu vào bất biến (JSON)", "name": "dau_vao_da_chot_json", "type": "nvarchar(max)", "default": "NULL", "constraint": "NULL", "note": "Lưu DauVaoTkbSnapshot"},
+        {"stt": 9, "desc": "Mã tài khoản người chốt đầu vào", "name": "nguoi_chot_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu tai_khoan(id)"},
+        {"stt": 10, "desc": "Thời điểm chốt đầu vào", "name": "ngay_chot", "type": "datetime2(0)", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 11, "desc": "Mã tài khoản người duyệt bản TKB", "name": "nguoi_duyet_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu tai_khoan(id)"},
+        {"stt": 12, "desc": "Thời điểm duyệt bản TKB", "name": "ngay_duyet", "type": "datetime2(0)", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 13, "desc": "Mã tài khoản người công bố", "name": "nguoi_cong_bo_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu tai_khoan(id)"},
+        {"stt": 14, "desc": "Thời điểm công bố chính thức", "name": "ngay_cong_bo", "type": "datetime2(0)", "default": "NULL", "constraint": "NULL", "note": ""},
+        {"stt": 15, "desc": "Báo cáo kết quả chạy bộ giải", "name": "bao_cao_xep_lich", "type": "nvarchar(max)", "default": "NULL", "constraint": "NULL", "note": "Ghi trạng thái, penalty, tổng tiết hoặc lý do thất bại"}
+      ]
+    },
+    {
+      "name": "ban_tkb_xac_nhan_gv",
+      "sprint": 3,
+      "purpose": "Lưu trạng thái phản hồi và ý kiến góp ý của từng giáo viên đối với bản TKB nháp trước khi duyệt.",
+      "columns": [
+        {"stt": 1, "desc": "Mã bản thời khóa biểu", "name": "ban_tkb_id", "type": "int", "default": "", "constraint": "PK, FK, NOT NULL", "note": "Tham chiếu ban_tkb(id), ON DELETE CASCADE"},
+        {"stt": 2, "desc": "Mã giáo viên được lấy ý kiến", "name": "giao_vien_id", "type": "int", "default": "", "constraint": "PK, FK, NOT NULL", "note": "Tham chiếu giao_vien(id), ON DELETE CASCADE"},
+        {"stt": 3, "desc": "Trạng thái xác nhận của giáo viên", "name": "trang_thai", "type": "varchar(24)", "default": "'CHO_XAC_NHAN'", "constraint": "NOT NULL", "note": "CHO_XAC_NHAN, DA_XAC_NHAN, CAN_DIEU_CHINH"},
+        {"stt": 4, "desc": "Nội dung ý kiến hoặc đề nghị sửa", "name": "y_kien", "type": "nvarchar(500)", "default": "NULL", "constraint": "NULL", "note": "Bắt buộc nhập nếu CAN_DIEU_CHINH"},
+        {"stt": 5, "desc": "Thời điểm giáo viên phản hồi", "name": "ngay_phan_hoi", "type": "datetime2(0)", "default": "NULL", "constraint": "NULL", "note": ""}
+      ]
+    },
+    {
+      "name": "thoi_khoa_bieu",
+      "sprint": 3,
+      "purpose": "Lưu trữ chi tiết từng tiết học đã được xếp thuộc một phiên bản thời khóa biểu.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh tiết TKB tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã lớp học", "name": "lop_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu lop_hoc(id)"},
+        {"stt": 3, "desc": "Mã môn học", "name": "mon_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu mon_hoc(id)"},
+        {"stt": 4, "desc": "Mã giáo viên giảng dạy", "name": "giao_vien_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu giao_vien(id)"},
+        {"stt": 5, "desc": "Mã bản thời khóa biểu", "name": "ban_tkb_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu ban_tkb(id)"},
+        {"stt": 6, "desc": "Mã phân công giảng dạy gốc", "name": "phan_cong_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu phan_cong_giang_day(id); NULL với Chào cờ/Sinh hoạt"},
+        {"stt": 7, "desc": "Mã khung tiết học", "name": "khung_tiet_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu khung_tiet_hoc(id)"}
+      ]
+    },
+    {
+      "name": "diem_danh",
+      "sprint": 4,
+      "purpose": "Lưu trữ kết quả điểm danh chuyên cần theo ngày của từng học sinh và đơn xin nghỉ từ phụ huynh.",
+      "columns": [
+        {"stt": 1, "desc": "Mã định danh điểm danh tự tăng", "name": "id", "type": "int", "default": "IDENTITY(1,1)", "constraint": "PK, NOT NULL", "note": "Khóa chính"},
+        {"stt": 2, "desc": "Mã học sinh", "name": "hoc_sinh_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu hoc_sinh(id)"},
+        {"stt": 3, "desc": "Mã lớp học tại thời điểm điểm danh", "name": "lop_hoc_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu lop_hoc(id)"},
+        {"stt": 4, "desc": "Ngày điểm danh", "name": "ngay_diem_danh", "type": "date", "default": "NULL", "constraint": "NULL", "note": "Đơn vị điểm danh theo ngày"},
+        {"stt": 5, "desc": "Trạng thái chuyên cần", "name": "trang_thai", "type": "varchar(20)", "default": "NULL", "constraint": "NULL", "note": "co_mat, nghi_co_phep, nghi_khong_phep (hỗ trợ chuẩn hóa dữ liệu cũ co_phep/khong_phep)"},
+        {"stt": 6, "desc": "Mã giáo viên chủ nhiệm chốt sổ", "name": "giao_vien_chot_id", "type": "int", "default": "NULL", "constraint": "FK, NULL", "note": "Tham chiếu giao_vien(id); NULL nếu phụ huynh mới gửi đơn xin nghỉ"},
+        {"stt": 7, "desc": "Thời điểm cập nhật bản ghi", "name": "thoi_gian_cap_nhat", "type": "datetime", "default": "NULL", "constraint": "NULL", "note": "Gán DateTime.Now khi lưu"}
+      ]
+    },
+    {
+      "name": "danh_gia_mon_hoc",
+      "sprint": 5,
+      "purpose": "Ngoài phạm vi chi tiết hiện tại (Sprint 5): Lưu kết quả đánh giá và điểm môn học theo Thông tư 27.",
+      "columns": []
+    },
+    {
+      "name": "danh_gia_dinh_ky_tong_hop",
+      "sprint": 6,
+      "purpose": "Ngoài phạm vi chi tiết hiện tại (Sprint 6): Lưu đánh giá định kỳ năng lực, phẩm chất và tổng kết cuối năm.",
+      "columns": []
+    }
+  ]
+}

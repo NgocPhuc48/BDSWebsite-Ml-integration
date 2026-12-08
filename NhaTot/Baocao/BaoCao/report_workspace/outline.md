@@ -1,0 +1,147 @@
+# Dàn ý Báo cáo Đồ án CNPM (đến hết Sprint 4) — Nhóm 06
+
+## PHẦN ĐẦU
+- Trang bìa (giữ nguyên từ `Mau-do-an-CNPM.docx`)
+- MỞ ĐẦU (số trang La Mã)
+- LỜI CẢM ƠN (giữ nguyên để nhóm tự viết)
+- DANH MỤC CÁC HÌNH (tự động)
+- DANH MỤC CÁC BẢNG (tự động)
+- MỤC LỤC (tự động, bắt đầu trang 1 Ả Rập)
+
+## CHƯƠNG 1. MÔ TẢ BÀI TOÁN QUẢN LÝ HỌC SINH TIỂU HỌC
+- Đoạn dẫn giới thiệu Chương 1
+- 1.1. Mô tả tổng quan bài toán
+- 1.2. Tìm hiểu bài toán quản lý học sinh tiểu học
+  - 1.2.1. Mô tả thông tin người dùng (kèm Bảng 1.1 biểu mẫu minh họa)
+  - 1.2.2. Mô tả thông tin năm học (dẫn chiếu cấu trúc tương tự Bảng 1.1)
+  - 1.2.3. Mô tả thông tin học kỳ
+  - 1.2.4. Mô tả thông tin khối lớp
+  - 1.2.5. Mô tả thông tin môn học
+  - 1.2.6. Mô tả thông tin lớp học (kèm Bảng 1.2 biểu mẫu danh sách lớp học)
+  - 1.2.7. Mô tả thông tin học sinh (kèm Bảng 1.3 biểu mẫu hồ sơ học sinh)
+  - 1.2.8. Mô tả thông tin giáo viên (dẫn chiếu Bảng 1.1/1.3)
+  - 1.2.9. Mô tả công tác lập thời khóa biểu
+  - 1.2.10. Mô tả công tác quản lý chuyên cần (kèm Bảng 1.4 sổ theo dõi chuyên cần)
+  - 1.2.11. Mô tả công tác quản lý điểm
+  - 1.2.12. Mô tả công tác tổng kết điểm
+  - 1.2.13. Mô tả công tác thống kê
+- 1.3. Một số ứng dụng liên quan đến đề tài (VNEDU, SMAS, MISA EMIS)
+- 1.4. Các yêu cầu của hệ thống mới
+  - 1.4.1. Yêu cầu chức năng (Bảng 1.5 ba cột phân nhóm 3 tác nhân: Quản trị viên, Giáo viên, Phụ huynh; phân biệt Sprint 1–4 và dự kiến)
+  - 1.4.2. Yêu cầu phi chức năng
+
+## CHƯƠNG 2. PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG QUẢN LÝ HỌC SINH TIỂU HỌC
+- Đoạn dẫn giới thiệu Chương 2
+- 2.1. Phân tích yêu cầu và xác định các tác nhân
+  - 2.1.1. Phân tích yêu cầu hệ thống (Bảng 2.1: Sprint | Nội dung | Mục đích, đầy đủ Sprint 1–6 & Thống kê)
+  - 2.1.2. Xác định các tác nhân (Quản trị viên, Giáo viên, Phụ huynh)
+- 2.2. Sprint 1 – Đăng nhập, phân quyền, quản lý năm học, học kỳ, khối lớp, môn học
+  - 2.2.1. Giới thiệu Sprint 1 (Hình 2.1 Use Case đăng nhập & phân quyền, Hình 2.2 Use Case quản lý năm học; dẫn chiếu học kỳ, khối lớp, môn học)
+  - 2.2.2. Thiết kế dữ liệu
+    - 2.2.2.1. Bảng lưu trữ thông tin tài khoản (`tai_khoan`) — Bảng 2.2
+    - 2.2.2.2. Bảng lưu trữ thông tin năm học (`nam_hoc`) — Bảng 2.3
+    - 2.2.2.3. Bảng lưu trữ thông tin học kỳ (`hoc_ky`) — Bảng 2.4
+    - 2.2.2.4. Bảng lưu trữ thông tin khối lớp (`khoi_lop`) — Bảng 2.5
+    - 2.2.2.5. Bảng lưu trữ thông tin môn học (`mon_hoc`) — Bảng 2.6
+    - 2.2.2.6. Bảng cấu hình môn học theo khối (`cau_hinh_mon_khoi`) — Bảng 2.7
+  - 2.2.3. Quy trình quản lý
+    - 2.2.3.1. Quy trình đăng nhập và phân quyền (Bảng 2.8 đăng nhập, Bảng 2.9 thêm tài khoản, dẫn chiếu sửa/xóa)
+    - 2.2.3.2. Quy trình quản lý năm học (Bảng 2.10 thêm năm học & sinh khung tiết, dẫn chiếu sửa/xóa)
+    - 2.2.3.3. Quy trình quản lý học kỳ (dẫn chiếu + khác biệt tự động sinh/chỉnh mốc ngày)
+    - 2.2.3.4. Quy trình quản lý khối lớp (dẫn chiếu + kiểm tra khối 1–5)
+    - 2.2.3.5. Quy trình quản lý môn học (dẫn chiếu + hình thức đánh giá TT27)
+  - 2.2.4. Thiết kế quy trình nghiệp vụ
+    - 2.2.4.1. Thiết kế quy trình đăng nhập và phân quyền (Hình 2.3 biểu đồ tuần tự đăng nhập)
+    - 2.2.4.2. Thiết kế quy trình quản lý năm học (Hình 2.4 biểu đồ tuần tự quản lý năm học)
+    - 2.2.4.3. Thiết kế quy trình quản lý học kỳ (dẫn chiếu Hình 2.4)
+    - 2.2.4.4. Thiết kế quy trình quản lý khối lớp (dẫn chiếu Hình 2.4)
+    - 2.2.4.5. Thiết kế quy trình quản lý môn học (dẫn chiếu Hình 2.4)
+  - 2.2.5. Thiết kế giao diện quản lý
+    - 2.2.5.1. Thiết kế giao diện đăng nhập (Hình 2.5 mockup đăng nhập)
+    - 2.2.5.2. Thiết kế giao diện phân quyền (Hình 2.6 mockup quản lý tài khoản)
+    - 2.2.5.3. Thiết kế giao diện quản lý năm học (Hình 2.7 mockup quản lý năm học)
+    - 2.2.5.4. Thiết kế giao diện quản lý học kỳ (dẫn chiếu Hình 2.7)
+    - 2.2.5.5. Thiết kế giao diện quản lý khối lớp (dẫn chiếu Hình 2.7)
+    - 2.2.5.6. Thiết kế giao diện quản lý môn học (dẫn chiếu Hình 2.7)
+- 2.3. Sprint 2 – Quản lý lớp học, học sinh, giáo viên
+  - 2.3.1. Giới thiệu Sprint 2 (Hình 2.8 Use Case lớp học, Hình 2.9 Use Case học sinh, Hình 2.10 Use Case giáo viên)
+  - 2.3.2. Thiết kế dữ liệu
+    - 2.3.2.1. Bảng lưu trữ thông tin lớp học (`lop_hoc`) — Bảng 2.11
+    - 2.3.2.2. Bảng lưu trữ thông tin học sinh (`hoc_sinh`) — Bảng 2.12
+    - 2.3.2.3. Bảng lưu trữ thông tin giáo viên (`giao_vien`) — Bảng 2.13
+    - 2.3.2.4. Bảng chuyên môn giáo viên và môn học (`giao_vien_mon_hoc`) — Bảng 2.14
+    - 2.3.2.5. Bảng lưu trữ thông tin phụ huynh (`phu_huynh`) — Bảng 2.15
+    - 2.3.2.6. Bảng liên kết phụ huynh và học sinh (`phu_huynh_hoc_sinh`) — Bảng 2.16
+  - 2.3.3. Quy trình quản lý
+    - 2.3.3.1. Quy trình quản lý lớp học (Bảng 2.17 thêm lớp & gán GVCN, dẫn chiếu sửa/xóa)
+    - 2.3.3.2. Quy trình quản lý học sinh (Bảng 2.18 xóa mềm & phân lớp, dẫn chiếu thêm/sửa)
+    - 2.3.3.3. Quy trình quản lý giáo viên (Bảng 2.19 tạo giáo viên kèm tài khoản & chuyên môn, Bảng 2.20 đặt lại mật khẩu)
+  - 2.3.4. Thiết kế quy trình nghiệp vụ
+    - 2.3.4.1. Thiết kế quy trình quản lý lớp học (dẫn chiếu Hình 2.4 + `AppLockService`)
+    - 2.3.4.2. Thiết kế quy trình quản lý học sinh (dẫn chiếu Hình 2.4 + lọc & xóa mềm)
+    - 2.3.4.3. Thiết kế quy trình quản lý giáo viên (Hình 2.11 biểu đồ tuần tự quản lý giáo viên)
+  - 2.3.5. Thiết kế giao diện quản lý
+    - 2.3.5.1. Thiết kế giao diện quản lý lớp học (Hình 2.12 mockup lớp học)
+    - 2.3.5.2. Thiết kế giao diện quản lý học sinh (Hình 2.13 mockup học sinh)
+    - 2.3.5.3. Thiết kế giao diện quản lý giáo viên (Hình 2.14 mockup giáo viên)
+- 2.4. Sprint 3 – Quản lý thời khóa biểu
+  - 2.4.1. Giới thiệu Sprint 3 (Hình 2.15 Use Case quản lý thời khóa biểu)
+  - 2.4.2. Thiết kế dữ liệu
+    - 2.4.2.1. Bảng phân công giảng dạy (`phan_cong_giang_day`) — Bảng 2.21
+    - 2.4.2.2. Bảng khung tiết học (`khung_tiet_hoc`) — Bảng 2.22
+    - 2.4.2.3. Bảng giờ bận giáo viên (`gio_ban_giao_vien`) — Bảng 2.23
+    - 2.4.2.4. Bảng phiên bản thời khóa biểu (`ban_tkb`) — Bảng 2.24
+    - 2.4.2.5. Bảng xác nhận bản TKB của giáo viên (`ban_tkb_xac_nhan_gv`) — Bảng 2.25
+    - 2.4.2.6. Bảng chi tiết thời khóa biểu (`thoi_khoa_bieu`) — Bảng 2.26
+  - 2.4.3. Quy trình quản lý
+    - 2.4.3.1. Quy trình phân công giảng dạy (Bảng 2.27)
+    - 2.4.3.2. Quy trình thiết lập điều kiện, chốt đầu vào và xếp thời khóa biểu tự động (Bảng 2.28)
+    - 2.4.3.3. Quy trình tinh chỉnh nháp, xác nhận giáo viên, duyệt và công bố thời khóa biểu (Bảng 2.29)
+    - 2.4.3.4. Quy trình tra cứu thời khóa biểu theo quyền hạn (Bảng 2.30)
+  - 2.4.4. Thiết kế quy trình nghiệp vụ
+    - 2.4.4.1. Thiết kế mô hình bài toán và ràng buộc xếp thời khóa biểu CP-SAT
+    - 2.4.4.2. Thiết kế quy trình chốt đầu vào và chạy bộ giải xếp lịch (Hình 2.16 biểu đồ tuần tự xếp TKB CP-SAT)
+    - 2.4.4.3. Thiết kế quy trình tinh chỉnh nháp, xác nhận giáo viên và công bố (Hình 2.17 biểu đồ tuần tự xác nhận & công bố TKB)
+  - 2.4.5. Thiết kế giao diện quản lý
+    - 2.4.5.1. Thiết kế giao diện quản lý phân công giảng dạy (dẫn chiếu & mô tả cột)
+    - 2.4.5.2. Thiết kế giao diện lập và điều chỉnh thời khóa biểu (Hình 2.18 mockup lưới TKB)
+- 2.5. Sprint 4 – Quản lý chuyên cần
+  - 2.5.1. Giới thiệu Sprint 4 (Hình 2.19 Use Case quản lý chuyên cần)
+  - 2.5.2. Thiết kế dữ liệu
+    - 2.5.2.1. Bảng lưu trữ thông tin điểm danh (`diem_danh`) — Bảng 2.31
+  - 2.5.3. Quy trình quản lý
+    - 2.5.3.1. Quy trình điểm danh đầu buổi và cập nhật chuyên cần của giáo viên chủ nhiệm (Bảng 2.32)
+    - 2.5.3.2. Quy trình giám sát, thống kê chuyên cần và xuất báo cáo của quản trị viên (Bảng 2.33)
+    - 2.5.3.3. Quy trình theo dõi chuyên cần và gửi đơn xin nghỉ của phụ huynh (Bảng 2.34)
+  - 2.5.4. Thiết kế quy trình nghiệp vụ
+    - 2.5.4.1. Thiết kế quy trình điểm danh và kiểm soát trùng lặp dữ liệu (Hình 2.20 biểu đồ tuần tự điểm danh)
+    - 2.5.4.2. Thiết kế quy trình tổng hợp chuyên cần và xử lý đơn xin nghỉ (mô tả chi tiết luồng xử lý)
+  - 2.5.5. Thiết kế giao diện quản lý
+    - 2.5.5.1. Thiết kế giao diện điểm danh dành cho giáo viên chủ nhiệm (Hình 2.21 mockup điểm danh GVCN)
+    - 2.5.5.2. Thiết kế giao diện giám sát và thống kê chuyên cần dành cho quản trị viên (Hình 2.22 mockup chuyên cần Admin)
+
+## CHƯƠNG 3. XÂY DỰNG HỆ THỐNG QUẢN LÝ HỌC SINH TIỂU HỌC
+- Đoạn dẫn giới thiệu Chương 3
+- 3.1. Môi trường phát triển
+  - 3.1.1. Công nghệ và công cụ
+  - 3.1.2. Lựa chọn giao diện cho bài toán
+- 3.2. Quản lý dự án trên Trello
+- 3.3. Xây dựng chức năng Sprint 1 – Đăng nhập, phân quyền, quản lý năm học, học kỳ, khối lớp, môn học
+  - 3.3.1. Xây dựng sản phẩm (5 Heading 4: 3.3.1.1–3.3.1.5 kèm đoạn mã C# thực tế)
+  - 3.3.2. Giao diện chức năng (5 Heading 4: 3.3.2.1–3.3.2.5)
+  - 3.3.3. Kiểm thử chức năng (5 Heading 4: 3.3.3.1–3.3.3.5; Bảng 3.1–3.5 kiểm thử 6 cột, trạng thái Chưa thực hiện)
+- 3.4. Xây dựng chức năng Sprint 2 – Quản lý lớp học, học sinh, giáo viên
+  - 3.4.1. Xây dựng sản phẩm (3 Heading 4: 3.4.1.1–3.4.1.3 kèm đoạn mã C# thực tế)
+  - 3.4.2. Giao diện chức năng (3 Heading 4: 3.4.2.1–3.4.2.3)
+  - 3.4.3. Kiểm thử chức năng (3 Heading 4: 3.4.3.1–3.4.3.3; Bảng 3.6–3.8)
+- 3.5. Xây dựng chức năng Sprint 3 – Quản lý thời khóa biểu
+  - 3.5.1. Xây dựng sản phẩm (3 Heading 4: Phân công giảng dạy, Bộ giải CP-SAT & chốt đầu vào, Tinh chỉnh nháp/xác nhận GV/công bố)
+  - 3.5.2. Giao diện chức năng (3 Heading 4: Phân công giảng dạy, Lập TKB Admin, Tra cứu TKB Giáo viên & Phụ huynh)
+  - 3.5.3. Kiểm thử chức năng (3 Heading 4 tương ứng; Bảng 3.9–3.11)
+- 3.6. Xây dựng chức năng Sprint 4 – Quản lý chuyên cần
+  - 3.6.1. Xây dựng sản phẩm (3 Heading 4: Điểm danh GVCN, Giám sát & xuất CSV Admin, Theo dõi & xin nghỉ Phụ huynh)
+  - 3.6.2. Giao diện chức năng (3 Heading 4 tương ứng)
+  - 3.6.3. Kiểm thử chức năng (3 Heading 4 tương ứng; Bảng 3.12–3.14)
+
+## TÀI LIỆU THAM KHẢO
+- Danh sách tài liệu tham khảo chuẩn (sách nền tảng + tài liệu chính thức ASP.NET Core 8.0, EF Core, SQL Server, Google OR-Tools, Thông tư 27/2020/TT-BGDĐT).
