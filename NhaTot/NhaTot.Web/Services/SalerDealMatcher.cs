@@ -1,0 +1,483 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using NhaTot.Domain.Entities;
+
+namespace NhaTot.Web.Services;
+
+public sealed class SalerBuyerDemandDto
+{
+    public string DemandKey { get; set; } = string.Empty;
+    public long? LeadId { get; set; }
+    public long? SourceDataId { get; set; }
+    public string SourceBadge { get; set; } = string.Empty;
+    public string BuyerName { get; set; } = string.Empty;
+    public string? BuyerPhone { get; set; }
+    public string? FacebookProfileUrl { get; set; }
+    public string? OriginalPostUrl { get; set; }
+    public string? PostTitle { get; set; }
+    public string SummaryText { get; set; } = string.Empty;
+    public string? Province { get; set; }
+    public string? Ward { get; set; }
+    public string? PropertyType { get; set; }
+    public string TransactionType { get; set; } = "BAN";
+    public decimal? BudgetMinVnd { get; set; }
+    public decimal? BudgetMaxVnd { get; set; }
+    public decimal? AreaMin { get; set; }
+    public decimal IntentScore { get; set; }
+    public string? IntentReasons { get; set; }
+    public string Status { get; set; } = "NEW";
+    public string? Notes { get; set; }
+    public long? ChannelId { get; set; }
+    public string? ChannelName { get; set; }
+    public DateTime CreatedAtUtc { get; set; }
+
+    public string BudgetDisplay
+    {
+        get
+        {
+            if (BudgetMinVnd.HasValue && BudgetMaxVnd.HasValue && BudgetMinVnd.Value != BudgetMaxVnd.Value)
+                return $"{RealEstateTextExtractor.FormatVndReadable(BudgetMinVnd.Value)} – {RealEstateTextExtractor.FormatVndReadable(BudgetMaxVnd.Value)}";
+            if (BudgetMaxVnd.HasValue && BudgetMaxVnd.Value > 0)
+                return RealEstateTextExtractor.FormatVndReadable(BudgetMaxVnd.Value);
+            if (BudgetMinVnd.HasValue && BudgetMinVnd.Value > 0)
+                return RealEstateTextExtractor.FormatVndReadable(BudgetMinVnd.Value);
+            return "Thỏa thuận / Chưa nêu rõ";
+        }
+    }
+}
+
+public sealed class SalerSellerOfferDto
+{
+    public string OfferKey { get; set; } = string.Empty;
+    public long? ListingId { get; set; }
+    public long? SourceDataId { get; set; }
+    public string SourceLabel { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public decimal? PriceVnd { get; set; }
+    public string PriceDisplay { get; set; } = "Thỏa thuận";
+    public decimal? Area { get; set; }
+    public string? PropertyType { get; set; }
+    public string TransactionType { get; set; } = "BAN";
+    public string? Province { get; set; }
+    public string? Ward { get; set; }
+    public string? SellerName { get; set; }
+    public string? SellerPhone { get; set; }
+    public string? ListingUrl { get; set; }
+    public DateTime CreatedAtUtc { get; set; }
+}
+
+public sealed class SalerMatchedOfferDto
+{
+    public SalerSellerOfferDto Offer { get; set; } = default!;
+    public int MatchScore { get; set; }
+    public List<string> Reasons { get; set; } = new();
+    public string SellerOutreachScript { get; set; } = string.Empty;
+    public string BuyerOutreachScript { get; set; } = string.Empty;
+}
+
+public sealed class SalerDealPairDto
+{
+    public SalerBuyerDemandDto Buyer { get; set; } = default!;
+    public List<SalerMatchedOfferDto> MatchedOffers { get; set; } = new();
+    public int BestScore => MatchedOffers.Count > 0 ? MatchedOffers[0].MatchScore : 0;
+}
+
+/// <summary>Động cơ ghép kèo 2 đầu cho Saler: từ khách tìm mua (bình luận &amp; bài DEMAND) tìm nguồn bán khớp (TinDang &amp; OFFER).</summary>
+public static class SalerDealMatcher
+{
+    private static readonly Regex PhoneRegex = new(
+        @"(?<!\d)(?:\+?84|0)[.\-\s]?([35789](?:[.\-\s]?\d){8})(?!\d)",
+        RegexOptions.Compiled);
+
+    public static string? ExtractPhone(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var m = PhoneRegex.Match(text);
+        if (!m.Success) return null;
+        var tail = Regex.Replace(m.Groups[1].Value, @"\D", "");
+        if (tail.Length != 9) return null;
+        return "0" + tail;
+    }
+
+    public static string? BuildZaloUrl(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return null;
+        var digits = Regex.Replace(phone, @"\D", "");
+        if (digits.StartsWith("84") && digits.Length == 11)
+            digits = "0" + digits[2..];
+        if (digits.Length < 9 || digits.Length > 11) return null;
+        return $"https://zalo.me/{digits}";
+    }
+
+    public static string NormalizeKey(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var formD = text.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(formD.Length);
+        foreach (var ch in formD)
+        {
+            var cat = CharUnicodeInfo.GetUnicodeCategory(ch);
+            if (cat != UnicodeCategory.NonSpacingMark)
+                sb.Append(ch == 'đ' ? 'd' : ch == 'Đ' ? 'd' : char.ToLowerInvariant(ch));
+        }
+        return Regex.Replace(sb.ToString(), @"\s+", " ").Trim();
+    }
+
+    public static string NormalizeTransactionType(string? raw)
+    {
+        var norm = NormalizeKey(raw);
+        if (norm.Contains("thue", StringComparison.Ordinal))
+            return "THUE";
+        return "BAN";
+    }
+
+    public static string NormalizePropertyTypeGroup(string? raw)
+    {
+        var norm = NormalizeKey(raw);
+        if (string.IsNullOrEmpty(norm)) return string.Empty;
+        if (norm.Contains("can ho", StringComparison.Ordinal) || norm.Contains("chung cu", StringComparison.Ordinal))
+            return "CAN_HO";
+        if (norm.Contains("biet thu", StringComparison.Ordinal) || norm.Contains("lien ke", StringComparison.Ordinal))
+            return "BIET_THU";
+        if (norm.Contains("dat", StringComparison.Ordinal))
+            return "DAT";
+        if (norm.Contains("nha", StringComparison.Ordinal))
+            return "NHA";
+        return norm;
+    }
+
+    public static SalerBuyerDemandDto BuildBuyerFromComment(
+        SocialCommentLead lead,
+        IReadOnlyList<string> provinces,
+        IReadOnlyList<WardCandidate> wards)
+    {
+        // Ghép tiêu đề/nội dung bài gốc đối thủ + nội dung bình luận để bình luận ngắn như "ib giá" vẫn suy luận được khu vực & tầm tiền
+        var combined = $"{lead.PostTitle} {lead.CommentText}".Trim();
+        var extracted = RealEstateTextExtractor.ExtractDetailed(combined, provinces, wards);
+        var budgetLo = extracted.PriceMin ?? extracted.ExactPrice;
+        var budgetHi = extracted.PriceMax ?? extracted.ExactPrice;
+        var phone = !string.IsNullOrWhiteSpace(lead.PhoneNumber)
+            ? ExtractPhone(lead.PhoneNumber) ?? lead.PhoneNumber.Trim()
+            : ExtractPhone(lead.CommentText);
+
+        return new SalerBuyerDemandDto
+        {
+            DemandKey = $"COMMENT_{lead.Id}",
+            LeadId = lead.Id,
+            SourceBadge = string.IsNullOrWhiteSpace(lead.CaptureMethod) ? "Bình luận" : $"Cmt · {lead.CaptureMethod}",
+            BuyerName = string.IsNullOrWhiteSpace(lead.CommenterName) ? "Khách bình luận" : lead.CommenterName.Trim(),
+            BuyerPhone = phone,
+            FacebookProfileUrl = lead.CommenterProfileUrl,
+            OriginalPostUrl = lead.PostUrl,
+            PostTitle = lead.PostTitle,
+            SummaryText = lead.CommentText,
+            Province = extracted.Province,
+            Ward = extracted.Ward,
+            PropertyType = extracted.Type,
+            TransactionType = NormalizeTransactionType(extracted.TransactionType),
+            BudgetMinVnd = budgetLo,
+            BudgetMaxVnd = budgetHi,
+            AreaMin = extracted.Area,
+            IntentScore = lead.IntentScore,
+            IntentReasons = lead.IntentReasons,
+            Status = string.IsNullOrWhiteSpace(lead.Status) ? "NEW" : lead.Status.Trim().ToUpperInvariant(),
+            Notes = lead.Notes,
+            ChannelId = lead.ChannelId,
+            ChannelName = lead.ChannelNavigation?.ChannelName,
+            CreatedAtUtc = lead.CreatedAtUtc
+        };
+    }
+
+    public static SalerBuyerDemandDto BuildBuyerFromDemandPost(
+        DuLieuThuThap row,
+        IReadOnlyList<string> provinces,
+        IReadOnlyList<WardCandidate> wards)
+    {
+        var rawText = !string.IsNullOrWhiteSpace(row.NoiDungGoc) ? row.NoiDungGoc : (row.TieuDe ?? string.Empty);
+        var extracted = RealEstateTextExtractor.ExtractDetailed($"{row.TieuDe} {rawText}", provinces, wards);
+        var exactVnd = RealEstateTextExtractor.TryParseGiaRaoVnd(row.GiaRaoVnd) ?? extracted.ExactPrice;
+        var lo = row.GiaMinVnd ?? extracted.PriceMin ?? exactVnd;
+        var hi = row.GiaMaxVnd ?? extracted.PriceMax ?? exactVnd;
+        var cleanSummary = RealEstateTextExtractor.CleanIcons(rawText);
+        if (cleanSummary.Length > 260) cleanSummary = cleanSummary[..260].TrimEnd() + "…";
+
+        return new SalerBuyerDemandDto
+        {
+            DemandKey = $"DEMAND_{row.MaDuLieu}",
+            SourceDataId = row.MaDuLieu,
+            SourceBadge = row.MaNguonNavigation?.TenNguon ?? "Bài tìm mua",
+            BuyerName = string.IsNullOrWhiteSpace(row.TieuDe) ? "Khách đăng tìm mua" : row.TieuDe.Trim(),
+            BuyerPhone = ExtractPhone(rawText),
+            OriginalPostUrl = row.Urltin,
+            PostTitle = row.TieuDe,
+            SummaryText = string.IsNullOrWhiteSpace(cleanSummary) ? "Bài đăng nhu cầu tìm mua" : cleanSummary,
+            Province = !string.IsNullOrWhiteSpace(row.TinhNguon) ? row.TinhNguon : extracted.Province,
+            Ward = !string.IsNullOrWhiteSpace(row.PhuongXaNguon) ? row.PhuongXaNguon : extracted.Ward,
+            PropertyType = !string.IsNullOrWhiteSpace(row.LoaiBdsnguon) ? row.LoaiBdsnguon : extracted.Type,
+            TransactionType = NormalizeTransactionType(row.LoaiGiaoDichDaDuyet ?? extracted.TransactionType),
+            BudgetMinVnd = lo,
+            BudgetMaxVnd = hi,
+            AreaMin = row.DienTich ?? extracted.Area,
+            IntentScore = 88m,
+            IntentReasons = "Bài đăng nhu cầu mua (DEMAND)",
+            Status = "NEW",
+            CreatedAtUtc = row.NgayThuThap ?? row.NgayDangNguon ?? DateTime.UtcNow
+        };
+    }
+
+    public static SalerSellerOfferDto BuildOfferFromListing(TinDang listing)
+    {
+        var bds = listing.MaBdsNavigation;
+        var ward = bds?.MaPhuongXaNavigation?.TenPhuongXa;
+        var province = bds?.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinhNavigation?.TenTinh;
+        var typeName = bds?.MaLoaiBdsNavigation?.TenLoaiBds;
+        var area = bds?.DienTichDat ?? bds?.DienTichSuDung;
+        var price = listing.GiaRaoVnd;
+
+        return new SalerSellerOfferDto
+        {
+            OfferKey = $"LISTING_{listing.MaTin}",
+            ListingId = listing.MaTin,
+            SourceLabel = "Tin trên web",
+            Title = string.IsNullOrWhiteSpace(listing.TieuDe) ? $"Tin bán #{listing.MaTin}" : listing.TieuDe.Trim(),
+            PriceVnd = price,
+            PriceDisplay = price is > 0 ? RealEstateTextExtractor.FormatVndReadable(price.Value) : "Thỏa thuận",
+            Area = area,
+            PropertyType = typeName,
+            TransactionType = NormalizeTransactionType(listing.LoaiGiaoDich),
+            Province = province,
+            Ward = ward,
+            SellerName = listing.MaNguoiDangNavigation?.HoTen ?? "Chủ tin đăng",
+            SellerPhone = ExtractPhone(listing.MaNguoiDangNavigation?.SoDienThoai) ?? listing.MaNguoiDangNavigation?.SoDienThoai,
+            ListingUrl = $"/TinDang/ChiTiet/{listing.MaTin}",
+            CreatedAtUtc = listing.NgayDang ?? DateTime.UtcNow
+        };
+    }
+
+    public static SalerSellerOfferDto BuildOfferFromCrawledPost(
+        DuLieuThuThap row,
+        IReadOnlyList<string> provinces,
+        IReadOnlyList<WardCandidate> wards)
+    {
+        var rawText = !string.IsNullOrWhiteSpace(row.NoiDungGoc) ? row.NoiDungGoc : (row.TieuDe ?? string.Empty);
+        var extracted = RealEstateTextExtractor.ExtractDetailed($"{row.TieuDe} {rawText}", provinces, wards);
+        var price = RealEstateTextExtractor.TryParseGiaRaoVnd(row.GiaRaoVnd)
+            ?? (row.GiaMinVnd.HasValue && row.GiaMaxVnd.HasValue ? (row.GiaMinVnd + row.GiaMaxVnd) / 2m : row.GiaMinVnd ?? row.GiaMaxVnd)
+            ?? extracted.ExactPrice;
+        var priceText = price is > 0
+            ? RealEstateTextExtractor.FormatVndReadable(price.Value)
+            : (!string.IsNullOrWhiteSpace(row.GiaRaoVnd) ? row.GiaRaoVnd! : "Thỏa thuận");
+        var cleanTitle = RealEstateTextExtractor.CleanIcons(string.IsNullOrWhiteSpace(row.TieuDe) ? rawText : row.TieuDe);
+        if (cleanTitle.Length > 120) cleanTitle = cleanTitle[..120].TrimEnd() + "…";
+
+        return new SalerSellerOfferDto
+        {
+            OfferKey = $"CRAWL_{row.MaDuLieu}",
+            SourceDataId = row.MaDuLieu,
+            SourceLabel = row.MaNguonNavigation?.TenNguon ?? "Nguồn ngoài",
+            Title = string.IsNullOrWhiteSpace(cleanTitle) ? $"Tin nguồn #{row.MaDuLieu}" : cleanTitle,
+            PriceVnd = price,
+            PriceDisplay = priceText,
+            Area = row.DienTich ?? extracted.Area,
+            PropertyType = !string.IsNullOrWhiteSpace(row.LoaiBdsnguon) ? row.LoaiBdsnguon : extracted.Type,
+            TransactionType = NormalizeTransactionType(row.LoaiGiaoDichDaDuyet ?? extracted.TransactionType),
+            Province = !string.IsNullOrWhiteSpace(row.TinhNguon) ? row.TinhNguon : extracted.Province,
+            Ward = !string.IsNullOrWhiteSpace(row.PhuongXaNguon) ? row.PhuongXaNguon : extracted.Ward,
+            SellerName = "Người đăng nguồn ngoài",
+            SellerPhone = ExtractPhone(rawText),
+            ListingUrl = row.Urltin,
+            CreatedAtUtc = row.NgayThuThap ?? row.NgayDangNguon ?? DateTime.UtcNow
+        };
+    }
+
+    public static (int Score, List<string> Reasons) ScoreMatch(SalerBuyerDemandDto buyer, SalerSellerOfferDto seller)
+    {
+        if (!string.Equals(NormalizeTransactionType(buyer.TransactionType), NormalizeTransactionType(seller.TransactionType), StringComparison.Ordinal))
+            return (0, new List<string> { "Lệch loại giao dịch" });
+
+        var bProv = StripProvincePrefix(NormalizeKey(buyer.Province));
+        var sProv = StripProvincePrefix(NormalizeKey(seller.Province));
+        if (!string.IsNullOrEmpty(bProv) && !string.IsNullOrEmpty(sProv) && !string.Equals(bProv, sProv, StringComparison.Ordinal))
+            return (0, new List<string> { "Khác tỉnh/thành" });
+
+        var score = 0;
+        var reasons = new List<string>();
+
+        // 1. Địa bàn (tối đa 45 điểm)
+        var bWard = StripWardPrefix(NormalizeKey(buyer.Ward));
+        var sWard = StripWardPrefix(NormalizeKey(seller.Ward));
+        var bContext = NormalizeKey($"{buyer.PostTitle} {buyer.SummaryText}");
+        var sContext = NormalizeKey($"{seller.Ward} {seller.Title}");
+
+        if (!string.IsNullOrEmpty(bWard) && !string.IsNullOrEmpty(sWard) && string.Equals(bWard, sWard, StringComparison.Ordinal))
+        {
+            score += 45;
+            reasons.Add($"Đúng {seller.Ward ?? buyer.Ward}");
+        }
+        else if (!string.IsNullOrEmpty(sWard) && bContext.Contains(sWard, StringComparison.Ordinal))
+        {
+            score += 38;
+            reasons.Add($"Khớp khu vực {seller.Ward}");
+        }
+        else if (!string.IsNullOrEmpty(bWard) && sContext.Contains(bWard, StringComparison.Ordinal))
+        {
+            score += 36;
+            reasons.Add($"Khớp khu vực {buyer.Ward}");
+        }
+        else if (!string.IsNullOrEmpty(bProv) && !string.IsNullOrEmpty(sProv) && string.Equals(bProv, sProv, StringComparison.Ordinal))
+        {
+            score += 24;
+            reasons.Add($"Cùng tỉnh {seller.Province}");
+        }
+        else if (string.IsNullOrEmpty(bProv) && !string.IsNullOrEmpty(sProv))
+        {
+            score += 18;
+            reasons.Add($"Khu vực {seller.Province}");
+        }
+        else
+        {
+            score += 10;
+        }
+
+        // 2. Loại BĐS (tối đa 25 điểm)
+        var bType = NormalizePropertyTypeGroup(buyer.PropertyType);
+        var sType = NormalizePropertyTypeGroup(seller.PropertyType);
+        if (!string.IsNullOrEmpty(bType) && !string.IsNullOrEmpty(sType))
+        {
+            if (bType == sType)
+            {
+                score += 25;
+                reasons.Add($"Cùng loại {seller.PropertyType ?? buyer.PropertyType}");
+            }
+            else
+            {
+                score -= 10;
+            }
+        }
+        else
+        {
+            score += 14;
+        }
+
+        // 3. Ngân sách (tối đa 20 điểm)
+        var refBudget = buyer.BudgetMaxVnd ?? buyer.BudgetMinVnd;
+        if (refBudget is > 0 && seller.PriceVnd is > 0)
+        {
+            var lo = buyer.BudgetMinVnd ?? refBudget.Value;
+            var hi = buyer.BudgetMaxVnd ?? refBudget.Value;
+            if (seller.PriceVnd.Value >= lo * 0.85m && seller.PriceVnd.Value <= hi * 1.15m)
+            {
+                score += 20;
+                reasons.Add("Đúng tầm tài chính");
+            }
+            else if (seller.PriceVnd.Value >= lo * 0.70m && seller.PriceVnd.Value <= hi * 1.30m)
+            {
+                score += 12;
+                reasons.Add("Gần tầm giá");
+            }
+            else if (seller.PriceVnd.Value > hi * 1.45m || seller.PriceVnd.Value < lo * 0.55m)
+            {
+                score -= 15;
+            }
+        }
+        else
+        {
+            score += 10;
+        }
+
+        // 4. Diện tích & thông tin liên hệ đầu bán (tối đa 10 điểm)
+        if (buyer.AreaMin is > 0 && seller.Area is > 0 && seller.Area.Value >= buyer.AreaMin.Value * 0.85m)
+        {
+            score += 5;
+            reasons.Add($"Diện tích {seller.Area.Value:0.##}m² đạt yêu cầu");
+        }
+        if (!string.IsNullOrWhiteSpace(seller.SellerPhone))
+        {
+            score += 5;
+            reasons.Add("Có SĐT chủ tin");
+        }
+
+        score = Math.Clamp(score, 0, 100);
+        return (score, reasons);
+    }
+
+    public static List<SalerDealPairDto> MatchDeals(
+        IReadOnlyList<SalerBuyerDemandDto> buyers,
+        IReadOnlyList<SalerSellerOfferDto> offers,
+        int minScore = 55,
+        int maxOffersPerBuyer = 3)
+    {
+        var result = new List<SalerDealPairDto>();
+        foreach (var buyer in buyers)
+        {
+            var matched = new List<SalerMatchedOfferDto>();
+            foreach (var offer in offers)
+            {
+                if (buyer.SourceDataId.HasValue && offer.SourceDataId.HasValue && buyer.SourceDataId.Value == offer.SourceDataId.Value)
+                    continue;
+
+                var (score, reasons) = ScoreMatch(buyer, offer);
+                if (score < minScore) continue;
+
+                matched.Add(new SalerMatchedOfferDto
+                {
+                    Offer = offer,
+                    MatchScore = score,
+                    Reasons = reasons,
+                    SellerOutreachScript = BuildSellerOutreachScript(buyer, offer),
+                    BuyerOutreachScript = BuildBuyerOutreachScript(buyer, offer)
+                });
+            }
+
+            if (matched.Count == 0) continue;
+
+            var top = matched
+                .OrderByDescending(x => x.MatchScore)
+                .ThenByDescending(x => !string.IsNullOrWhiteSpace(x.Offer.SellerPhone))
+                .ThenByDescending(x => x.Offer.CreatedAtUtc)
+                .Take(maxOffersPerBuyer)
+                .ToList();
+
+            result.Add(new SalerDealPairDto
+            {
+                Buyer = buyer,
+                MatchedOffers = top
+            });
+        }
+
+        return result
+            .OrderByDescending(d => d.BestScore)
+            .ThenByDescending(d => !string.IsNullOrWhiteSpace(d.Buyer.BuyerPhone))
+            .ThenByDescending(d => d.Buyer.CreatedAtUtc)
+            .ToList();
+    }
+
+    private static string BuildSellerOutreachScript(SalerBuyerDemandDto buyer, SalerSellerOfferDto offer)
+    {
+        var loc = !string.IsNullOrEmpty(offer.Ward) ? offer.Ward : (offer.Province ?? "khu vực này");
+        return $"Chào anh/chị, em là môi giới BĐS tại {loc}. Em hiện có khách đang tìm mua {offer.PropertyType ?? "bất động sản"} tầm giá {buyer.BudgetDisplay}. Cho em hỏi sản phẩm \"{offer.Title}\" ({offer.PriceDisplay}) còn giao dịch không ạ? Nếu phù hợp em xin phép dẫn khách xem và trao đổi phí hoa hồng môi giới trước khi dẫn khách.";
+    }
+
+    private static string BuildBuyerOutreachScript(SalerBuyerDemandDto buyer, SalerSellerOfferDto offer)
+    {
+        var areaPart = offer.Area is > 0 ? $", diện tích {offer.Area.Value:0.##}m²" : "";
+        var locPart = !string.IsNullOrEmpty(offer.Ward) ? $" tại {offer.Ward}" : "";
+        return $"Chào {buyer.BuyerName}, em gửi anh/chị tham khảo sản phẩm đang bán{locPart}: \"{offer.Title}\" — giá {offer.PriceDisplay}{areaPart}. Nếu anh/chị quan tâm, nhắn lại giúp em để em gửi vị trí và hẹn lịch xem thực tế nhé!";
+    }
+
+    private static string StripProvincePrefix(string text)
+    {
+        if (text.StartsWith("tinh ", StringComparison.Ordinal)) return text[5..].Trim();
+        if (text.StartsWith("thanh pho ", StringComparison.Ordinal)) return text[10..].Trim();
+        return text;
+    }
+
+    private static string StripWardPrefix(string text)
+    {
+        if (text.StartsWith("phuong ", StringComparison.Ordinal)) return text[7..].Trim();
+        if (text.StartsWith("xa ", StringComparison.Ordinal)) return text[3..].Trim();
+        if (text.StartsWith("thi tran ", StringComparison.Ordinal)) return text[9..].Trim();
+        return text;
+    }
+}

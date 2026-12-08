@@ -320,5 +320,68 @@ AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.AddChannel)
 AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.ScanChannel), typeof(HttpPostAttribute), true, true);
 AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.DeleteChannel), typeof(HttpPostAttribute), true, true);
 AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.RegenerateExtensionKey), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.QuickCrawlForSaler), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.UpdateLeadStatus), typeof(HttpPostAttribute), true, true);
 
-Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, and SaleRadarController auth checks.");
+// --- SalerDealMatcher (Khách cần mua & Bình luận <-> Nguồn bán) checks ---
+if (SalerDealMatcher.ExtractPhone("lh +84.912-345-678 ạ") != "0912345678")
+    throw new Exception("ExtractPhone failed to normalize +84 format.");
+if (SalerDealMatcher.BuildZaloUrl("0912.345.678") != "https://zalo.me/0912345678")
+    throw new Exception("BuildZaloUrl failed.");
+
+var salerProvinces = new[] { "Tỉnh Nghệ An", "Tỉnh Hà Tĩnh" };
+var salerWards = new[]
+{
+    new WardCandidate("Phường Hưng Bình", "Tỉnh Nghệ An"),
+    new WardCandidate("Phường Quán Bàu", "Tỉnh Nghệ An")
+};
+var cmtLead = new NhaTot.Domain.Entities.SocialCommentLead
+{
+    Id = 10,
+    CommenterName = "Khách An",
+    PostTitle = "Bán lô đất đẹp phường Hưng Bình Nghệ An 100m2 giá 2 tỷ",
+    PostUrl = "https://www.facebook.com/groups/1/posts/10",
+    CommentText = "ib giá giúp em 0912345678",
+    IntentScore = 90m,
+    CaptureMethod = "EXTENSION",
+    CreatedAtUtc = DateTime.UtcNow
+};
+var buyerFromCmt = SalerDealMatcher.BuildBuyerFromComment(cmtLead, salerProvinces, salerWards);
+if (buyerFromCmt.Ward != "Phường Hưng Bình" || buyerFromCmt.BuyerPhone != "0912345678")
+    throw new Exception($"Comment buyer should inherit ward from post title, got Ward={buyerFromCmt.Ward}, Phone={buyerFromCmt.BuyerPhone}");
+
+var offerExact = new SalerSellerOfferDto
+{
+    OfferKey = "OFFER_1",
+    Title = "Đất mặt đường Hưng Bình 100m2",
+    Province = "Tỉnh Nghệ An",
+    Ward = "Phường Hưng Bình",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 1_950_000_000m,
+    PriceDisplay = "1 tỷ 950",
+    Area = 100m,
+    SellerName = "Chủ Nhà",
+    SellerPhone = "0988777666",
+    CreatedAtUtc = DateTime.UtcNow
+};
+var offerWrongProvince = new SalerSellerOfferDto
+{
+    OfferKey = "OFFER_2",
+    Title = "Đất Hà Tĩnh 100m2",
+    Province = "Tỉnh Hà Tĩnh",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    PriceVnd = 1_950_000_000m,
+    CreatedAtUtc = DateTime.UtcNow
+};
+var sExact = SalerDealMatcher.ScoreMatch(buyerFromCmt, offerExact);
+var sWrong = SalerDealMatcher.ScoreMatch(buyerFromCmt, offerWrongProvince);
+if (sExact.Score < 80 || sWrong.Score != 0)
+    throw new Exception($"Expected exact score >=80 and wrong province =0, got exact={sExact.Score}, wrong={sWrong.Score}");
+
+var deals = SalerDealMatcher.MatchDeals([buyerFromCmt], [offerWrongProvince, offerExact]);
+if (deals.Count != 1 || deals[0].MatchedOffers.Count != 1 || string.IsNullOrWhiteSpace(deals[0].MatchedOffers[0].SellerOutreachScript) || string.IsNullOrWhiteSpace(deals[0].MatchedOffers[0].BuyerOutreachScript))
+    throw new Exception("MatchDeals should produce 1 deal with both seller and buyer outreach scripts.");
+
+Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, and SalerDealMatcher checks.");

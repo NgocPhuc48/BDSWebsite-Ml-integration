@@ -731,8 +731,8 @@ public static class SocialBotSchemaInitializer
                 IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '007-crawl-notify')
                     INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
             await ExecuteAsync(@"
-                IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '008-sale-radar-dual-quota')
-                    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('008-sale-radar-dual-quota')");
+                IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '008-sale-radar')
+                    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('008-sale-radar')");
         }
         else
         {
@@ -822,7 +822,7 @@ public static class SocialBotSchemaInitializer
                 )");
 
             await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
-            await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('008-sale-radar-dual-quota')");
+            await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('008-sale-radar')");
         }
 
         await transaction.CommitAsync();
