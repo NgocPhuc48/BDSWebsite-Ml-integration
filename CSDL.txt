@@ -616,6 +616,95 @@ CREATE TABLE dbo.CauHinhHeThong (
 );
 GO
 
+-- ==========================================
+-- 8. NHÓM SALE RADAR & CHROME EXTENSION
+-- ==========================================
+CREATE TABLE dbo.SaleWatchChannel (
+    Id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    OwnerUserId BIGINT NOT NULL,
+    ChannelName NVARCHAR(200) NOT NULL,
+    Platform VARCHAR(30) NOT NULL DEFAULT 'FACEBOOK',
+    ChannelUrl NVARCHAR(1000) NOT NULL,
+    WatchMode VARCHAR(20) NOT NULL DEFAULT 'BOTH',
+    Keywords NVARCHAR(500) NULL,
+    IntervalMinutes INT NOT NULL DEFAULT 60,
+    MaxPostsPerScan INT NOT NULL DEFAULT 10,
+    IsActive BIT NOT NULL DEFAULT 1,
+    NotifyByEmail BIT NOT NULL DEFAULT 1,
+    LastScanAtUtc DATETIME2 NULL,
+    NextScanAtUtc DATETIME2 NULL,
+    LastStatus VARCHAR(40) NULL,
+    LastSummary NVARCHAR(500) NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_SaleWatchChannel_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+);
+GO
+CREATE INDEX IX_SaleWatchChannel_Owner_Active ON dbo.SaleWatchChannel(OwnerUserId, IsActive);
+GO
+
+CREATE TABLE dbo.SocialCommentLead (
+    Id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    ChannelId BIGINT NULL,
+    OwnerUserId BIGINT NOT NULL,
+    SourcePlatform VARCHAR(30) NOT NULL DEFAULT 'FACEBOOK',
+    CaptureMethod VARCHAR(30) NOT NULL DEFAULT 'PLAYWRIGHT',
+    PostUrl NVARCHAR(1000) NOT NULL,
+    PostTitle NVARCHAR(500) NULL,
+    CommenterName NVARCHAR(200) NOT NULL,
+    CommenterUid VARCHAR(120) NULL,
+    CommenterProfileUrl NVARCHAR(1000) NULL,
+    CommentText NVARCHAR(2000) NOT NULL,
+    PhoneNumber VARCHAR(30) NULL,
+    IntentScore DECIMAL(5, 2) NOT NULL DEFAULT 0,
+    IntentReasons NVARCHAR(300) NULL,
+    DedupeHash VARCHAR(64) NOT NULL,
+    Status VARCHAR(20) NOT NULL DEFAULT 'NEW',
+    Notes NVARCHAR(500) NULL,
+    NotifiedAtUtc DATETIME2 NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_SocialCommentLead_SaleWatchChannel FOREIGN KEY (ChannelId) REFERENCES dbo.SaleWatchChannel(Id) ON DELETE SET NULL,
+    CONSTRAINT FK_SocialCommentLead_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+);
+GO
+CREATE UNIQUE INDEX UX_SocialCommentLead_Owner_DedupeHash ON dbo.SocialCommentLead(OwnerUserId, DedupeHash);
+CREATE INDEX IX_SocialCommentLead_Owner_Created ON dbo.SocialCommentLead(OwnerUserId, CreatedAtUtc);
+GO
+
+CREATE TABLE dbo.SaleRadarScanLog (
+    Id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    OwnerUserId BIGINT NOT NULL,
+    ChannelId BIGINT NULL,
+    TriggerType VARCHAR(30) NOT NULL DEFAULT 'MANUAL',
+    Status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+    PostsScanned INT NOT NULL DEFAULT 0,
+    CommentsDiscovered INT NOT NULL DEFAULT 0,
+    LeadsInserted INT NOT NULL DEFAULT 0,
+    DuplicateCount INT NOT NULL DEFAULT 0,
+    FilteredOutCount INT NOT NULL DEFAULT 0,
+    Summary NVARCHAR(500) NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_SaleRadarScanLog_SaleWatchChannel FOREIGN KEY (ChannelId) REFERENCES dbo.SaleWatchChannel(Id) ON DELETE SET NULL,
+    CONSTRAINT FK_SaleRadarScanLog_NguoiDung FOREIGN KEY (OwnerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+);
+GO
+CREATE INDEX IX_SaleRadarScanLog_Owner_Created ON dbo.SaleRadarScanLog(OwnerUserId, CreatedAtUtc);
+GO
+
+CREATE TABLE dbo.UserExtensionApiKey (
+    Id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    UserId BIGINT NOT NULL,
+    KeyHash VARCHAR(64) NOT NULL,
+    KeyPrefix VARCHAR(20) NOT NULL,
+    KeyCiphertext NVARCHAR(500) NOT NULL,
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    LastUsedAtUtc DATETIME2 NULL,
+    CONSTRAINT FK_UserExtensionApiKey_NguoiDung FOREIGN KEY (UserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+);
+GO
+CREATE UNIQUE INDEX UX_UserExtensionApiKey_UserId ON dbo.UserExtensionApiKey(UserId);
+CREATE UNIQUE INDEX UX_UserExtensionApiKey_KeyHash ON dbo.UserExtensionApiKey(KeyHash);
+GO
+
 
 -- ====================================================================
 -- 7. DỮ LIỆU KHỞI TẠO BAN ĐẦU (SEED DATA CHO HỆ THỐNG)
@@ -674,6 +763,12 @@ GO
 IF NOT EXISTS (SELECT 1 FROM dbo.LichCaoDuLieu WHERE Id = 1)
     INSERT INTO dbo.LichCaoDuLieu (Id, Enabled, IntervalMinutes, PostsPerSource, LookbackDays, Status)
     VALUES (1, 0, 60, 10, 1, 'IDLE');
+GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '007-crawl-notify')
+    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify');
+IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '008-sale-radar')
+    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('008-sale-radar');
 GO
 
 -- 5. Thêm Tài khoản Admin & Môi Giới Mẫu (Mật khẩu đăng nhập mặc định: 123456)
