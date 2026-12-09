@@ -195,7 +195,7 @@
         </li>
         <li class="nav-item">
             <a class="nav-link @(Model.ActiveTab == "channels" ? "active" : "")" href="@TabUrl("channels")">
-                <i class="bi bi-broadcast-pin me-1"></i>4. Kênh &amp; Chrome Extension (@Model.Channels.Count)
+                <i class="bi bi-broadcast-pin me-1"></i>@(User.IsInRole("Admin") ? "4. Kênh & Chrome Extension" : "4. Kênh theo dõi") (@Model.Channels.Count)
             </a>
         </li>
     </ul>
@@ -751,31 +751,34 @@
                     </form>
                 </div>
 
-                <div class="saler-card p-4">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <h6 class="fw-bold mb-0"><i class="bi bi-puzzle-fill text-success me-2"></i>Chrome Extension (Chống khóa nick)</h6>
-                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Khuyên dùng</span>
-                    </div>
-                    <p class="small text-muted mb-3">
-                        Quét bài &amp; bình luận ngay trên tab Chrome thật đang đăng nhập của bạn rồi đẩy thẳng về bảng Khách Cần Mua &amp; Ghép Kèo.
-                    </p>
-                    @if (!string.IsNullOrEmpty(Model.ExtensionApiKey))
-                    {
-                        <div class="input-group input-group-sm mb-2">
-                            <input id="extApiKeyBox" type="text" class="form-control font-monospace" value="@Model.ExtensionApiKey" readonly />
-                            <button type="button" class="btn btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('extApiKeyBox').value)">Copy Key</button>
+                @if (User.IsInRole("Admin"))
+                {
+                    <div class="saler-card p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="fw-bold mb-0"><i class="bi bi-puzzle-fill text-success me-2"></i>Chrome Extension (Nội bộ Admin)</h6>
+                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">Chỉ Admin</span>
                         </div>
-                    }
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                        <form action="/SaleRadar/RegenerateExtensionKey" method="post" class="d-inline">
-                            @Html.AntiForgeryToken()
-                            <button type="submit" class="btn btn-sm btn-outline-dark rounded-pill px-3">
-                                <i class="bi bi-key me-1"></i>@(string.IsNullOrEmpty(Model.ExtensionApiKey) ? "Tạo API Key kết nối" : "Đổi API Key mới")
-                            </button>
-                        </form>
-                        <small class="text-muted">Thư mục cài đặt: <code>NhaTot/ChromeExtension</code></small>
+                        <p class="small text-muted mb-3">
+                            Công cụ nội bộ dành cho Admin/Dev quét bài &amp; bình luận trực tiếp từ tab Chrome đã đăng nhập Facebook để nạp dữ liệu về hệ thống.
+                        </p>
+                        @if (!string.IsNullOrEmpty(Model.ExtensionApiKey))
+                        {
+                            <div class="input-group input-group-sm mb-2">
+                                <input id="extApiKeyBox" type="text" class="form-control font-monospace" value="@Model.ExtensionApiKey" readonly />
+                                <button type="button" class="btn btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('extApiKeyBox').value)">Copy Key</button>
+                            </div>
+                        }
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <form action="/SaleRadar/RegenerateExtensionKey" method="post" class="d-inline">
+                                @Html.AntiForgeryToken()
+                                <button type="submit" class="btn btn-sm btn-outline-dark rounded-pill px-3">
+                                    <i class="bi bi-key me-1"></i>@(string.IsNullOrEmpty(Model.ExtensionApiKey) ? "Tạo API Key kết nối" : "Đổi API Key mới")
+                                </button>
+                            </form>
+                            <small class="text-muted">Thư mục cài đặt: <code>NhaTot/ChromeExtension</code></small>
+                        </div>
                     </div>
-                </div>
+                }
             </div>
 
             <div class="col-lg-7 d-flex flex-column gap-4">

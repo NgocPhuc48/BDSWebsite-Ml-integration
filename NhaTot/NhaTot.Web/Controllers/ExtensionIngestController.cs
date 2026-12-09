@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using NhaTot.Domain.Entities;
 using NhaTot.Web.Services;
 using NhaTot.Web.Services.Contracts;
 
@@ -7,6 +9,7 @@ namespace NhaTot.Web.Controllers;
 [ApiController]
 [Route("api/extension")]
 public sealed class ExtensionIngestController(
+    NhaTotDbContext db,
     ISaleRadarService saleRadar,
     SubscriptionService subscription) : ControllerBase
 {
@@ -22,11 +25,11 @@ public sealed class ExtensionIngestController(
     public async Task<IActionResult> Status(CancellationToken ct = default)
     {
         ApplyExtensionCorsHeaders();
-        var userId = await AuthenticateAsync(ct);
-        if (userId is null)
-            return Unauthorized(new { success = false, message = "API Key không hợp lệ hoặc bị thiếu (header X-NhaTot-Api-Key)." });
+        var (userId, errorResult) = await AuthenticateAdminAsync(ct);
+        if (errorResult is not null)
+            return errorResult;
 
-        var plan = await subscription.GetUserPlanStatusAsync(userId.Value);
+        var plan = await subscription.GetUserPlanStatusAsync(userId!.Value);
         return Ok(new
         {
             success = true,
@@ -45,18 +48,29 @@ public sealed class ExtensionIngestController(
     public async Task<IActionResult> Ingest([FromBody] ExtensionIngestRequest request, CancellationToken ct = default)
     {
         ApplyExtensionCorsHeaders();
-        var userId = await AuthenticateAsync(ct);
-        if (userId is null)
-            return Unauthorized(new { success = false, message = "API Key không hợp lệ hoặc bị thiếu (header X-NhaTot-Api-Key)." });
+        var (userId, errorResult) = await AuthenticateAdminAsync(ct);
+        if (errorResult is not null)
+            return errorResult;
 
-        var response = await saleRadar.IngestFromExtensionAsync(userId.Value, request, ct);
+        var response = await saleRadar.IngestFromExtensionAsync(userId!.Value, request, ct);
         return response.Success ? Ok(response) : BadRequest(response);
     }
 
-    private async Task<long?> AuthenticateAsync(CancellationToken ct)
+    private async Task<(long? UserId, IActionResult? ErrorResult)> AuthenticateAdminAsync(CancellationToken ct)
     {
         var key = Request.Headers["X-NhaTot-Api-Key"].FirstOrDefault();
-        return await saleRadar.AuthenticateExtensionApiKeyAsync(key, ct);
+        var userId = await saleRadar.AuthenticateExtensionApiKeyAsync(key, ct);
+        if (userId is null)
+            return (null, Unauthorized(new { success = false, message = "API Key không hợp lệ hoặc bị thiếu (header X-NhaTot-Api-Key)." }));
+
+        var isAdmin = await db.NguoiDungs
+            .AsNoTracking()
+            .AnyAsync(u => u.MaNguoiDung == userId.Value && u.VaiTro == 4 && u.TrangThai == "ACTIVE", ct);
+
+        if (!isAdmin)
+            return (null, StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Chrome Extension chỉ dành cho tài khoản Quản trị viên (Admin / nội bộ cào dữ liệu)." }));
+
+        return (userId, null);
     }
 
     private void ApplyExtensionCorsHeaders()

@@ -10,7 +10,7 @@ using NhaTot.Web.Services.Contracts;
 
 namespace NhaTot.Web.Controllers;
 
-[Authorize]
+[Authorize(Roles = "Broker,Consultant,Admin")]
 public sealed class SaleRadarController(
     NhaTotDbContext db,
     SubscriptionService subscription,
@@ -363,7 +363,7 @@ public sealed class SaleRadarController(
             Channels = channels,
             Leads = legacyLeads,
             RecentLogs = logs,
-            ExtensionApiKey = apiKey,
+            ExtensionApiKey = User.IsInRole("Admin") ? apiKey : null,
             ActiveTab = activeTab,
             FilterChannelId = channelId,
             FilterStatus = normalizedStatus,
@@ -699,6 +699,7 @@ public sealed class SaleRadarController(
     }
 
     [HttpPost]
+    [Authorize(Roles = "Admin")]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RegenerateExtensionKey(CancellationToken ct = default)
     {
