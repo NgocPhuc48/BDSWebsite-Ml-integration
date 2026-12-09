@@ -4,23 +4,18 @@
 @{
     Layout = "_AdminLayout";
     ViewData["Title"] = "Dữ liệu BĐS đã thu thập";
-    var phoneRegex = new Regex(@"(?<!\d)(?:\+?84|0)(?:3|5|7|8|9)(?:[\s.\-]?\d){8}(?!\d)", RegexOptions.Compiled);
     var classifierMap = ViewBag.ClassifierMap as Dictionary<long, PostClassificationResult>;
     var currentStatus = (ViewBag.CurrentStatus as string ?? "ALL").ToUpperInvariant();
-
-    string ExtractPhones(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return "—";
-        var phones = phoneRegex.Matches(text)
-            .Select(m => Regex.Replace(m.Value, @"[\s.\-]", ""))
-            .Distinct()
-            .ToList();
-        return phones.Count > 0 ? string.Join(", ", phones) : "—";
-    }
 }
 <div class="d-flex flex-wrap justify-content-between gap-3 mb-3">
     <h3>Dữ liệu BĐS đã thu thập</h3>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
+        <a asp-action="ToolCaoDuLieu" class="btn btn-outline-primary">
+            <i class="bi bi-facebook me-1"></i>Tool Cào Facebook
+        </a>
+        <a asp-action="ToolCaoTikTok" class="btn btn-outline-danger">
+            <i class="bi bi-tiktok me-1"></i>Tool Cào TikTok
+        </a>
         <a asp-action="SocialIntake" class="btn btn-outline-success">Nhập bài MXH (Nhu cầu)</a>
         <a asp-action="Index" class="btn btn-outline-secondary">Về SocialBot</a>
     </div>
@@ -65,14 +60,14 @@
         <tbody>
         @foreach (var item in Model)
         {
-            var phones = ExtractPhones(item.NoiDungGoc);
+            var phones = RealEstateTextExtractor.ExtractPhonesDisplay(item.NoiDungGoc);
             var address = RealEstateTextExtractor.ExtractAddress(item.NoiDungGoc);
             var cleanTitle = RealEstateTextExtractor.CleanIcons(item.TieuDe);
             var cleanBody = RealEstateTextExtractor.CleanIcons(item.NoiDungGoc);
             var province = item.TinhNguon;
             <tr>
                 <td style="min-width:260px;max-width:460px">
-                    <strong>#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? "Bài do người dùng chia sẻ")</strong>
+                    <strong>#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? (item.Urltin != null && item.Urltin.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase) ? "Tool Cào TikTok" : item.Urltin != null && item.Urltin.Contains("facebook.com", StringComparison.OrdinalIgnoreCase) ? "Tool Cào Facebook" : "Bài do người dùng chia sẻ"))</strong>
                     @if (!string.IsNullOrWhiteSpace(item.LoaiNoiDungDaDuyet))
                     {
                         <span class="badge @(item.LoaiNoiDungDaDuyet == "DEMAND" ? "bg-info text-dark" : "bg-light text-dark border") ms-1">@item.LoaiNoiDungDaDuyet</span>

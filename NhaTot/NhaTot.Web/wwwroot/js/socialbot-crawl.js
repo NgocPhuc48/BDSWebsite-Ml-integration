@@ -1,212 +1,427 @@
 (() => {
     const el = id => document.getElementById(id);
-    const setStatus = text => {
-        if (el('crawlConnectionStatus')) el('crawlConnectionStatus').textContent = text;
+    let runId = sessionStorage.getItem('socialBotFacebookRun');
+    let currentKeyword = sessionStorage.getItem('socialBotFacebookKeyword') || '';
+    let lastRunId = runId;
+    let rawItems = [];
+    let rows = [];
+
+    const message = text => { if (el('fbStatus')) el('fbStatus').textContent = text; };
+    const setBusy = value => {
+        document.querySelectorAll('.fb-keyword-crawl').forEach(x => x.disabled = value);
+        if (el('fbStop')) el('fbStop').disabled = !value;
+        for (const id of ['fbRegion', 'fbLimit', 'fbMaxGroups']) {
+            if (el(id)) el(id).disabled = value;
+        }
     };
 
-    async function refreshRuns() {
-        const tbody = el('crawlRunsBody');
-        if (!tbody) return;
-        try {
-            const response = await fetch('/Admin/SocialBot/CrawlStatus');
-            if (!response.ok) return;
-            const data = await response.json();
-            const runs = data.runs || [];
-            if (!runs.length) {
-                tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-5">Chưa có lượt quét nào được ghi nhận.</td></tr>';
-                return;
+    async function request(action, data, method = 'POST') {
+        const response = await fetch(`/Admin/SocialBot/${action}`, method === 'GET' ? {} : {
+            method,
+            headers: { 'RequestVerificationToken': document.querySelector('input[name="__RequestVerificationToken"]')?.value },
+            body: new URLSearchParams(data)
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || 'Không thực hiện được yêu cầu.');
+        return result;
+    }
+
+    const normalizeText = value => String(value ?? '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .normalize('NFC');
+
+    const HOUSING_RENT_ACTION_PATTERN = /\b(cho thue|can thue|tim thue|thue nha|thue phong|thue tro|thue can ho|thue chung cu|thue mat bang|thue ki\s*ot|thue kiot|thue nguyen can|thue dat|thue kho|thue xuong|o ghep|pass phong|sang mat bang)\b/;
+    const SALE_IN_RENT_MODE_PATTERN = /\b(can ban|ban gap|ban nha|ban dat|ban can ho|ban chung cu|gia ban|sang ten so|so do chinh chu|so hong rieng|dat dau gia|phan lo ban nen|cat lo)\b/;
+    const NON_HOUSING_RENT_PATTERN = /\b(cho thue xe|thue xe|xe tu lai|chuyen nha|chuyen tro|boc vac|may xuc|gian giao|loa dai|ban ghe|rap cuoi|vay cuoi|ao cuoi|trang phuc|giup viec|tap vu|khai thue|nop thue)\b/;
+    const NEWS_CRIME_PATTERN = /\b(khoi to|doi tuong|lua dao|chiem doat|bat giu|tam giam|cong an|canh sat|toa an|xet xu|bi can|bi cao|truy to|pham toi|thu doan|gian doi|huy dong von|vu an)\b/;
+    const RENT_DORM_ONLY_PATTERN = /\b(phong tro|nha tro|ky tuc xa|sleepbox|o ghep|tim phong|cho thue phong|thue tro)\b/;
+
+    function getSelectedRegion() {
+        if (/ha tinh/i.test(normalizeText(currentKeyword || ''))) return 'Hà Tĩnh';
+        return el('fbRegion')?.value === 'Hà Tĩnh' ? 'Hà Tĩnh' : 'Nghệ An';
+    }
+
+    function getBaseKeyword() {
+        return normalizeText(currentKeyword || '')
+            .replace(/[()]/g, ' ')
+            .replace(/\b(?:o\s+)?(?:nghe an|ha tinh)\b/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function isRentMode() {
+        return /\bthue\b/.test(getBaseKeyword());
+    }
+
+    function matchesSelectedCategory(item, proseOnly) {
+        const baseKw = getBaseKeyword();
+        const type = normalizeText(item?.loaiBds || '');
+
+        if (baseKw === 'mua ban nha') {
+            if (!type || type === 'dat nen') return false;
+            return type === 'nha' || type === 'biet thu' || type === 'can ho' || type === 'chung cu';
+        }
+        if (baseKw === 'mua ban dat') {
+            return type === 'dat nen';
+        }
+        if (baseKw === 'mua bat dong san') {
+            return Boolean(type);
+        }
+        if (baseKw === 'thue nha') {
+            if (type === 'dat nen') return false;
+            return /\b(nha|phong tro|nha tro|can ho|chung cu|biet thu|ki\s*ot|kiot)\b/.test(proseOnly);
+        }
+        if (baseKw === 'thue dat') {
+            if (/\b(phong tro|nha tro|can ho|chung cu)\b/.test(proseOnly)) return false;
+            return /\b(thue dat|cho thue dat|dat trong|bai dat|mat bang|kho bai|kho xuong)\b/.test(proseOnly);
+        }
+        return true;
+    }
+
+    function hasExtractedPrice(item) {
+        return Boolean(
+            (item?.exactPrice && Number(item.exactPrice) > 0)
+            || (item?.priceMin && item?.priceMax && Number(item.priceMax) > 0)
+            || (item?.priceDisplay && item.priceDisplay !== '—')
+        );
+    }
+
+    function isValidRealEstatePost(item) {
+        const text = normalizeText(`${item?.text || ''} ${item?.authorName || ''}`).trim();
+        const proseOnly = text.replace(/#\S+/g, ' ');
+        if (text.length < 15) return false;
+
+        const deobfuscated = text.replace(/(?<=[a-z])[._\-]+(?=[a-z])/g, '');
+        if (NEWS_CRIME_PATTERN.test(text) || NEWS_CRIME_PATTERN.test(deobfuscated)) return false;
+
+        const expectedRegion = getSelectedRegion();
+        if (item?.province && item.province !== expectedRegion) return false;
+
+        if (isRentMode()) {
+            if (SALE_IN_RENT_MODE_PATTERN.test(proseOnly)) return false;
+            if (NON_HOUSING_RENT_PATTERN.test(proseOnly)) return false;
+            if (!HOUSING_RENT_ACTION_PATTERN.test(proseOnly)) return false;
+        } else {
+            const hasExplicitSale = /\b(ban nha|ban dat|can ban|chao ban|gia ban|mua ban|ban lo|ban can|ra bia|sang ten)\b/.test(proseOnly);
+            if (RENT_DORM_ONLY_PATTERN.test(proseOnly) && !/\b(ban day tro|ban nha tro)\b/.test(proseOnly)) return false;
+            if (/\b(cho thue|can thue|tim thue)\b/.test(proseOnly) && !hasExplicitSale) return false;
+            if (!item?.loaiBds) return false;
+        }
+
+        if (!matchesSelectedCategory(item, proseOnly)) return false;
+
+        const hasPrice = hasExtractedPrice(item);
+        const hasArea = item?.area !== null && item?.area !== undefined;
+        const addr = (item?.address || '—').trim();
+        const hasSpecificAddress = addr !== '—' && !/^(TP Vinh|TP Hà Tĩnh|Nghệ An|Hà Tĩnh)$/i.test(addr);
+        if (!hasPrice && !hasArea && !hasSpecificAddress) return false;
+
+        if (el('fbStrictFilter')?.checked && !hasPrice) return false;
+
+        return true;
+    }
+
+    function formatArea(area) {
+        if (area === null || area === undefined || Number.isNaN(Number(area))) return '—';
+        return Number(area).toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    }
+
+    function render(items) {
+        rawItems = items || [];
+        rows = rawItems.filter(isValidRealEstatePost);
+        const filteredOut = rawItems.length - rows.length;
+        el('fbResultCount').textContent = filteredOut > 0
+            ? `${rows.length} bài (đã lọc ${filteredOut}/${rawItems.length})`
+            : `${rows.length} bài`;
+        el('fbExport').disabled = !rows.length;
+        el('fbSave').disabled = !rows.length;
+
+        if (!rows.length) {
+            const emptyMsg = rawItems.length > 0
+                ? `Đã đọc được ${rawItems.length} bài Facebook nhưng bị lọc bởi điều kiện giá/vùng (hãy thử tắt công tắc lọc giá ở cột trái).`
+                : 'Chưa có dữ liệu nào được trích xuất.';
+            el('fbResultsBody').innerHTML = `<tr><td colspan="8" class="text-center text-muted py-5">${emptyMsg}</td></tr>`;
+            return;
+        }
+
+        el('fbResultsBody').replaceChildren();
+        for (const item of rows) {
+            const tr = document.createElement('tr');
+            const ts = item.postedAt ? Date.parse(item.postedAt) : NaN;
+            const dateStr = Number.isNaN(ts) ? '' : new Date(ts).toLocaleDateString('vi-VN');
+
+            // 1. Bài viết / Nội dung đọc được
+            const tdContent = document.createElement('td');
+            tdContent.style.minWidth = '250px';
+            tdContent.style.maxWidth = '380px';
+
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'small text-muted mb-1';
+            const authorLabel = item.authorName || 'Facebook';
+            metaDiv.textContent = `${authorLabel}${dateStr ? ' · ' + dateStr : ''}${item.groupName ? ' · ' + item.groupName : ''}`;
+            tdContent.append(metaDiv);
+
+            const summaryText = (item.text || 'Bài viết BĐS Facebook').trim();
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.className = 'fw-semibold small';
+            summary.textContent = summaryText.length > 110 ? summaryText.slice(0, 110) + '…' : summaryText;
+            details.append(summary);
+
+            const bodyPre = document.createElement('div');
+            bodyPre.className = 'small text-secondary mt-1';
+            bodyPre.style.whiteSpace = 'pre-wrap';
+            bodyPre.textContent = item.text || '';
+            details.append(bodyPre);
+            tdContent.append(details);
+            tr.append(tdContent);
+
+            // 2. Loại BĐS
+            const tdType = document.createElement('td');
+            tdType.className = 'text-nowrap';
+            tdType.textContent = item.loaiBds || '—';
+            tr.append(tdType);
+
+            // 3. Khoảng giá / Giá
+            const tdPrice = document.createElement('td');
+            tdPrice.className = 'text-nowrap';
+            const priceValDiv = document.createElement('div');
+            priceValDiv.className = 'fw-semibold';
+            priceValDiv.textContent = item.priceDisplay || '—';
+            tdPrice.append(priceValDiv);
+            if (item.priceSource) {
+                const srcDiv = document.createElement('div');
+                srcDiv.className = 'small text-muted';
+                srcDiv.textContent = item.priceSource;
+                tdPrice.append(srcDiv);
             }
-            tbody.replaceChildren();
-            for (const r of runs) {
-                const tr = document.createElement('tr');
-                const tdId = document.createElement('td');
-                tdId.textContent = `#${r.id}`;
-                const tdSource = document.createElement('td');
-                tdSource.textContent = r.sourceName || 'Tất cả nguồn';
-                const tdTrigger = document.createElement('td');
-                tdTrigger.textContent = r.triggerType || '';
-                const tdStatus = document.createElement('td');
-                tdStatus.textContent = r.stopReason ? `${r.status}: ${r.stopReason}` : (r.status || '');
-                const tdCounts = document.createElement('td');
-                tdCounts.textContent = `${r.discoveredCount} / ${r.insertedCount} / ${r.duplicateCount} / ${r.errorCount}`;
-                const tdTime = document.createElement('td');
-                tdTime.className = 'small text-nowrap';
-                tdTime.textContent = r.startedAtUtc ? new Date(r.startedAtUtc).toLocaleString('vi-VN') : '—';
-                tr.append(tdId, tdSource, tdTrigger, tdStatus, tdCounts, tdTime);
-                tbody.append(tr);
+            tr.append(tdPrice);
+
+            // 4. Diện tích (m²)
+            const tdArea = document.createElement('td');
+            tdArea.className = 'text-nowrap';
+            tdArea.textContent = formatArea(item.area);
+            tr.append(tdArea);
+
+            // 5. Địa chỉ
+            const tdAddr = document.createElement('td');
+            tdAddr.style.minWidth = '170px';
+            tdAddr.style.maxWidth = '250px';
+            tdAddr.textContent = item.address || '—';
+            tr.append(tdAddr);
+
+            // 6. Tỉnh
+            const tdProv = document.createElement('td');
+            tdProv.className = 'text-nowrap';
+            tdProv.textContent = item.province || '—';
+            tr.append(tdProv);
+
+            // 7. Số điện thoại
+            const tdPhone = document.createElement('td');
+            tdPhone.className = 'text-nowrap';
+            tdPhone.textContent = item.phone || '—';
+            tr.append(tdPhone);
+
+            // 8. Link Bài viết
+            const tdLink = document.createElement('td');
+            tdLink.style.maxWidth = '180px';
+            if (item.postUrl) {
+                const a = document.createElement('a');
+                a.href = item.postUrl;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                a.textContent = 'Mở bài';
+                a.title = item.postUrl;
+                a.className = 'btn btn-sm btn-outline-primary text-nowrap';
+                tdLink.append(a);
+            } else {
+                tdLink.textContent = '—';
             }
-        } catch {
-            // Bỏ qua lỗi mạng tạm thời khi làm mới nhật ký.
+            tr.append(tdLink);
+
+            el('fbResultsBody').append(tr);
         }
     }
 
-    const runBtn = el('crawlRunNow');
-    if (runBtn) {
-        runBtn.addEventListener('click', async () => {
-            runBtn.disabled = true;
-            setStatus('Đang thực hiện quét nguồn công khai...');
-            try {
-                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-                const sourceId = el('crawlSourceSelect')?.value || '';
-                const body = new URLSearchParams();
-                if (sourceId) body.set('sourceId', sourceId);
-                const response = await fetch('/Admin/SocialBot/RunNow', {
-                    method: 'POST',
-                    headers: { 'RequestVerificationToken': token },
-                    body
-                });
-                const result = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(result.message || 'Không thực hiện được lượt quét.');
-                const detail = result.stopReason ? ` (${result.stopReason})` : '';
-                setStatus(`Trạng thái: ${result.status}${detail}. Phát hiện ${result.discoveredCount}, mới ${result.insertedCount}, trùng ${result.duplicateCount}, lỗi ${result.errorCount}.`);
-                await refreshRuns();
-            } catch (err) {
-                setStatus(err.message || 'Lỗi khi quét dữ liệu.');
-            } finally {
-                runBtn.disabled = false;
+    function syncPriceToggleStorage(checked) {
+        const val = checked ? '1' : '0';
+        localStorage.setItem('socialBotOnlyWithPrice', val);
+        document.cookie = `nhatot_only_priced=${val}; path=/; max-age=2592000; SameSite=Lax`;
+    }
+
+    if (el('fbStrictFilter')) {
+        // Luôn mặc định bật công tắc "Chỉ giữ bài bóc tách được Giá" khi mở trang
+        el('fbStrictFilter').checked = true;
+        syncPriceToggleStorage(true);
+
+        el('fbStrictFilter').addEventListener('change', async () => {
+            syncPriceToggleStorage(el('fbStrictFilter').checked);
+            if (rawItems.length > 0) {
+                render(rawItems);
+                if (el('fbStrictFilter').checked && !runId && rows.length > 0) {
+                    await saveRowsToDatabase(true);
+                }
             }
         });
     }
 
-    const refreshBtn = el('crawlRefreshStatus');
-    if (refreshBtn) {
-        refreshBtn.addEventListener('click', refreshRuns);
+    async function saveRowsToDatabase(isAuto = false) {
+        const mustHavePrice = Boolean(el('fbStrictFilter')?.checked);
+        syncPriceToggleStorage(mustHavePrice);
+        const itemsToSave = mustHavePrice ? rows.filter(hasExtractedPrice) : rows;
+        if (!itemsToSave.length) {
+            if (mustHavePrice) {
+                message('Chế độ chỉ giữ bài có Giá đang bật: không có bài viết nào có giá hợp lệ để lưu vào database.');
+            }
+            return;
+        }
+        const saveBtn = el('fbSave');
+        if (saveBtn) saveBtn.disabled = true;
+        message(isAuto ? `Đang lưu nóng ${itemsToSave.length} bài Facebook vào database…` : `Đang lưu ${itemsToSave.length} bài vào database…`);
+        try {
+            const response = await fetch('/Admin/SocialBot/SaveKeywordPosts', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'RequestVerificationToken': document.querySelector('input[name="__RequestVerificationToken"]')?.value
+                },
+                body: JSON.stringify({
+                    keyword: `Facebook: ${currentKeyword}`,
+                    runId: lastRunId,
+                    requirePrice: mustHavePrice,
+                    items: itemsToSave
+                })
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.message || 'Không lưu được vào database.');
+            message(`Đã lưu nóng ${result.saved} bài mới & đồng bộ cập nhật ${result.duplicate} bài sẵn có sang "Dữ liệu BĐS đã thu thập" (bỏ qua: ${result.skipped}).`);
+        } catch (error) {
+            message(`Lỗi lưu database: ${error.message}`);
+            if (saveBtn) saveBtn.disabled = false;
+        }
     }
 
-    const fbCheck = el('msSrcFacebook');
-    const fbCustomBox = el('msCustomFbBox');
-    if (fbCheck && fbCustomBox) {
-        const syncFbBox = () => {
-            fbCustomBox.style.display = fbCheck.checked ? '' : 'none';
-        };
-        fbCheck.addEventListener('change', syncFbBox);
-        syncFbBox();
-    }
+    let lastAutoSavedCount = 0;
 
-    const msBtn = el('btnRunMultiSource');
-    if (msBtn) {
-        msBtn.addEventListener('click', async () => {
-            const msStatus = el('msStatus');
-            const selectedSources = Array.from(document.querySelectorAll('.ms-src:checked')).map(x => x.value);
-            if (!selectedSources.length) {
-                if (msStatus) msStatus.textContent = 'Vui lòng chọn ít nhất 1 nguồn.';
+    async function poll() {
+        try {
+            const result = await request(`FacebookCrawlStatus?runId=${encodeURIComponent(runId)}`, null, 'GET');
+            message(result.message || `Trạng thái: ${result.status}`);
+            if (Array.isArray(result.items)) {
+                render(result.items);
+                if (result.status === 'RUNNING' && rows.length - lastAutoSavedCount >= 15) {
+                    lastAutoSavedCount = rows.length;
+                    saveRowsToDatabase(true);
+                }
+            }
+            if (['SUCCEEDED', 'ABORTED', 'FAILED'].includes(result.status)) {
+                lastRunId = runId;
+                runId = null;
+                sessionStorage.removeItem('socialBotFacebookRun');
+                setBusy(false);
+                if ((result.status === 'SUCCEEDED' || result.status === 'ABORTED') && rows.length > 0) {
+                    await saveRowsToDatabase(true);
+                }
                 return;
             }
-            const maxItems = Number(el('msMaxItems')?.value || 20);
-            msBtn.disabled = true;
-            if (msStatus) msStatus.textContent = `Đang chạy Playwright trên ${selectedSources.join(', ')} (tối đa ${maxItems} bài/nguồn)...`;
+            setTimeout(poll, 2500);
+        } catch (error) {
+            message(error.message);
+            setBusy(false);
+        }
+    }
+
+    async function startCrawl(keyword) {
+        const kw = (keyword || '').trim();
+        if (kw.length < 2) {
+            message('Vui lòng chọn từ khóa cần quét.');
+            return;
+        }
+        lastAutoSavedCount = 0;
+        setBusy(true);
+        render([]);
+        const region = el('fbRegion')?.value || 'Nghệ An';
+        currentKeyword = `${kw} (ở ${region})`;
+        sessionStorage.setItem('socialBotFacebookKeyword', currentKeyword);
+        message(`Đang khởi chạy ngầm Playwright & quét Group Facebook cho "${currentKeyword}"…`);
+        const requirePrice = Boolean(el('fbStrictFilter')?.checked);
+        syncPriceToggleStorage(requirePrice);
+        const rawLimit = el('fbLimit')?.value;
+        const limitVal = rawLimit === '' || rawLimit === null || rawLimit === undefined ? 0 : Number(rawLimit);
+        const rawMaxGroups = el('fbMaxGroups')?.value;
+        const maxGroupsVal = rawMaxGroups === '' || rawMaxGroups === null || rawMaxGroups === undefined ? 0 : Number(rawMaxGroups);
+        try {
+            const result = await request('StartFacebookCrawl', {
+                keyword: kw,
+                region,
+                limit: Number.isNaN(limitVal) ? 50 : limitVal,
+                maxGroups: Number.isNaN(maxGroupsVal) ? 10 : maxGroupsVal,
+                requirePrice
+            });
+            runId = result.runId;
+            lastRunId = runId;
+            sessionStorage.setItem('socialBotFacebookRun', runId);
+            poll();
+        } catch (error) {
+            message(error.message);
+            setBusy(false);
+        }
+    }
+
+    document.querySelectorAll('.fb-keyword-crawl').forEach(btn => {
+        btn.addEventListener('click', () => startCrawl(btn.dataset.keyword));
+    });
+
+    if (el('fbSave')) {
+        el('fbSave').addEventListener('click', () => saveRowsToDatabase(false));
+    }
+
+    if (el('fbStop')) {
+        el('fbStop').addEventListener('click', async () => {
+            if (!runId) return;
+            el('fbStop').disabled = true;
             try {
-                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-                const response = await fetch('/Admin/SocialBot/RunMultiSource', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'RequestVerificationToken': token
-                    },
-                    body: JSON.stringify({
-                        keyword: el('msKeyword')?.value || 'mua bán nhà đất',
-                        province: el('msProvince')?.value || 'Nghệ An',
-                        transactionType: el('msTx')?.value || 'BAN',
-                        sources: selectedSources,
-                        maxItemsPerSource: maxItems,
-                        autoApproveClean: !!el('msAutoApprove')?.checked,
-                        customFacebookUrls: el('msCustomFbUrls')?.value || ''
-                    })
-                });
-                const report = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(report.message || 'Không chạy được quét đa nguồn.');
-                const summary = (report.sources || [])
-                    .map(s => `${s.sourceKey}: ${s.status} — Phát hiện ${s.discovered} = Mới ${s.inserted} + Trùng ${s.duplicate} + Lọc nhiễu ${s.filteredOut ?? 0} (Duyệt ${s.autoApproved}, Khớp ${s.matched}${s.message ? ' — ' + s.message : ''})`)
-                    .join(' | ');
-                if (msStatus) msStatus.textContent = summary || `Tổng mới: ${report.totalInserted || 0}, lọc nhiễu: ${report.totalFilteredOut || 0}, tự duyệt: ${report.totalAutoApproved || 0}.`;
-                await refreshRuns();
-            } catch (err) {
-                if (msStatus) msStatus.textContent = err.message || 'Lỗi khi chạy quét đa nguồn.';
-            } finally {
-                msBtn.disabled = false;
+                await request('StopFacebookCrawl', { runId });
+                message('Đã gửi lệnh dừng Playwright.');
+            } catch (error) {
+                message(error.message);
+                el('fbStop').disabled = false;
             }
         });
     }
 
-    const fbLoginBtn = el('btnOpenFbLogin');
-    if (fbLoginBtn) {
-        fbLoginBtn.addEventListener('click', async () => {
-            const msg = el('fbSessionMsg');
-            const badge = el('fbSessionBadge');
-            fbLoginBtn.disabled = true;
-            if (msg) msg.textContent = 'Đang mở cửa sổ trình duyệt Facebook... Hãy đăng nhập trên cửa sổ vừa mở (tối đa 3 phút).';
-            try {
-                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-                const res = await fetch('/Admin/SocialBot/OpenFacebookLogin', {
-                    method: 'POST',
-                    headers: { 'RequestVerificationToken': token }
-                });
-                const data = await res.json().catch(() => ({}));
-                if (msg) msg.textContent = data.message || 'Hoàn tất.';
-                if (badge && data.success) {
-                    badge.className = 'badge bg-success';
-                    badge.textContent = 'Đã sẵn sàng';
-                }
-            } catch (err) {
-                if (msg) msg.textContent = err.message || 'Lỗi khi mở cửa sổ đăng nhập Facebook.';
-            } finally {
-                fbLoginBtn.disabled = false;
-            }
+    if (el('fbExport')) {
+        el('fbExport').addEventListener('click', () => {
+            const cell = value => '"' + String(value ?? '').replace(/^[=+@\-]/, "'$&").replaceAll('"', '""') + '"';
+            const csv = [
+                ['Loại BĐS', 'Khoảng giá / Giá', 'Diện tích (m2)', 'Địa chỉ', 'Tỉnh', 'Số điện thoại', 'Nội dung bài viết', 'Tác giả', 'Group', 'URL'],
+                ...rows.map(x => [
+                    x.loaiBds || '',
+                    x.priceDisplay || '',
+                    x.area ?? '',
+                    x.address || '',
+                    x.province || '',
+                    x.phone || '',
+                    x.text || '',
+                    x.authorName || '',
+                    x.groupName || '',
+                    x.postUrl || ''
+                ])
+            ];
+            const url = URL.createObjectURL(new Blob(['\uFEFF' + csv.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'facebook-bat-dong-san.csv';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         });
     }
 
-    const fbSaveBtn = el('btnSaveFbCookies');
-    if (fbSaveBtn) {
-        fbSaveBtn.addEventListener('click', async () => {
-            const msg = el('fbSessionMsg');
-            const badge = el('fbSessionBadge');
-            fbSaveBtn.disabled = true;
-            try {
-                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-                const res = await fetch('/Admin/SocialBot/SaveFacebookCookies', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'RequestVerificationToken': token
-                    },
-                    body: JSON.stringify({ cookiesJson: el('txtFbCookies')?.value || '' })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (msg) msg.textContent = data.message || 'Đã xử lý.';
-                if (badge && data.success) {
-                    badge.className = 'badge bg-success';
-                    badge.textContent = 'Đã sẵn sàng';
-                }
-            } catch (err) {
-                if (msg) msg.textContent = err.message || 'Lỗi khi lưu cookie Facebook.';
-            } finally {
-                fbSaveBtn.disabled = false;
-            }
-        });
-    }
-
-    const fbGroupsBtn = el('btnSaveFbGroups');
-    if (fbGroupsBtn) {
-        fbGroupsBtn.addEventListener('click', async () => {
-            const msg = el('fbGroupsMsg');
-            fbGroupsBtn.disabled = true;
-            try {
-                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-                const res = await fetch('/Admin/SocialBot/SaveFacebookGroups', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'RequestVerificationToken': token
-                    },
-                    body: JSON.stringify({ groupUrls: el('txtFbGroups')?.value || '' })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (msg) msg.textContent = data.message || 'Đã lưu danh sách Group.';
-            } catch (err) {
-                if (msg) msg.textContent = err.message || 'Lỗi khi lưu danh sách Group.';
-            } finally {
-                fbGroupsBtn.disabled = false;
-            }
-        });
+    if (runId) {
+        setBusy(true);
+        poll();
     }
 })();

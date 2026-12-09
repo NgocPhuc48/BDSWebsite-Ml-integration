@@ -19,6 +19,8 @@ public static class CrawlModuleExtensions
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
         });
 
+        services.AddSingleton<FacebookPlaywrightService>();
+        services.AddSingleton<TikTokPlaywrightService>();
         services.AddScoped<CrawlImportService>();
         services.AddScoped<CrawlExtractionService>();
         services.AddScoped<RealEstatePostClassifierService>();

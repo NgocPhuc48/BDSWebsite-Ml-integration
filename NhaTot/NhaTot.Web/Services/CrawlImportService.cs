@@ -93,8 +93,73 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
         return (saved, duplicate, skipped);
     }
 
+    private static decimal? DecimalProp(JsonElement item, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (!item.TryGetProperty(key, out var p)) continue;
+            if (p.ValueKind == JsonValueKind.Number && p.TryGetDecimal(out var d) && d > 0)
+                return d;
+            if (p.ValueKind == JsonValueKind.String
+                && decimal.TryParse(p.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var sd) && sd > 0)
+                return sd;
+        }
+        return null;
+    }
+
+    private static bool HasValidExtractedPrice(DuLieuThuThap entity) =>
+        (RealEstateTextExtractor.TryParseGiaRaoVnd(entity.GiaRaoVnd) is > 0)
+        || (entity.GiaMinVnd.HasValue && entity.GiaMinVnd.Value > 0 && entity.GiaMaxVnd.HasValue && entity.GiaMaxVnd.Value > 0);
+
+    private static void ApplyCrawledStructuredFields(JsonElement item, DuLieuThuThap entity)
+    {
+        var exactPrice = DecimalProp(item, "exactPrice", "ExactPrice", "giaRaoVnd");
+        var priceMin = DecimalProp(item, "priceMin", "PriceMin", "giaMinVnd");
+        var priceMax = DecimalProp(item, "priceMax", "PriceMax", "giaMaxVnd");
+        var area = DecimalProp(item, "area", "Area", "dienTich");
+        var loaiBds = FirstText(item, "loaiBds", "LoaiBds");
+        var province = FirstText(item, "province", "Province");
+
+        if (exactPrice.HasValue)
+        {
+            entity.GiaRaoVnd = exactPrice.Value.ToString("0.##", CultureInfo.InvariantCulture);
+            entity.GiaMinVnd = null;
+            entity.GiaMaxVnd = null;
+        }
+        else if (priceMin.HasValue && priceMax.HasValue)
+        {
+            if (priceMin.Value == priceMax.Value)
+            {
+                entity.GiaRaoVnd = priceMin.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                entity.GiaMinVnd = null;
+                entity.GiaMaxVnd = null;
+            }
+            else
+            {
+                entity.GiaRaoVnd = null;
+                entity.GiaMinVnd = Math.Min(priceMin.Value, priceMax.Value);
+                entity.GiaMaxVnd = Math.Max(priceMin.Value, priceMax.Value);
+            }
+        }
+
+        if (area.HasValue)
+            entity.DienTich = area.Value;
+        if (!string.IsNullOrWhiteSpace(loaiBds))
+            entity.LoaiBdsnguon = loaiBds;
+        if (!string.IsNullOrWhiteSpace(province))
+            entity.TinhNguon = province;
+
+        if (entity.TrangThaiXuLy != "APPROVED"
+            && HasValidExtractedPrice(entity)
+            && !string.IsNullOrWhiteSpace(entity.LoaiBdsnguon)
+            && !string.IsNullOrWhiteSpace(entity.TinhNguon))
+        {
+            entity.TrangThaiXuLy = "EXTRACTED";
+        }
+    }
+
     public async Task<(int Saved, int Duplicate, int Skipped)> ImportKeywordPostsAsync(
-        JsonElement items, string keyword, string? runId, CancellationToken ct)
+        JsonElement items, string keyword, string? runId, CancellationToken ct, bool requirePrice = false)
     {
         var saved = 0; var duplicate = 0; var skipped = 0;
         if (items.ValueKind != JsonValueKind.Array) return (0, 0, 0);
@@ -117,10 +182,23 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
             if (url.Length > 1500) url = url[..1500];
 
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Normalize().Trim())));
-            if ((id.Length > 0 && seenIds.Contains(id)) || (url.Length > 0 && seenUrls.Contains(url)) || seenHashes.Contains(hash)
-                || await context.DuLieuThuThaps.AnyAsync(x => (id != "" && x.MaTinNguon == id)
-                    || (url != "" && x.Urltin == url) || x.HashNoiDung == hash, ct))
+            if ((id.Length > 0 && seenIds.Contains(id)) || (url.Length > 0 && seenUrls.Contains(url)) || seenHashes.Contains(hash))
             { duplicate++; continue; }
+
+            var existing = await context.DuLieuThuThaps.FirstOrDefaultAsync(x => (id != "" && x.MaTinNguon == id)
+                || (url != "" && x.Urltin == url) || x.HashNoiDung == hash, ct);
+            if (existing != null)
+            {
+                existing.NoiDungGoc = text;
+                existing.DuLieuGocJson = item.GetRawText();
+                existing.NgayThuThap = DateTime.UtcNow;
+                ApplyCrawledStructuredFields(item, existing);
+                if (id.Length > 0) seenIds.Add(id);
+                if (url.Length > 0) seenUrls.Add(url);
+                seenHashes.Add(hash);
+                duplicate++;
+                continue;
+            }
 
             var rawDate = FirstText(item, "postedAt", "createTime", "createdAt", "time");
             DateTime? postedAt = DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture,
@@ -150,6 +228,12 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
                 ChiTiet = $"Lưu nóng từ Tool Cào Dữ Liệu (từ khóa: {cleanKeyword}, run: {runId ?? "N/A"})."
             });
             CrawlExtractionService.Apply(entity, locations.Provinces, locations.Wards);
+            ApplyCrawledStructuredFields(item, entity);
+            if (requirePrice && !HasValidExtractedPrice(entity))
+            {
+                skipped++;
+                continue;
+            }
             if (cleanKeyword.Contains("thuê", StringComparison.OrdinalIgnoreCase) || cleanKeyword.Contains("thue", StringComparison.OrdinalIgnoreCase))
             {
                 entity.LoaiGiaoDichDaDuyet ??= "CHO_THUE";
