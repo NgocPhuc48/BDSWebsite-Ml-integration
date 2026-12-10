@@ -628,9 +628,11 @@ if (fbPermalink != "https://www.facebook.com/groups/bdsnghean/posts/123456/")
 
 var ntPage1 = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildNhaTotSearchUrl("mua-ban-bat-dong-san", "nghe-an", "đất vinh", 1);
 var ntPage2 = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildNhaTotSearchUrl("mua-ban-bat-dong-san", "nghe-an", null, 2);
+var ntGeneric = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildNhaTotSearchUrl("mua-ban-bat-dong-san", "nghe-an", "nhà đất", 1);
 if (!ntPage1.Contains("sp=0", StringComparison.Ordinal) || !ntPage1.Contains("q=", StringComparison.Ordinal)
-    || !ntPage2.Contains("sp=0", StringComparison.Ordinal) || !ntPage2.Contains("page=2", StringComparison.Ordinal))
-    throw new Exception("BuildNhaTotSearchUrl must always enforce sp=0 (newest-first).");
+    || !ntPage2.Contains("sp=0", StringComparison.Ordinal) || !ntPage2.Contains("page=2", StringComparison.Ordinal)
+    || !ntGeneric.Contains("sp=0", StringComparison.Ordinal) || ntGeneric.Contains("q=", StringComparison.Ordinal))
+    throw new Exception("BuildNhaTotSearchUrl must enforce sp=0 and omit q= on generic keywords like 'nhà đất'.");
 
 var bdsGeneric = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildBatdongsanSearchUrl("nha-dat-ban", "nghe-an", "mua ban nha dat", 1);
 var bdsSpecific = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.BuildBatdongsanSearchUrl("nha-dat-ban", "nghe-an", "đất Nghi Kim", 2);
@@ -642,4 +644,197 @@ var tiktokSearch = NhaTot.Web.Services.Crawler.MultiSourcePlaywrightCrawler.Buil
 if (!tiktokSearch.StartsWith("https://www.tiktok.com/search/video?q=", StringComparison.Ordinal))
     throw new Exception($"BuildTikTokSearchUrl must target /search/video?q=, got {tiktokSearch}");
 
-Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, SalerDealMatcher, newest-first across all modes, buyer-demand, 3-tier location, and price tolerance checks.");
+// --- SaleRadar noise classification checks (EvaluateOfferNoise / EvaluateBuyerNoise) ---
+var outOfProvinceOffer = new SalerSellerOfferDto { OfferKey = "NOISE1", SourceDataId = 101, Title = "Nhỉnh 6 tỷ nhà 5 tầng 46m2 - Thang máy xịn ở Long Biên, đã hết ngáo giá chưa các bác?", PriceVnd = 6_000_000_000m, CreatedAtUtc = DateTime.UtcNow };
+var chatterOffer = new SalerSellerOfferDto { OfferKey = "NOISE2", SourceDataId = 102, Title = "Khách xem đất Nghi Phong sáng nay 😋", Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Phong", PriceVnd = 2_000_000_000m, CreatedAtUtc = DateTime.UtcNow };
+var incompleteOffer = new SalerSellerOfferDto { OfferKey = "NOISE3", SourceDataId = 103, Title = "Bất động sản vị trí tốt cần bán", CreatedAtUtc = DateTime.UtcNow };
+var cleanOffer = new SalerSellerOfferDto { OfferKey = "CLEAN1", SourceDataId = 104, Title = "Chính chủ bán căn hộ Chung cư Quán Bàu 2.6 tỷ", Province = "Tỉnh Nghệ An", Ward = "Quán Bàu", PriceVnd = 2_600_000_000m, Area = 90m, CreatedAtUtc = DateTime.UtcNow };
+
+if (!SalerDealMatcher.EvaluateOfferNoise(outOfProvinceOffer, outOfProvinceOffer.Title, "NEEDS_REVIEW").IsNoise
+    || !SalerDealMatcher.EvaluateOfferNoise(chatterOffer, chatterOffer.Title, "APPROVED").IsNoise
+    || !SalerDealMatcher.EvaluateOfferNoise(incompleteOffer, incompleteOffer.Title, "NEEDS_REVIEW").IsNoise
+    || SalerDealMatcher.EvaluateOfferNoise(cleanOffer, cleanOffer.Title, "APPROVED").IsNoise)
+{
+    throw new Exception("EvaluateOfferNoise failed to distinguish noise (Long Biên / chatter / incomplete) vs clean Nghệ An offer.");
+}
+
+var tsBuyer = new SalerBuyerDemandDto { DemandKey = "NB1", LeadId = 1, BuyerName = "59m", SummaryText = "ib giá 0912345678", Status = "NEW", CreatedAtUtc = DateTime.UtcNow };
+var f0Buyer = new SalerBuyerDemandDto { DemandKey = "NB2", LeadId = 2, BuyerName = "Môi giới", SummaryText = "NGUỒN F0 EM CÓ VÀI LÔ LH 0372383456", Status = "NEW", CreatedAtUtc = DateTime.UtcNow };
+var cleanBuyer = new SalerBuyerDemandDto { DemandKey = "CB1", LeadId = 3, BuyerName = "Nguyễn Văn A", SummaryText = "Cần mua đất Nghi Kim tài chính 2 tỷ 0912345678", Status = "NEW", CreatedAtUtc = DateTime.UtcNow };
+if (!SalerDealMatcher.EvaluateBuyerNoise(tsBuyer).IsNoise
+    || !SalerDealMatcher.EvaluateBuyerNoise(f0Buyer).IsNoise
+    || SalerDealMatcher.EvaluateBuyerNoise(cleanBuyer).IsNoise)
+{
+    throw new Exception("EvaluateBuyerNoise failed to distinguish timestamp/F0 spam vs genuine buyer.");
+}
+
+// --- 6 Saler intelligence features unit checks ---
+var bench = new SalerValuationBenchmark
+{
+    WardMedianPerM2 = new Dictionary<(int, string), decimal> { [(10, "DAT")] = 20_000_000m }
+};
+var bargainLot = new SalerSellerOfferDto
+{
+    OfferKey = "B1", Title = "Chính chủ bán đất Nghi Kim 100m2", TransactionType = "BAN", PropertyType = "Đất nền",
+    Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", WardId = 10, PriceVnd = 1_640_000_000m, PriceDisplay = "1,64 tỷ", Area = 100m, CreatedAtUtc = DateTime.UtcNow
+};
+var normalLot = new SalerSellerOfferDto
+{
+    OfferKey = "N1", Title = "Đất Nghi Kim 100m2 mặt đường", TransactionType = "BAN", PropertyType = "Đất nền",
+    Province = "Tỉnh Nghệ An", Ward = "Xã Nghi Kim", WardId = 10, PriceVnd = 2_400_000_000m, PriceDisplay = "2,4 tỷ", Area = 100m, CreatedAtUtc = DateTime.UtcNow
+};
+SalerDealMatcher.ApplyAiValuationBenchmark(bargainLot, bench);
+SalerDealMatcher.ApplyAiValuationBenchmark(normalLot, bench);
+if (!bargainLot.IsBargain || bargainLot.AiDiffPercent != -18.0 || normalLot.IsBargain)
+    throw new Exception($"ApplyAiValuationBenchmark mismatch: bargain={bargainLot.IsBargain} ({bargainLot.AiDiffPercent}%), normal={normalLot.IsBargain}");
+
+var ownerOffer = new SalerSellerOfferDto { OfferKey = "OWN", Title = "Chính chủ bán đất Xã Nghi Kim 120m2", Ward = "Xã Nghi Kim", Area = 120m, PriceVnd = 2_000_000_000m, PriceDisplay = "2 tỷ", SellerPhone = "0911222333", TransactionType = "BAN", CreatedAtUtc = DateTime.UtcNow.AddDays(-1) };
+var brokerCloneOffer = new SalerSellerOfferDto { OfferKey = "BRK", Title = "Chính chủ gửi bán đất Xã Nghi Kim 120m2", Ward = "Xã Nghi Kim", Area = 120m, PriceVnd = 2_050_000_000m, PriceDisplay = "2,05 tỷ", SellerPhone = "0988777666", TransactionType = "BAN", CreatedAtUtc = DateTime.UtcNow };
+var brokerOtherOffer = new SalerSellerOfferDto { OfferKey = "BRK2", Title = "Lô 2 đất Hưng Bình 80m2", Ward = "Phường Hưng Bình", Area = 80m, PriceVnd = 1_900_000_000m, SellerPhone = "0988777666", TransactionType = "BAN", CreatedAtUtc = DateTime.UtcNow };
+SalerDealMatcher.AnalyzeOfferOwnershipAndDuplicates([ownerOffer, brokerCloneOffer, brokerOtherOffer]);
+if (ownerOffer.SellerRole != "OWNER" || brokerCloneOffer.SellerRole != "BROKER" || !brokerCloneOffer.IsDuplicateOffer || ownerOffer.IsDuplicateOffer)
+    throw new Exception($"Ownership/duplicate clustering failed: ownerRole={ownerOffer.SellerRole}, cloneRole={brokerCloneOffer.SellerRole}, cloneDup={brokerCloneOffer.IsDuplicateOffer}");
+
+var blindCmp = SalerDealMatcher.BuildBlindComparisonText("Anh Minh", [ownerOffer, bargainLot]);
+if (blindCmp.Contains("0911222333", StringComparison.Ordinal) || System.Text.RegularExpressions.Regex.IsMatch(blindCmp, @"(?:\+?84|0)[35789]\d{8}") || !blindCmp.Contains("1,64 tỷ"))
+    throw new Exception("BuildBlindComparisonText leaked seller phone or omitted expected price.");
+
+var crmLeadUpcoming = new SalerBuyerDemandDto { DemandKey = "CRM1", LeadId = 10, BuyerName = "A", SummaryText = "tìm đất 2.5 tỷ", Status = "VIEWING", ViewingAtUtc = DateTime.UtcNow.AddHours(6), CommissionPercent = 1.5m, EstimatedDealValueVnd = 2_500_000_000m, CreatedAtUtc = DateTime.UtcNow.AddDays(-1) };
+var crmLeadOverdue = new SalerBuyerDemandDto { DemandKey = "CRM2", LeadId = 11, BuyerName = "B", SummaryText = "tìm nhà", Status = "CONTACTED", LastContactedAtUtc = DateTime.UtcNow.AddDays(-5), BuyerPhone = "0912345678", CreatedAtUtc = DateTime.UtcNow.AddDays(-6) };
+SalerDealMatcher.ApplyCrmPipelineMetrics(crmLeadUpcoming, DateTime.UtcNow);
+SalerDealMatcher.ApplyCrmPipelineMetrics(crmLeadOverdue, DateTime.UtcNow);
+if (crmLeadUpcoming.EstimatedCommissionVnd != 37_500_000m || crmLeadUpcoming.FollowUpAlertCode != "UPCOMING_VIEWING" || crmLeadOverdue.FollowUpAlertCode != "NEED_FOLLOWUP")
+    throw new Exception("ApplyCrmPipelineMetrics commission or reminder alert failed.");
+
+var dupB1 = new SalerBuyerDemandDto { DemandKey = "D1", LeadId = 21, BuyerName = "Anh Tuấn", BuyerPhone = "0912345678", SummaryText = "Xin giá lô Nghi Kim", IntentScore = 80m, Status = "NEW", CreatedAtUtc = DateTime.UtcNow.AddHours(-2) };
+var dupB2 = new SalerBuyerDemandDto { DemandKey = "D2", BuyerName = "Anh Tuấn FB", BuyerPhone = "0912345678", SummaryText = "Cần mua đất Nghi Kim 2 tỷ", IntentScore = 90m, Status = "NEW", CreatedAtUtc = DateTime.UtcNow };
+var deduped = SalerDealMatcher.DeduplicateBuyers([dupB1, dupB2]);
+if (deduped.Count != 1 || deduped[0].MergedInquiryCount != 2 || !deduped[0].IsHotLead && dupB2.IntentScore < 85m)
+    throw new Exception("DeduplicateBuyers failed to merge identical phone buyers.");
+
+var revMatches = SalerDealMatcher.MatchReverseOfferToBuyers(ownerOffer, [tierBuyer]);
+if (revMatches.Count != 1 || revMatches[0].LocationTier != 1 || string.IsNullOrWhiteSpace(revMatches[0].BuyerOutreachScript))
+    throw new Exception("MatchReverseOfferToBuyers failed Tier-1 lookup.");
+
+var sanitizedTimeTitle = SalerDealMatcher.SanitizeListingTitle(
+    "14 ngày trước",
+    "1 tỷ 9\nBán lô đất đẹp gần đường 72m Xã Nghi Phú\nLiên hệ ngay",
+    "Đất nền",
+    "Phường Nghi Phú",
+    "Tỉnh Nghệ An",
+    107m,
+    "BAN",
+    999);
+if (sanitizedTimeTitle.Contains("14 ngày trước", StringComparison.OrdinalIgnoreCase) || !sanitizedTimeTitle.Contains("Nghi Phú"))
+    throw new Exception($"SanitizeListingTitle failed on relative timestamp title: {sanitizedTimeTitle}");
+
+var sanitizedFallbackTitle = SalerDealMatcher.SanitizeListingTitle(
+    "3 giờ trước",
+    null,
+    "Đất nền",
+    "Xã Nghi Kim",
+    "Tỉnh Nghệ An",
+    115m,
+    "BAN",
+    888);
+if (sanitizedFallbackTitle != "Bán Đất nền 115m² tại Xã Nghi Kim, Tỉnh Nghệ An")
+    throw new Exception($"SanitizeListingTitle failed structured fallback: {sanitizedFallbackTitle}");
+
+var demandWithEmoji = SalerDealMatcher.BuildBuyerFromDemandPost(
+    new NhaTot.Domain.Entities.DuLieuThuThap
+    {
+        MaDuLieu = 777,
+        TieuDe = "💥Tài chính ~4tỷ! Cần mua đất đẹp khu vực Hưng Nguyên gần trục đường lớn",
+        NoiDungGoc = "Tài chính 4 tỷ cần mua đất khu vực Hưng Nguyên 0923268682",
+        TinhNguon = "Tỉnh Nghệ An",
+        PhuongXaNguon = "Xã Hưng Nguyên"
+    },
+    new[] { "Tỉnh Nghệ An" },
+    Array.Empty<WardCandidate>());
+if (demandWithEmoji.BuyerName.Contains("💥") || demandWithEmoji.BuyerName.Length > 52)
+    throw new Exception($"BuildBuyerFromDemandPost failed emoji/length cleanup: {demandWithEmoji.BuyerName}");
+
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.HotLeadAlerts), typeof(HttpGetAttribute), true, false);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.BuildComparisonCard), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.ReverseMatchOffer), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.ClaimDemandPost), typeof(HttpPostAttribute), true, true);
+var exportMethod = typeof(SaleRadarController).GetMethod(nameof(SaleRadarController.ExportLeadsCsv));
+if (exportMethod == null || !exportMethod.GetParameters().Any(p => p.Name == "showNoise"))
+    throw new Exception("SaleRadarController.ExportLeadsCsv must accept showNoise parameter.");
+
+// --- Newest-first timestamp parsing, timezone normalization, dedup leader & comment batch ordering ---
+var refTs = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+var tsJustNow = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("vừa xong", refTs);
+var ts5m = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("5 phút", refTs);
+var ts2h = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("2 giờ", refTs);
+var tsYesterday = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("Hôm qua", refTs);
+var ts3d = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("3 ngày trước", refTs);
+var tsEn15m = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("15m", refTs);
+var tsEn4h = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("4h", refTs);
+var tsEn2d = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("2d", refTs);
+var tsExactDmy = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("10/12/2026", refTs);
+
+if (tsJustNow != refTs
+    || ts5m != refTs.AddMinutes(-5)
+    || ts2h != refTs.AddHours(-2)
+    || tsYesterday != refTs.AddDays(-1)
+    || ts3d != refTs.AddDays(-3)
+    || tsEn15m != refTs.AddMinutes(-15)
+    || tsEn4h != refTs.AddHours(-4)
+    || tsEn2d != refTs.AddDays(-2)
+    || !tsExactDmy.HasValue || tsExactDmy.Value > refTs)
+{
+    throw new Exception("ParseSocialTimestampUtc failed relative or exact Vietnamese/English timestamp checks.");
+}
+
+var tieDupOld = new SalerSellerOfferDto { OfferKey = "TIE_OLD", Title = "Bán đất Quán Bàu 100m2 đường 9m", Ward = "Phường Quán Bàu", Area = 100m, PriceVnd = 2_000_000_000m, SellerPhone = "0912000111", TransactionType = "BAN", CreatedAtUtc = refTs.AddDays(-3) };
+var tieDupNew = new SalerSellerOfferDto { OfferKey = "TIE_NEW", Title = "Bán đất Quán Bàu 100m2 đường 9m", Ward = "Phường Quán Bàu", Area = 100m, PriceVnd = 2_000_000_000m, SellerPhone = "0912000222", TransactionType = "BAN", CreatedAtUtc = refTs.AddHours(-1) };
+SalerDealMatcher.AnalyzeOfferOwnershipAndDuplicates([tieDupOld, tieDupNew]);
+if (tieDupNew.IsDuplicateOffer || !tieDupOld.IsDuplicateOffer)
+    throw new Exception("AnalyzeOfferOwnershipAndDuplicates must keep the NEWEST offer as cluster leader on role/phone ties.");
+
+var mergeOld = new SalerBuyerDemandDto { DemandKey = "M1", LeadId = 50, BuyerName = "Khách Merge", BuyerPhone = "0912555888", SummaryText = "tìm đất", IntentScore = 85m, Status = "CONTACTED", CreatedAtUtc = refTs.AddDays(-2) };
+var mergeNew = new SalerBuyerDemandDto { DemandKey = "M2", SourceDataId = 51, BuyerName = "Khách Merge FB", BuyerPhone = "0912555888", SummaryText = "cần mua đất gấp", IntentScore = 90m, Status = "NEW", CreatedAtUtc = refTs.AddMinutes(-10) };
+var mergedBuyers = SalerDealMatcher.DeduplicateBuyers([mergeOld, mergeNew]);
+if (mergedBuyers.Count != 1 || mergedBuyers[0].CreatedAtUtc != mergeNew.CreatedAtUtc)
+    throw new Exception("DeduplicateBuyers must advance primary.CreatedAtUtc to Max(CreatedAtUtc).");
+
+var vnLocalPosted = new DateTime(2026, 12, 10, 14, 30, 0, DateTimeKind.Unspecified);
+var utcPosted = new DateTime(2026, 12, 10, 7, 30, 0, DateTimeKind.Utc);
+var mappedVn = SalerDealMatcher.BuildOfferFromListing(new NhaTot.Domain.Entities.TinDang { MaTin = 9001, TieuDe = "Test VN", LoaiGiaoDich = "BAN", NgayDang = vnLocalPosted });
+var mappedUtc = SalerDealMatcher.BuildOfferFromListing(new NhaTot.Domain.Entities.TinDang { MaTin = 9002, TieuDe = "Test UTC", LoaiGiaoDich = "BAN", NgayDang = utcPosted });
+if (mappedVn.CreatedAtUtc != utcPosted || mappedUtc.CreatedAtUtc != utcPosted)
+    throw new Exception($"BuildOfferFromListing timezone normalization mismatch: vn={mappedVn.CreatedAtUtc:O}, utc={mappedUtc.CreatedAtUtc:O}");
+
+var batchPosts = new List<(string PostUrl, string PostTitle, string? AuthorName, DateTime? PostedAtUtc, List<NhaTot.Web.Services.Contracts.ExtensionCapturedCommentDto> Comments)>
+{
+    (
+        "https://www.facebook.com/groups/1/posts/1001",
+        "Bán đất Nghệ An",
+        "Page A",
+        refTs.AddMinutes(-30),
+        [
+            new("Old Cmt", "1", null, "ib giá", "3 giờ"),
+            new("New Cmt", "2", null, "ib giá ngay 0912345678", "5 phút"),
+            new("Undated 1", "3", null, "xin giá"),
+            new("Undated 2", "4", null, "cho xin vị trí")
+        ]
+    )
+};
+var orderedBatch = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.OrderCommentsForBatch(batchPosts, refTs);
+if (orderedBatch.Count != 4
+    || orderedBatch[0].Comment.CommenterName != "Undated 1"
+    || orderedBatch[1].Comment.CommenterName != "Undated 2"
+    || orderedBatch[2].Comment.CommenterName != "New Cmt"
+    || orderedBatch[3].Comment.CommenterName != "Old Cmt")
+{
+    throw new Exception("OrderCommentsForBatch failed newest-first comment ranking and DOM tie-break.");
+}
+if (!(orderedBatch[0].AssignedCreatedAtUtc > orderedBatch[1].AssignedCreatedAtUtc
+    && orderedBatch[1].AssignedCreatedAtUtc > orderedBatch[2].AssignedCreatedAtUtc
+    && orderedBatch[2].AssignedCreatedAtUtc > orderedBatch[3].AssignedCreatedAtUtc))
+{
+    throw new Exception("OrderCommentsForBatch must produce strictly descending AssignedCreatedAtUtc.");
+}
+
+Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, SalerDealMatcher, newest-first across all modes, noise toggle rules, all 6 Saler intelligence features, buyer-demand, 3-tier location, price tolerance, and newest-first search/comment ordering checks.");

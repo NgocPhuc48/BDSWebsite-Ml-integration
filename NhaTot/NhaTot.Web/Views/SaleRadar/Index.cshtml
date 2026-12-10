@@ -18,6 +18,10 @@
         if (Model.FilterStatus != "ALL") qs.Add($"status={Uri.EscapeDataString(Model.FilterStatus)}");
         if (Model.OnlyWithPhone) qs.Add("onlyWithPhone=true");
         if (Model.FilterChannelId.HasValue) qs.Add($"channelId={Model.FilterChannelId.Value}");
+        if (Model.ShowNoise) qs.Add("showNoise=true");
+        if (Model.OnlyBargain) qs.Add("onlyBargain=true");
+        if (Model.SellerRoleFilter != "ALL") qs.Add($"sellerRole={Uri.EscapeDataString(Model.SellerRoleFilter)}");
+        if (!Model.HideDuplicates) qs.Add("hideDuplicates=false");
         return "/SaleRadar?" + string.Join("&", qs);
     }
 
@@ -52,30 +56,88 @@
     .saler-card {
         background: #ffffff;
         border: 1px solid #e2e8f0;
-        border-radius: 16px;
+        border-radius: 14px;
         box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+    .saler-accent-primary {
+        border-left: 4px solid #2563eb !important;
+    }
+    .saler-accent-success {
+        border-left: 4px solid #16a34a !important;
     }
     .saler-hero {
         background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #0369a1 100%);
         color: #ffffff;
-        border-radius: 18px;
+        border-radius: 16px;
     }
     .saler-tabs .nav-link {
         border-radius: 999px;
         font-weight: 600;
+        font-size: 0.9rem;
         color: #334155;
-        padding: 0.55rem 1.15rem;
+        padding: 0.45rem 1rem;
         border: 1px solid #e2e8f0;
         background: #fff;
+        white-space: nowrap;
     }
     .saler-tabs .nav-link.active {
         background: #0f172a;
         color: #fff;
         border-color: #0f172a;
     }
+    .saler-toggle-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.28rem 0.7rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 999px;
+        background: #f8fafc;
+        font-size: 0.8rem;
+        color: #334155;
+        cursor: pointer;
+        user-select: none;
+        margin: 0;
+        white-space: nowrap;
+        transition: all 0.15s ease;
+    }
+    .saler-toggle-pill:hover {
+        border-color: #94a3b8;
+        background: #f1f5f9;
+    }
+    .saler-toggle-pill.is-active {
+        border-color: #2563eb;
+        background: #eff6ff;
+        color: #1d4ed8;
+        font-weight: 600;
+    }
+    .saler-toggle-pill.is-active-danger {
+        border-color: #dc2626;
+        background: #fef2f2;
+        color: #b91c1c;
+        font-weight: 600;
+    }
+    .saler-toggle-pill.is-active-warning {
+        border-color: #d97706;
+        background: #fffbeb;
+        color: #b45309;
+        font-weight: 600;
+    }
+    .saler-clamp-2 {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .saler-clamp-3 {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
     .deal-pair-card {
         border: 1px solid #cbd5e1;
-        border-radius: 16px;
+        border-radius: 14px;
         background: #ffffff;
         overflow: hidden;
         transition: box-shadow 0.2s ease;
@@ -85,69 +147,47 @@
     }
 </style>
 
-<div class="container py-4">
-    <!-- Hero + KPIs -->
-    <div class="saler-hero p-4 mb-4 shadow-sm">
+<div class="container py-3">
+    <form id="salerAntiForgeryForm" style="display:none;">@Html.AntiForgeryToken()</form>
+    <!-- Compact Hero + Quota -->
+    <div class="saler-hero p-3 mb-3 shadow-sm">
         <div class="row align-items-center g-3">
-            <div class="col-lg-8">
-                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                    <span class="badge bg-white bg-opacity-25 text-white border border-white border-opacity-25 rounded-pill px-3 py-1">
-                        <i class="bi bi-briefcase-fill me-1"></i>Bàn Làm Việc Saler BĐS
-                    </span>
-                    <span class="badge @(plan.IsPro ? "bg-warning text-dark" : "bg-light text-dark") rounded-pill px-3 py-1">
+            <div class="col-lg-7">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <span class="badge @(plan.IsPro ? "bg-warning text-dark" : "bg-light text-dark") rounded-pill px-2 py-1">
                         Gói @plan.PlanCode
                     </span>
-                    <span class="badge bg-success text-white rounded-pill px-3 py-1">
-                        <i class="bi bi-clock-history me-1"></i>Luôn ưu tiên bài mới nhất
+                    <span class="small text-white-50">
+                        <i class="bi bi-clock-history text-info me-1"></i>Luôn ưu tiên bài mới nhất
                     </span>
+                    <button type="button" id="btnHotLeadBell" class="btn btn-sm @(Model.HotLeadsCount > 0 ? "btn-danger" : "btn-outline-light") rounded-pill px-3 py-0 fw-semibold ms-sm-1" style="line-height:1.6;" data-bs-toggle="modal" data-bs-target="#hotLeadsModal">
+                        <i class="bi bi-bell-fill me-1"></i>Khách nóng (<span id="hotLeadBellCount">@Model.HotLeadsCount</span>)
+                    </button>
                 </div>
-                <h2 class="fw-bold mb-2">Bắt khách cần mua &amp; Tự ghép nguồn bán để chốt hoa hồng</h2>
-                <p class="mb-3 text-white-50">
-                    Hệ thống gộp bình luận hỏi mua và bài đăng tìm mua, đối chiếu trực tiếp với rổ tin bán trong kho để Saler liên hệ cả 2 đầu nhanh nhất.
-                </p>
-                <div class="row g-2">
-                    <div class="col-sm-4">
-                        <div class="bg-white bg-opacity-10 rounded-3 p-2 px-3">
-                            <div class="small text-white-50">Kèo khớp 2 đầu</div>
-                            <div class="fs-5 fw-bold">@Model.TotalMatchedDealsCount cặp kèo</div>
-                        </div>
-                    </div>
-                    <div class="col-sm-4">
-                        <div class="bg-white bg-opacity-10 rounded-3 p-2 px-3">
-                            <div class="small text-white-50">Khách cần mua</div>
-                            <div class="fs-5 fw-bold">@Model.TotalBuyerDemandsCount hồ sơ</div>
-                        </div>
-                    </div>
-                    <div class="col-sm-4">
-                        <div class="bg-white bg-opacity-10 rounded-3 p-2 px-3">
-                            <div class="small text-white-50">Nguồn hàng đang mở</div>
-                            <div class="fs-5 fw-bold">@Model.TotalSellerOffersCount tin bán</div>
-                        </div>
-                    </div>
-                </div>
+                <h4 class="fw-bold mb-0">Bàn Làm Việc Saler BĐS — Ghép Kèo Mua ↔ Bán</h4>
             </div>
-            <div class="col-lg-4">
-                <div class="bg-white bg-opacity-10 border border-white border-opacity-25 rounded-4 p-3">
-                    <div class="d-flex justify-content-between small mb-1">
-                        <span>Lượt quét tháng này</span>
-                        <strong>@plan.RadarScansUsedThisMonth / @plan.RadarScansLimitPerMonth</strong>
-                    </div>
-                    <div class="progress mb-3" style="height: 7px;">
-                        <div class="progress-bar @(scanPct >= 90 ? "bg-danger" : "bg-info")" style="width:@scanPct%"></div>
-                    </div>
-                    <div class="d-flex justify-content-between small mb-1">
-                        <span>Hồ sơ khách tháng này</span>
-                        <strong>@plan.RadarLeadsUsedThisMonth / @plan.RadarLeadsLimitPerMonth.ToString("N0")</strong>
-                    </div>
-                    <div class="progress mb-2" style="height: 7px;">
-                        <div class="progress-bar @(leadPct >= 90 ? "bg-danger" : "bg-warning")" style="width:@leadPct%"></div>
-                    </div>
-                    <div class="d-flex justify-content-between align-items-center small text-white-50 pt-1">
-                        <span>Kênh đang bật: <strong class="text-white">@plan.ActiveWatchChannelsCount / @plan.MaxWatchChannels</strong></span>
+            <div class="col-lg-5">
+                <div class="bg-white bg-opacity-10 border border-white border-opacity-25 rounded-3 p-2 px-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small mb-2">
+                        <span>Quét: <strong>@plan.RadarScansUsedThisMonth/@plan.RadarScansLimitPerMonth</strong></span>
+                        <span>Khách: <strong>@plan.RadarLeadsUsedThisMonth/@plan.RadarLeadsLimitPerMonth.ToString("N0")</strong></span>
+                        <span>Kênh: <strong>@plan.ActiveWatchChannelsCount/@plan.MaxWatchChannels</strong></span>
                         @if (!plan.IsPro)
                         {
-                            <a href="/GoiDichVu" class="btn btn-sm btn-warning rounded-pill fw-semibold px-3">Nâng cấp Pro</a>
+                            <a href="/GoiDichVu" class="btn btn-xs btn-warning rounded-pill fw-semibold px-2 py-0" style="font-size:0.75rem;">Nâng cấp Pro</a>
                         }
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <div class="progress" style="height: 5px;" title="Lượt quét tháng này">
+                                <div class="progress-bar @(scanPct >= 90 ? "bg-danger" : "bg-info")" style="width:@scanPct%"></div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="progress" style="height: 5px;" title="Hồ sơ khách tháng này">
+                                <div class="progress-bar @(leadPct >= 90 ? "bg-danger" : "bg-warning")" style="width:@leadPct%"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -156,23 +196,54 @@
 
     @if (TempData["SuccessMessage"] != null)
     {
-        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm py-2 mb-3" role="alert">
             <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            <button type="button" class="btn-close py-2" data-bs-dismiss="alert"></button>
         </div>
     }
     @if (TempData["ErrorMessage"] != null)
     {
-        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm py-2 mb-3" role="alert">
             <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            <button type="button" class="btn-close py-2" data-bs-dismiss="alert"></button>
         </div>
     }
     @if (plan.RadarQuotaReached && !User.IsInRole("Admin"))
     {
-        <div class="alert alert-warning rounded-3 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="alert alert-warning rounded-3 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-3">
             <span><i class="bi bi-shield-exclamation me-2"></i>@plan.RadarQuotaMessage</span>
             <a href="/GoiDichVu" class="btn btn-sm btn-primary rounded-pill px-3 fw-semibold">Nâng cấp Gói Pro (100 lượt / 1.000 khách)</a>
+        </div>
+    }
+
+    @if (Model.UpcomingViewingsCount > 0 || Model.OverdueFollowUpsCount > 0 || Model.TotalEstimatedCommissionVnd > 0)
+    {
+        <div id="crmPipelineStrip" class="saler-card saler-accent-primary py-2 px-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 bg-white">
+            <div class="d-flex flex-wrap align-items-center gap-2 small">
+                <span class="fw-bold text-dark me-1"><i class="bi bi-calendar2-check-fill text-primary me-1"></i>Pipeline CRM:</span>
+                @if (Model.UpcomingViewingsCount > 0)
+                {
+                    <a href="/SaleRadar?tab=buyers&amp;status=VIEWING" class="badge bg-info-subtle text-info-emphasis border border-info-subtle text-decoration-none px-2 py-1">
+                        <i class="bi bi-clock-fill me-1"></i>Hẹn xem: @Model.UpcomingViewingsCount
+                    </a>
+                }
+                @if (Model.OverdueFollowUpsCount > 0)
+                {
+                    <a href="/SaleRadar?tab=buyers" class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle text-decoration-none px-2 py-1">
+                        <i class="bi bi-exclamation-circle-fill me-1"></i>Quá 3 ngày chưa follow-up: @Model.OverdueFollowUpsCount
+                    </a>
+                }
+                @if (Model.TotalEstimatedCommissionVnd > 0)
+                {
+                    <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">
+                        <i class="bi bi-cash-coin me-1"></i>HH dự kiến: @RealEstateTextExtractor.FormatVndReadable(Model.TotalEstimatedCommissionVnd)
+                    </span>
+                }
+            </div>
+            @if (Model.ActiveTab != "buyers")
+            {
+                <a href="/SaleRadar?tab=buyers" class="btn btn-sm btn-outline-primary rounded-pill px-3 py-0" style="line-height:1.7;">Mở CRM khách</a>
+            }
         </div>
     }
 
@@ -180,7 +251,7 @@
     <ul class="nav saler-tabs gap-2 mb-3">
         <li class="nav-item">
             <a class="nav-link @(Model.ActiveTab == "deals" ? "active" : "")" href="@TabUrl("deals")">
-                <i class="bi bi-intersect me-1"></i>1. Ghép Kèo 2 Đầu (@Model.TotalMatchedDealsCount)
+                <i class="bi bi-intersect me-1"></i>1. Ghép Kèo (@Model.TotalMatchedDealsCount)
             </a>
         </li>
         <li class="nav-item">
@@ -190,42 +261,59 @@
         </li>
         <li class="nav-item">
             <a class="nav-link @(Model.ActiveTab == "offers" ? "active" : "")" href="@TabUrl("offers")">
-                <i class="bi bi-houses-fill me-1"></i>3. Nguồn Hàng Đang Mở (@Model.TotalSellerOffersCount)
+                <i class="bi bi-houses-fill me-1"></i>3. Nguồn Hàng (@Model.TotalSellerOffersCount)
             </a>
         </li>
         <li class="nav-item">
             <a class="nav-link @(Model.ActiveTab == "channels" ? "active" : "")" href="@TabUrl("channels")">
-                <i class="bi bi-broadcast-pin me-1"></i>@(User.IsInRole("Admin") ? "4. Kênh & Chrome Extension" : "4. Kênh theo dõi") (@Model.Channels.Count)
+                <i class="bi bi-broadcast-pin me-1"></i>@(User.IsInRole("Admin") ? "4. Kênh & Extension" : "4. Kênh theo dõi") (@Model.Channels.Count)
             </a>
         </li>
     </ul>
 
     @if (Model.ActiveTab != "channels")
     {
+        var noiseBadgeCount = Model.ActiveTab == "offers"
+            ? Model.HiddenOfferNoiseCount
+            : Model.ActiveTab == "buyers"
+                ? Model.HiddenBuyerNoiseCount
+                : Model.TotalHiddenNoiseCount;
+        var hasFilter = !string.IsNullOrWhiteSpace(Model.SearchQuery)
+            || Model.FilterChannelId.HasValue
+            || Model.FilterStatus != "ALL"
+            || Model.OnlyWithPhone
+            || Model.OfferSourceFilter != "ALL"
+            || Model.ShowNoise
+            || Model.OnlyBargain
+            || Model.SellerRoleFilter != "ALL"
+            || !Model.HideDuplicates;
+
         <!-- Shared Filter Bar -->
-        <div class="saler-card p-3 mb-4">
-            <form action="/SaleRadar" method="get" class="row g-2 align-items-center">
+        <div class="saler-card p-2 px-3 mb-3">
+            <form action="/SaleRadar" method="get">
                 <input type="hidden" name="tab" value="@Model.ActiveTab" />
-                <div class="col-md-4">
-                    <div class="input-group input-group-sm">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <div class="input-group input-group-sm" style="flex: 1 1 260px; max-width: 360px;">
                         <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
-                        <input type="text" name="q" value="@Model.SearchQuery" class="form-control" placeholder="Tìm khu vực (Hưng Bình, Cửa Lò...), SĐT, loại nhà đất..." />
+                        <input type="text" name="q" value="@Model.SearchQuery" class="form-control" placeholder="Tìm tin rao, comment, khu vực, SĐT..." />
                     </div>
-                </div>
-                @if (Model.ActiveTab == "offers")
-                {
-                    <div class="col-auto">
-                        <select name="offerSource" class="form-select form-select-sm">
-                            <option value="ALL" selected="@(Model.OfferSourceFilter == "ALL")">Tất cả nguồn hàng</option>
+                    <span class="badge bg-light text-secondary border rounded-pill px-2 py-1" title="Danh sách tin và comment luôn được sắp xếp mới nhất trước"><i class="bi bi-sort-down me-1 text-primary"></i>Mới nhất trước</span>
+                    @if (Model.ActiveTab == "offers")
+                    {
+                        <select name="offerSource" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+                            <option value="ALL" selected="@(Model.OfferSourceFilter == "ALL")">Tất cả nguồn</option>
                             <option value="WEB" selected="@(Model.OfferSourceFilter == "WEB")">Tin trên web</option>
                             <option value="EXTERNAL" selected="@(Model.OfferSourceFilter == "EXTERNAL")">Nguồn ngoài cào về</option>
                         </select>
-                    </div>
-                }
-                else
-                {
-                    <div class="col-auto">
-                        <select name="status" class="form-select form-select-sm">
+                        <select name="sellerRole" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+                            <option value="ALL" selected="@(Model.SellerRoleFilter == "ALL")">Tất cả chủ tin</option>
+                            <option value="OWNER" selected="@(Model.SellerRoleFilter == "OWNER")">Chính chủ (@Model.OwnerOffersCount)</option>
+                            <option value="BROKER" selected="@(Model.SellerRoleFilter == "BROKER")">Môi giới / Ký gửi</option>
+                        </select>
+                    }
+                    else
+                    {
+                        <select name="status" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
                             <option value="ALL" selected="@(Model.FilterStatus == "ALL")">Mọi trạng thái</option>
                             <option value="NEW" selected="@(Model.FilterStatus == "NEW")">Mới</option>
                             <option value="CONTACTED" selected="@(Model.FilterStatus == "CONTACTED")">Đã liên hệ</option>
@@ -233,25 +321,67 @@
                             <option value="CLOSED" selected="@(Model.FilterStatus == "CLOSED")">Đã chốt</option>
                             <option value="IGNORED" selected="@(Model.FilterStatus == "IGNORED")">Bỏ qua</option>
                         </select>
+                        <label class="saler-toggle-pill @(Model.OnlyWithPhone ? "is-active" : "")">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="onlyWithPhone" value="true" checked="@Model.OnlyWithPhone" onchange="this.form.submit()" />
+                            <span>Có SĐT</span>
+                        </label>
+                        <label class="saler-toggle-pill @(Model.ShowNoise ? "is-active-warning" : "")" title="Bật để xem lại các bài bị phân loại là nhiễu">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="showNoise" value="true" checked="@Model.ShowNoise" onchange="this.form.submit()" />
+                            <span>Hiện bài nhiễu</span>
+                            @if (noiseBadgeCount > 0)
+                            {
+                                <span class="badge @(Model.ShowNoise ? "bg-warning text-dark" : "bg-secondary-subtle text-secondary") rounded-pill">@noiseBadgeCount</span>
+                            }
+                        </label>
+                    }
+
+                    <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+                        <button type="submit" class="btn btn-sm btn-dark rounded-pill px-3">Lọc</button>
+                        @if (hasFilter)
+                        {
+                            <a href="/SaleRadar?tab=@Model.ActiveTab" class="btn btn-sm btn-outline-secondary rounded-pill px-3">Xóa lọc</a>
+                        }
+                        @if (Model.ActiveTab != "offers")
+                        {
+                            <a href="/SaleRadar/ExportLeadsCsv?status=@Model.FilterStatus&amp;onlyWithPhone=@Model.OnlyWithPhone&amp;showNoise=@Model.ShowNoise&amp;q=@Uri.EscapeDataString(Model.SearchQuery ?? "")"
+                               class="btn btn-sm btn-outline-success rounded-pill px-3">
+                                <i class="bi bi-download me-1"></i>Xuất CSV
+                            </a>
+                        }
+                    </div>
+                </div>
+
+                @if (Model.ActiveTab == "offers")
+                {
+                    <div class="d-flex flex-wrap align-items-center gap-2 pt-2 mt-2 border-top">
+                        <label class="saler-toggle-pill @(Model.OnlyBargain ? "is-active-danger" : "")" title="Chỉ lọc những tin có giá thấp hơn giá tham chiếu AI tối thiểu 10%">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="onlyBargain" value="true" checked="@Model.OnlyBargain" onchange="this.form.submit()" />
+                            <span>🔥 Hàng ngộp AI</span>
+                            <span class="badge @(Model.OnlyBargain ? "bg-danger text-white" : "bg-danger-subtle text-danger") rounded-pill">@Model.BargainOffersCount</span>
+                        </label>
+                        <input type="hidden" id="hdHideDuplicates" name="hideDuplicates" value="@(Model.HideDuplicates ? "true" : "false")" />
+                        <label class="saler-toggle-pill @(Model.HideDuplicates ? "is-active" : "")" title="Tự gom các tin trùng diện tích/giá/tiêu đề từ nhiều nhóm">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" checked="@Model.HideDuplicates" onchange="document.getElementById('hdHideDuplicates').value = this.checked ? 'true' : 'false'; this.form.submit();" />
+                            <span>Gộp tin trùng</span>
+                            @if (Model.DuplicateOffersCount > 0)
+                            {
+                                <span class="badge bg-secondary-subtle text-secondary rounded-pill">@Model.DuplicateOffersCount</span>
+                            }
+                        </label>
+                        <label class="saler-toggle-pill @(Model.OnlyWithPhone ? "is-active" : "")">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="onlyWithPhone" value="true" checked="@Model.OnlyWithPhone" onchange="this.form.submit()" />
+                            <span>Chỉ tin có SĐT</span>
+                        </label>
+                        <label class="saler-toggle-pill @(Model.ShowNoise ? "is-active-warning" : "")" title="Bật để xem lại các bài bị phân loại là nhiễu">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="showNoise" value="true" checked="@Model.ShowNoise" onchange="this.form.submit()" />
+                            <span>Hiện bài nhiễu</span>
+                            @if (noiseBadgeCount > 0)
+                            {
+                                <span class="badge @(Model.ShowNoise ? "bg-warning text-dark" : "bg-secondary-subtle text-secondary") rounded-pill">@noiseBadgeCount</span>
+                            }
+                        </label>
                     </div>
                 }
-                <div class="col-auto">
-                    <label class="form-check-label small d-flex align-items-center gap-1 px-2">
-                        <input type="checkbox" class="form-check-input" name="onlyWithPhone" value="true" checked="@Model.OnlyWithPhone" />
-                        Chỉ tin có SĐT
-                    </label>
-                </div>
-                <div class="col-auto ms-auto d-flex gap-2">
-                    <button type="submit" class="btn btn-sm btn-dark rounded-pill px-3">Lọc dữ liệu</button>
-                    @if (!string.IsNullOrWhiteSpace(Model.SearchQuery) || Model.FilterStatus != "ALL" || Model.OnlyWithPhone || Model.OfferSourceFilter != "ALL")
-                    {
-                        <a href="/SaleRadar?tab=@Model.ActiveTab" class="btn btn-sm btn-outline-secondary rounded-pill px-3">Xóa lọc</a>
-                    }
-                    <a href="/SaleRadar/ExportLeadsCsv?status=@Model.FilterStatus&amp;onlyWithPhone=@Model.OnlyWithPhone&amp;q=@Uri.EscapeDataString(Model.SearchQuery ?? "")"
-                       class="btn btn-sm btn-outline-success rounded-pill px-3">
-                        <i class="bi bi-download me-1"></i>Xuất CSV
-                    </a>
-                </div>
             </form>
         </div>
     }
@@ -278,49 +408,63 @@
                 {
                     var buyer = pair.Buyer;
                     var zaloBuyer = SalerDealMatcher.BuildZaloUrl(buyer.BuyerPhone);
+                    var showPostContext = !string.IsNullOrWhiteSpace(buyer.PostTitle)
+                        && !string.Equals(buyer.PostTitle.Trim(), buyer.BuyerName.Trim(), StringComparison.OrdinalIgnoreCase)
+                        && !buyer.SummaryText.Contains(buyer.PostTitle.Trim(), StringComparison.OrdinalIgnoreCase);
                     <div class="deal-pair-card shadow-sm">
-                        <div class="bg-light px-4 py-2 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="bg-light px-3 py-2 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <div class="d-flex flex-wrap align-items-center gap-2">
-                                <span class="badge bg-success rounded-pill px-3">Độ khớp cao nhất: @pair.BestScore%</span>
+                                <span class="badge bg-success rounded-pill px-2">Khớp @pair.BestScore%</span>
                                 <span class="badge @(buyer.TransactionType == "THUE" ? "bg-info text-dark" : "bg-primary text-white") rounded-pill">@(buyer.TransactionType == "THUE" ? "Cần thuê" : "Cần mua")</span>
-                                <span class="badge bg-white text-dark border">@buyer.SourceBadge</span>
-                                <span class="badge @StatusBadge(buyer.Status) status-badge">@StatusLabel(buyer.Status)</span>
+                                @if (buyer.IsHotLead)
+                                {
+                                    <span class="badge bg-danger text-white rounded-pill">🔥 Khách nóng</span>
+                                }
+                                else
+                                {
+                                    <span class="badge @StatusBadge(buyer.Status) status-badge">@StatusLabel(buyer.Status)</span>
+                                }
+                                <span class="small text-muted">@buyer.SourceBadge · @buyer.CreatedAtUtc.AddHours(7).ToString("dd/MM HH:mm")</span>
                             </div>
-                            <small class="text-muted">@buyer.CreatedAtUtc.AddHours(7).ToString("dd/MM/yyyy HH:mm")</small>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 btn-build-deal-compare" data-buyer-name="@buyer.BuyerName" title="Tạo phiếu so sánh Zalo đã ẩn SĐT &amp; link chủ nhà">
+                                    <i class="bi bi-card-checklist me-1"></i>Phiếu so sánh Zalo
+                                </button>
+                            </div>
                         </div>
 
                         <div class="row g-0">
                             <!-- Left Column: Buyer Demand -->
-                            <div class="col-lg-5 p-4 border-end bg-light bg-opacity-25">
-                                <div class="small text-uppercase fw-bold text-primary mb-2">
-                                    <i class="bi bi-person-raised-hand me-1"></i>@(buyer.TransactionType == "THUE" ? "Đầu cầu: Khách đang cần thuê" : "Đầu cầu: Khách đang cần mua")
+                            <div class="col-lg-5 p-3 p-lg-4 border-end bg-light bg-opacity-25">
+                                <div class="small text-uppercase fw-bold text-primary mb-1">
+                                    <i class="bi bi-person-raised-hand me-1"></i>@(buyer.TransactionType == "THUE" ? "Khách đang cần thuê" : "Khách đang cần mua")
                                 </div>
                                 <h5 class="fw-bold text-dark mb-1">@buyer.BuyerName</h5>
-                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                <div class="d-flex flex-wrap align-items-center gap-2 small mb-2">
                                     @if (!string.IsNullOrWhiteSpace(buyer.BuyerPhone))
                                     {
                                         <span class="badge bg-warning-subtle text-dark border"><i class="bi bi-telephone-fill text-danger me-1"></i>@buyer.BuyerPhone</span>
                                     }
                                     @if (!string.IsNullOrWhiteSpace(buyer.Ward) || !string.IsNullOrWhiteSpace(buyer.Province))
                                     {
-                                        <span class="badge bg-white text-dark border">@string.Join(", ", new[] { buyer.Ward, buyer.Province }.Where(x => !string.IsNullOrWhiteSpace(x)))</span>
+                                        <span class="text-muted"><i class="bi bi-geo-alt me-1"></i>@string.Join(", ", new[] { buyer.Ward, buyer.Province }.Where(x => !string.IsNullOrWhiteSpace(x)))</span>
                                     }
-                                    <span class="badge bg-info-subtle text-info-emphasis border">Ngân sách: @buyer.BudgetDisplay</span>
+                                    <span class="fw-semibold text-info-emphasis">Ngân sách: @buyer.BudgetDisplay</span>
                                 </div>
-                                <div class="p-3 bg-white border rounded-3 small text-dark mb-2">
+                                <div class="p-2 px-3 bg-white border rounded-3 small text-dark mb-2 saler-clamp-3">
                                     "@buyer.SummaryText"
                                 </div>
-                                @if (!string.IsNullOrWhiteSpace(buyer.PostTitle))
+                                @if (showPostContext)
                                 {
-                                    <div class="small text-muted mb-3">
-                                        <strong>Ngữ cảnh bài gốc:</strong> @buyer.PostTitle
+                                    <div class="small text-muted mb-2 saler-clamp-2">
+                                        <strong>Bài gốc:</strong> @buyer.PostTitle
                                     </div>
                                 }
-                                <div class="d-flex flex-wrap gap-2">
+                                <div class="d-flex flex-wrap gap-2 mt-2">
                                     @if (!string.IsNullOrWhiteSpace(buyer.FacebookProfileUrl))
                                     {
                                         <a href="@buyer.FacebookProfileUrl" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary rounded-pill px-3">
-                                            <i class="bi bi-messenger me-1"></i>Mở FB khách
+                                            <i class="bi bi-messenger me-1"></i>Mở FB
                                         </a>
                                     }
                                     @if (!string.IsNullOrWhiteSpace(zaloBuyer))
@@ -345,26 +489,51 @@
                             </div>
 
                             <!-- Right Column: Matched Seller Offers -->
-                            <div class="col-lg-7 p-4">
+                            <div class="col-lg-7 p-3 p-lg-4">
                                 <div class="small text-uppercase fw-bold text-success mb-2">
-                                    <i class="bi bi-house-check-fill me-1"></i>Đầu cung: Nguồn bán khớp (@pair.MatchedOffers.Count lô đề xuất)
+                                    <i class="bi bi-house-check-fill me-1"></i>Nguồn bán khớp (@pair.MatchedOffers.Count lô đề xuất)
                                 </div>
-                                <div class="d-flex flex-column gap-3">
+                                <div class="d-flex flex-column gap-2">
                                     @foreach (var mo in pair.MatchedOffers)
                                     {
                                         var offer = mo.Offer;
                                         var zaloSeller = SalerDealMatcher.BuildZaloUrl(offer.SellerPhone);
-                                        <div class="border rounded-4 p-3 bg-light bg-opacity-50">
-                                            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
-                                                <div>
-                                                    <span class="badge bg-success text-white me-1">Khớp @mo.MatchScore%</span>
-                                                    <span class="badge @(offer.TransactionType == "THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle") me-1">@(offer.TransactionType == "THUE" ? "Cho thuê" : "Bán")</span>
-                                                    <span class="badge bg-white text-dark border me-1">@offer.SourceLabel</span>
-                                                    <strong class="text-dark">@offer.Title</strong>
+                                        var cmpJson = System.Text.Json.JsonSerializer.Serialize(new
+                                        {
+                                            title = offer.Title,
+                                            transactionType = offer.TransactionType,
+                                            propertyType = offer.PropertyType,
+                                            province = offer.Province,
+                                            ward = offer.Ward,
+                                            priceVnd = offer.PriceVnd,
+                                            priceDisplay = offer.PriceDisplay,
+                                            area = offer.Area,
+                                            aiDiffPercent = offer.AiDiffPercent,
+                                            isBargain = offer.IsBargain
+                                        });
+                                        <div class="border rounded-3 p-3 bg-light bg-opacity-50 deal-offer-box">
+                                            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                                <div class="d-flex align-items-start gap-2">
+                                                    <input type="checkbox" class="form-check-input mt-1 cmp-offer-chk flex-shrink-0" checked data-offer="@cmpJson" title="Chọn đưa vào phiếu so sánh Zalo" />
+                                                    <div>
+                                                        <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                                            <span class="badge bg-success text-white">Khớp @mo.MatchScore%</span>
+                                                            @if (offer.IsBargain && offer.AiDiffPercent.HasValue)
+                                                            {
+                                                                <span class="badge bg-danger text-white">🔥 Hàng ngộp @offer.AiDiffPercent.Value.ToString("0.#")%</span>
+                                                            }
+                                                            @if (offer.SellerRole == "OWNER")
+                                                            {
+                                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Chính chủ</span>
+                                                            }
+                                                        </div>
+                                                        <strong class="text-dark">@offer.Title</strong>
+                                                    </div>
                                                 </div>
                                                 <span class="fw-bold text-danger text-nowrap">@offer.PriceDisplay</span>
                                             </div>
-                                            <div class="small text-muted mb-2">
+                                            <div class="small text-muted mb-1">
+                                                <span class="me-2">@(offer.TransactionType == "THUE" ? "Cho thuê" : "Bán") · @offer.SourceLabel · @offer.CreatedAtUtc.AddHours(7).ToString("dd/MM HH:mm")</span>
                                                 @if (offer.Area is > 0)
                                                 {
                                                     <span class="me-2"><i class="bi bi-aspect-ratio me-1"></i>@offer.Area.Value.ToString("0.##") m²</span>
@@ -378,37 +547,48 @@
                                                     <span class="text-dark fw-semibold"><i class="bi bi-telephone-fill text-success me-1"></i>@offer.SellerPhone (@offer.SellerName)</span>
                                                 }
                                             </div>
-                                            <div class="d-flex flex-wrap gap-1 mb-2">
-                                                @foreach (var reason in mo.Reasons)
-                                                {
-                                                    <span class="badge bg-success-subtle text-success border border-success-subtle">@reason</span>
-                                                }
-                                            </div>
-                                            <div class="d-flex flex-wrap gap-2">
+                                            @if (mo.Reasons.Any())
+                                            {
+                                                <div class="small text-success mb-2">
+                                                    <i class="bi bi-check2-circle me-1"></i>@string.Join(" · ", mo.Reasons)
+                                                </div>
+                                            }
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
                                                 @if (!string.IsNullOrWhiteSpace(offer.SellerPhone))
                                                 {
                                                     <a href="tel:@offer.SellerPhone" class="btn btn-sm btn-success rounded-pill px-3">
-                                                        <i class="bi bi-telephone-fill me-1"></i>1. Gọi chủ nhà
+                                                        <i class="bi bi-telephone-fill me-1"></i>Gọi chủ
                                                     </a>
                                                 }
                                                 @if (!string.IsNullOrWhiteSpace(zaloSeller))
                                                 {
                                                     <a href="@zaloSeller" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info rounded-pill px-3">
-                                                        Zalo chủ nhà
+                                                        Zalo
                                                     </a>
                                                 }
                                                 @if (!string.IsNullOrWhiteSpace(offer.ListingUrl))
                                                 {
                                                     <a href="@offer.ListingUrl" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill px-3">
-                                                        Xem tin bán
+                                                        Xem tin
                                                     </a>
                                                 }
-                                                <button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2 copy-script-btn" data-script="@mo.SellerOutreachScript">
-                                                    <i class="bi bi-clipboard me-1"></i>Copy nhắn chủ
-                                                </button>
-                                                <button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2 copy-script-btn" data-script="@mo.BuyerOutreachScript">
-                                                    <i class="bi bi-clipboard-check me-1"></i>Copy chào khách
-                                                </button>
+                                                <div class="dropdown">
+                                                    <button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2 dropdown-toggle" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false">
+                                                        <i class="bi bi-chat-square-text me-1"></i>Mẫu nhắn
+                                                    </button>
+                                                    <ul class="dropdown-menu shadow-sm border">
+                                                        <li>
+                                                            <button type="button" class="dropdown-item small copy-script-btn" data-script="@mo.SellerOutreachScript">
+                                                                <i class="bi bi-clipboard me-2"></i>Copy nhắn chủ nhà
+                                                            </button>
+                                                        </li>
+                                                        <li>
+                                                            <button type="button" class="dropdown-item small copy-script-btn" data-script="@mo.BuyerOutreachScript">
+                                                                <i class="bi bi-clipboard-check me-2"></i>Copy chào khách mua
+                                                            </button>
+                                                        </li>
+                                                    </ul>
+                                                </div>
                                             </div>
                                         </div>
                                     }
@@ -416,31 +596,46 @@
                             </div>
                         </div>
 
-                        @if (buyer.LeadId.HasValue)
+                        @if (buyer.LeadId.HasValue || buyer.SourceDataId.HasValue)
                         {
-                            <div class="bg-light px-4 py-2 border-top">
-                                <form action="/SaleRadar/UpdateLeadStatus/@buyer.LeadId.Value" method="post" class="row g-2 align-items-center js-lead-crm-form">
-                                    @Html.AntiForgeryToken()
-                                    <input type="hidden" name="returnTab" value="deals" />
-                                    <div class="col-auto">
-                                        <span class="small fw-semibold text-muted">Theo dõi kèo:</span>
-                                    </div>
-                                    <div class="col-auto">
-                                        <select name="status" class="form-select form-select-sm">
-                                            <option value="NEW" selected="@(buyer.Status == "NEW")">Mới</option>
-                                            <option value="CONTACTED" selected="@(buyer.Status == "CONTACTED")">Đã liên hệ</option>
-                                            <option value="VIEWING" selected="@(buyer.Status == "VIEWING")">Đang hẹn xem</option>
-                                            <option value="CLOSED" selected="@(buyer.Status == "CLOSED")">Đã chốt</option>
-                                            <option value="IGNORED" selected="@(buyer.Status == "IGNORED")">Bỏ qua</option>
-                                        </select>
-                                    </div>
-                                    <div class="col">
-                                        <input type="text" name="notes" value="@buyer.Notes" class="form-control form-control-sm" placeholder="Ghi chú tiến độ (VD: Đã gọi chủ nhà hẹn 14h xem đất, phí 1%)..." />
-                                    </div>
-                                    <div class="col-auto">
-                                        <button type="submit" class="btn btn-sm btn-dark rounded-pill px-3">Lưu CRM</button>
-                                    </div>
-                                </form>
+                            var viewLocalVal = buyer.ViewingAtUtc?.AddHours(7).ToString("yyyy-MM-ddTHH:mm") ?? "";
+                            var estBillionVal = buyer.EstimatedDealValueVnd is > 0 ? Math.Round(buyer.EstimatedDealValueVnd.Value / 1_000_000_000m, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+                            var pctVal = buyer.CommissionPercent.HasValue ? buyer.CommissionPercent.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "";
+                            var budgetDefaultVal = buyer.BudgetMaxVnd ?? buyer.BudgetMinVnd ?? 0m;
+                            <div class="bg-light px-3 py-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <span class="text-muted fw-semibold">CRM:</span>
+                                    <span class="badge @StatusBadge(buyer.Status)">@StatusLabel(buyer.Status)</span>
+                                    @if (!string.IsNullOrEmpty(buyer.FollowUpAlertLabel))
+                                    {
+                                        <span class="badge @(buyer.FollowUpAlertCode == "OVERDUE_VIEWING" ? "bg-danger-subtle text-danger border border-danger-subtle" : "bg-warning-subtle text-warning-emphasis border border-warning-subtle")">@buyer.FollowUpAlertLabel</span>
+                                    }
+                                    else if (buyer.ViewingAtUtc.HasValue)
+                                    {
+                                        <span class="text-dark"><i class="bi bi-calendar-event me-1"></i>@buyer.ViewingAtUtc.Value.AddHours(7).ToString("dd/MM HH:mm")</span>
+                                    }
+                                    @if (buyer.EstimatedCommissionVnd.HasValue)
+                                    {
+                                        <span class="badge bg-success-subtle text-success border">HH: @RealEstateTextExtractor.FormatVndReadable(buyer.EstimatedCommissionVnd.Value)</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(buyer.Notes))
+                                    {
+                                        <span class="text-muted text-truncate" style="max-width: 320px;" title="@buyer.Notes">@buyer.Notes</span>
+                                    }
+                                </div>
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-dark rounded-pill px-3 btn-open-crm-modal"
+                                        data-lead-id="@buyer.LeadId"
+                                        data-source-data-id="@buyer.SourceDataId"
+                                        data-buyer-name="@buyer.BuyerName"
+                                        data-status="@buyer.Status"
+                                        data-viewing="@viewLocalVal"
+                                        data-comm-pct="@pctVal"
+                                        data-deal-val="@estBillionVal"
+                                        data-budget-vnd="@budgetDefaultVal.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                                        data-notes="@buyer.Notes">
+                                    <i class="bi bi-pencil-square me-1"></i>Cập nhật CRM
+                                </button>
                             </div>
                         }
                     </div>
@@ -484,17 +679,32 @@
                             {
                                 var matchCount = Model.LeadMatchCountByKey.GetValueOrDefault(b.DemandKey, 0);
                                 var zaloUrl = SalerDealMatcher.BuildZaloUrl(b.BuyerPhone);
-                                <tr>
-                                    <td>
-                                        <div class="fw-bold text-dark">@b.BuyerName</div>
-                                        <div class="d-flex flex-wrap gap-1 mt-1">
-                                            <span class="badge @(b.TransactionType == "THUE" ? "bg-info-subtle text-info-emphasis border border-info-subtle" : "bg-primary-subtle text-primary border border-primary-subtle")">@(b.TransactionType == "THUE" ? "Cần thuê" : "Cần mua")</span>
-                                            <span class="badge bg-light text-dark border">@b.SourceBadge</span>
-                                            <span class="badge bg-success-subtle text-success border">@b.IntentScore.ToString("0")%</span>
+                                <tr class="@(b.IsNoise ? "table-warning bg-opacity-25" : "")">
+                                    <td style="min-width:190px; max-width:250px;">
+                                        <div class="fw-bold text-dark saler-clamp-2">@b.BuyerName</div>
+                                        <div class="small text-muted mt-1">
+                                            @(b.TransactionType == "THUE" ? "Cần thuê" : "Cần mua") · @b.SourceBadge · @b.CreatedAtUtc.AddHours(7).ToString("dd/MM HH:mm") · @b.IntentScore.ToString("0")%
                                         </div>
+                                        @if (b.IsHotLead || b.MergedInquiryCount > 1 || b.IsNoise)
+                                        {
+                                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                                @if (b.IsHotLead)
+                                                {
+                                                    <span class="badge bg-danger text-white">🔥 Khách nóng</span>
+                                                }
+                                                @if (b.MergedInquiryCount > 1)
+                                                {
+                                                    <span class="badge bg-dark text-white" title="@string.Join(" | ", b.MergedSummaries)">Gộp @b.MergedInquiryCount lần</span>
+                                                }
+                                                @if (b.IsNoise)
+                                                {
+                                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="bi bi-funnel-fill me-1"></i>Nhiễu: @b.NoiseReason</span>
+                                                }
+                                            </div>
+                                        }
                                     </td>
                                     <td style="max-width:300px;">
-                                        <div class="small text-dark">@b.SummaryText</div>
+                                        <div class="small text-dark saler-clamp-3">@b.SummaryText</div>
                                         @if (!string.IsNullOrWhiteSpace(b.BuyerPhone))
                                         {
                                             <span class="badge bg-warning-subtle text-dark border mt-1"><i class="bi bi-telephone-fill text-danger me-1"></i>@b.BuyerPhone</span>
@@ -516,26 +726,50 @@
                                             <span class="small text-muted">Chưa có</span>
                                         }
                                     </td>
-                                    <td style="min-width:240px;">
-                                        @if (b.LeadId.HasValue)
+                                    <td style="min-width:210px; max-width:270px;">
+                                        @if (b.LeadId.HasValue || b.SourceDataId.HasValue)
                                         {
-                                            <form action="/SaleRadar/UpdateLeadStatus/@b.LeadId.Value" method="post" class="d-flex gap-1 js-lead-crm-form">
-                                                @Html.AntiForgeryToken()
-                                                <input type="hidden" name="returnTab" value="buyers" />
-                                                <select name="status" class="form-select form-select-sm" style="width:125px;">
-                                                    <option value="NEW" selected="@(b.Status == "NEW")">Mới</option>
-                                                    <option value="CONTACTED" selected="@(b.Status == "CONTACTED")">Đã liên hệ</option>
-                                                    <option value="VIEWING" selected="@(b.Status == "VIEWING")">Hẹn xem</option>
-                                                    <option value="CLOSED" selected="@(b.Status == "CLOSED")">Đã chốt</option>
-                                                    <option value="IGNORED" selected="@(b.Status == "IGNORED")">Bỏ qua</option>
-                                                </select>
-                                                <input type="text" name="notes" value="@b.Notes" class="form-control form-control-sm" placeholder="Ghi chú..." />
-                                                <button type="submit" class="btn btn-sm btn-outline-dark">Lưu</button>
-                                            </form>
+                                            var bViewVal = b.ViewingAtUtc?.AddHours(7).ToString("yyyy-MM-ddTHH:mm") ?? "";
+                                            var bBillionVal = b.EstimatedDealValueVnd is > 0 ? Math.Round(b.EstimatedDealValueVnd.Value / 1_000_000_000m, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+                                            var bPctVal = b.CommissionPercent.HasValue ? b.CommissionPercent.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "";
+                                            var bBudgetDefault = b.BudgetMaxVnd ?? b.BudgetMinVnd ?? 0m;
+                                            <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                                <span class="badge @StatusBadge(b.Status)">@StatusLabel(b.Status)</span>
+                                                @if (!string.IsNullOrEmpty(b.FollowUpAlertLabel))
+                                                {
+                                                    <span class="badge @(b.FollowUpAlertCode == "OVERDUE_VIEWING" ? "bg-danger-subtle text-danger border border-danger-subtle" : "bg-warning-subtle text-warning-emphasis border border-warning-subtle")">@b.FollowUpAlertLabel</span>
+                                                }
+                                                else if (b.ViewingAtUtc.HasValue)
+                                                {
+                                                    <span class="small text-dark">@b.ViewingAtUtc.Value.AddHours(7).ToString("dd/MM HH:mm")</span>
+                                                }
+                                                @if (b.EstimatedCommissionVnd.HasValue)
+                                                {
+                                                    <span class="badge bg-success-subtle text-success border">HH: @RealEstateTextExtractor.FormatVndReadable(b.EstimatedCommissionVnd.Value)</span>
+                                                }
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(b.Notes))
+                                            {
+                                                <div class="small text-muted text-truncate mb-1" title="@b.Notes">@b.Notes</div>
+                                            }
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-dark rounded-pill px-3 py-0 btn-open-crm-modal"
+                                                    style="font-size:0.78rem; line-height:1.7;"
+                                                    data-lead-id="@b.LeadId"
+                                                    data-source-data-id="@b.SourceDataId"
+                                                    data-buyer-name="@b.BuyerName"
+                                                    data-status="@b.Status"
+                                                    data-viewing="@bViewVal"
+                                                    data-comm-pct="@bPctVal"
+                                                    data-deal-val="@bBillionVal"
+                                                    data-budget-vnd="@bBudgetDefault.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                                                    data-notes="@b.Notes">
+                                                <i class="bi bi-pencil-square me-1"></i>Cập nhật
+                                            </button>
                                         }
                                         else
                                         {
-                                            <span class="badge @(b.TransactionType == "THUE" ? "bg-info-subtle text-info-emphasis border border-info-subtle" : "bg-primary-subtle text-primary border border-primary-subtle")">@(b.TransactionType == "THUE" ? "Tin cần thuê" : "Tin cần mua")</span>
+                                            <span class="small text-muted">Tin đăng tìm mua</span>
                                         }
                                     </td>
                                     <td class="text-end text-nowrap">
@@ -564,29 +798,59 @@
     <!-- TAB 3: NGUỒN HÀNG SĂN ĐƯỢC & QUÉT BỔ SUNG -->
     @if (Model.ActiveTab == "offers")
     {
-        <div class="saler-card p-4 mb-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <h5 class="fw-bold mb-0"><i class="bi bi-cloud-download-fill text-primary me-2"></i>Quét bổ sung nguồn đang rao bán / cho thuê hoặc khách đăng cần mua / cần thuê</h5>
-                <button class="btn btn-sm btn-outline-primary rounded-pill px-3" type="button" data-bs-toggle="collapse" data-bs-target="#quickSalerCrawlBox">
-                    Mở / Thu gọn công cụ quét
-                </button>
+        <!-- Reverse Match Box (Mặc định thu gọn, tự mở khi bấm nút hoặc Tìm khách) -->
+        <div class="collapse mb-3" id="reverseMatchCollapse">
+            <div class="saler-card saler-accent-success p-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-bullseye text-success me-2"></i>Quét Ngược: Có Lô Đất Mới → Tìm Ngay Khách Cần Mua (Bẫy giá + SaleRadar + Leads)</h6>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge bg-success-subtle text-success border border-success-subtle">Khung 3 tầng khu vực + AI Định giá</span>
+                        <button type="button" class="btn-close btn-sm" data-bs-toggle="collapse" data-bs-target="#reverseMatchCollapse" aria-label="Thu gọn"></button>
+                    </div>
+                </div>
+                <p class="small text-muted mb-2">Nhập 1 dòng mô tả lô đất bạn vừa nắm được, hệ thống tự định giá tham chiếu AI và liệt kê ngay khách đang tìm mua phù hợp.</p>
+                <form id="reverseMatchForm" class="row g-2 align-items-center">
+                    <div class="col-md-7">
+                        <input type="text" id="reverseMatchInput" class="form-control form-control-sm" placeholder="VD: Chính chủ bán đất Xã Nghi Kim TP Vinh 115m2 đường 8m giá 2,1 tỷ" required />
+                    </div>
+                    <div class="col-md-2">
+                        <select id="reverseMatchTx" class="form-select form-select-sm">
+                            <option value="BAN" selected>Bán</option>
+                            <option value="CHO_THUE">Cho thuê</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" id="btnReverseMatch" class="btn btn-success btn-sm rounded-pill px-4 w-100 fw-semibold">
+                            <i class="bi bi-search-heart me-1"></i>Tìm khách khớp ngay
+                        </button>
+                    </div>
+                </form>
+                <div id="reverseMatchResults" class="mt-3 d-none"></div>
             </div>
-            <div class="collapse show" id="quickSalerCrawlBox">
-                <form action="/SaleRadar/QuickCrawlForSaler" method="post" class="row g-3 mt-1">
+        </div>
+
+        <!-- Quick Saler Crawl Box (Mặc định thu gọn để ưu tiên bảng rổ hàng) -->
+        <div class="collapse mb-3" id="quickSalerCrawlBox">
+            <div class="saler-card saler-accent-primary p-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-cloud-download-fill text-primary me-2"></i>Quét bổ sung nguồn đang rao bán / cho thuê hoặc khách đăng cần mua</h6>
+                    <button type="button" class="btn-close btn-sm" data-bs-toggle="collapse" data-bs-target="#quickSalerCrawlBox" aria-label="Thu gọn"></button>
+                </div>
+                <form action="/SaleRadar/QuickCrawlForSaler" method="post" class="row g-2 mt-1">
                     @Html.AntiForgeryToken()
                     <div class="col-md-4">
-                        <label class="form-label small fw-semibold text-muted">Từ khóa tìm nguồn</label>
+                        <label class="form-label small fw-semibold text-muted mb-1">Từ khóa tìm nguồn</label>
                         <input type="text" name="keyword" class="form-control form-control-sm" value="nhà đất" placeholder="VD: đất Hưng Bình, chung cư Vinh..." />
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label small fw-semibold text-muted">Tỉnh / Khu vực</label>
+                        <label class="form-label small fw-semibold text-muted mb-1">Tỉnh / Khu vực</label>
                         <select name="province" class="form-select form-select-sm">
                             <option value="Nghệ An" selected>Nghệ An</option>
                             <option value="Hà Tĩnh">Hà Tĩnh</option>
                         </select>
                     </div>
                     <div class="col-md-2">
-                        <label class="form-label small fw-semibold text-muted">Số lượng mỗi nguồn</label>
+                        <label class="form-label small fw-semibold text-muted mb-1">Số lượng mỗi nguồn</label>
                         <select name="count" class="form-select form-select-sm">
                             <option value="20" selected>20 bài (Nhanh)</option>
                             <option value="50">50 bài (Sâu)</option>
@@ -594,14 +858,14 @@
                         </select>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label small fw-semibold text-muted">Mục tiêu cào</label>
+                        <label class="form-label small fw-semibold text-muted mb-1">Mục tiêu cào</label>
                         <select name="demandOnly" class="form-select form-select-sm">
                             <option value="false" selected>Nguồn đang rao bán / cho thuê</option>
                             <option value="true">Khách đăng cần mua / cần thuê</option>
                         </select>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold text-muted">Chọn nền tảng quét</label>
+                        <label class="form-label small fw-semibold text-muted mb-1">Chọn nền tảng quét</label>
                         <div class="d-flex flex-wrap gap-3 small pt-1">
                             <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" name="sources" value="FACEBOOK" checked />Facebook (Recent posts)</label>
                             <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" name="sources" value="NHATOT" checked />NhaTot.com</label>
@@ -610,11 +874,11 @@
                         </div>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold text-muted">Link Group / Fanpage Facebook tùy chỉnh (mỗi link 1 dòng)</label>
+                        <label class="form-label small fw-semibold text-muted mb-1">Link Group / Fanpage Facebook tùy chỉnh (mỗi link 1 dòng)</label>
                         <textarea name="customFacebookUrls" rows="2" class="form-control form-control-sm" placeholder="https://www.facebook.com/groups/..."></textarea>
                     </div>
-                    <div class="col-12">
-                        <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                    <div class="col-12 pt-1">
+                        <button type="submit" class="btn btn-sm btn-primary rounded-pill px-4 fw-semibold">
                             <i class="bi bi-play-circle-fill me-1"></i>Bắt đầu quét nguồn dữ liệu
                         </button>
                     </div>
@@ -622,42 +886,95 @@
             </div>
         </div>
 
-        <div class="saler-card p-4">
-            <h5 class="fw-bold mb-3"><i class="bi bi-houses-fill text-success me-2"></i>Rổ hàng đang mở (@Model.SellerOffers.Count tin hiển thị)</h5>
+        <div class="saler-card p-3 p-lg-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h5 class="fw-bold mb-0"><i class="bi bi-houses-fill text-success me-2"></i>Rổ hàng đang mở (@Model.SellerOffers.Count tin hiển thị)</h5>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button type="button" id="btnToggleReverseMatch" class="btn btn-sm btn-outline-success rounded-pill px-3" data-bs-toggle="collapse" data-bs-target="#reverseMatchCollapse" aria-expanded="false" aria-controls="reverseMatchCollapse">
+                        <i class="bi bi-bullseye me-1"></i>Quét ngược tìm khách
+                    </button>
+                    <button type="button" id="btnToggleQuickCrawl" class="btn btn-sm btn-outline-dark rounded-pill px-3" data-bs-toggle="collapse" data-bs-target="#quickSalerCrawlBox" aria-expanded="false" aria-controls="quickSalerCrawlBox">
+                        <i class="bi bi-cloud-download me-1"></i>Quét thêm nguồn
+                    </button>
+                    <button type="button" id="btnCompareSelectedOffers" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                        <i class="bi bi-card-checklist me-1"></i>So sánh đã chọn (<span id="selectedOfferCount">0</span>)
+                    </button>
+                </div>
+            </div>
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
+                            <th style="width:32px;"><input type="checkbox" id="chkAllOffers" class="form-check-input" title="Chọn tất cả lô trên trang" /></th>
                             <th>Nguồn &amp; Sản phẩm</th>
-                            <th>Giá / Diện tích</th>
+                            <th>Giá / Định giá AI</th>
                             <th>Khu vực</th>
-                            <th>Chủ tin / SĐT</th>
+                            <th>Chủ tin / Vai trò</th>
                             <th class="text-end">Thao tác</th>
                         </tr>
                     </thead>
                     <tbody>
                         @if (!Model.SellerOffers.Any())
                         {
-                            <tr><td colspan="5" class="text-center py-5 text-muted">Chưa có nguồn hàng khớp bộ lọc.</td></tr>
+                            <tr><td colspan="6" class="text-center py-5 text-muted">Chưa có nguồn hàng khớp bộ lọc.</td></tr>
                         }
                         else
                         {
                             foreach (var o in Model.SellerOffers)
                             {
                                 var zaloSeller = SalerDealMatcher.BuildZaloUrl(o.SellerPhone);
-                                <tr>
+                                var oCmpJson = System.Text.Json.JsonSerializer.Serialize(new
+                                {
+                                    title = o.Title,
+                                    transactionType = o.TransactionType,
+                                    propertyType = o.PropertyType,
+                                    province = o.Province,
+                                    ward = o.Ward,
+                                    priceVnd = o.PriceVnd,
+                                    priceDisplay = o.PriceDisplay,
+                                    area = o.Area,
+                                    aiDiffPercent = o.AiDiffPercent,
+                                    isBargain = o.IsBargain
+                                });
+                                var reversePrompt = $"{(o.TransactionType == "THUE" ? "Cho thuê" : "Bán")} {o.PropertyType ?? "bất động sản"} {o.Ward ?? ""} {o.Province ?? ""} {(o.Area is > 0 ? o.Area.Value.ToString("0.##") + "m2" : "")} giá {o.PriceDisplay}".Trim();
+                                <tr class="@(o.IsNoise ? "table-warning bg-opacity-25" : o.IsBargain ? "table-danger bg-opacity-10" : "")">
+                                    <td>
+                                        <input type="checkbox" class="form-check-input offer-select-chk" data-offer="@oCmpJson" />
+                                    </td>
                                     <td style="max-width:340px;">
-                                        <div class="d-flex flex-wrap gap-1 mb-1">
-                                            <span class="badge @(o.TransactionType == "THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">@(o.TransactionType == "THUE" ? "Cho thuê" : "Bán")</span>
-                                            <span class="badge bg-light text-dark border">@o.SourceLabel</span>
+                                        @if (o.IsBargain || o.DuplicateGroupCount > 1 || o.IsNoise)
+                                        {
+                                            <div class="d-flex flex-wrap gap-1 mb-1">
+                                                @if (o.IsBargain && o.AiDiffPercent.HasValue)
+                                                {
+                                                    <span class="badge bg-danger text-white">🔥 Hàng ngộp @o.AiDiffPercent.Value.ToString("0.#")%</span>
+                                                }
+                                                @if (o.DuplicateGroupCount > 1)
+                                                {
+                                                    <span class="badge bg-secondary-subtle text-secondary border" title="Có @o.DuplicateGroupCount tin tương tự từ các nguồn/nhóm khác">Trùng @o.DuplicateGroupCount nguồn</span>
+                                                }
+                                                @if (o.IsNoise)
+                                                {
+                                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="bi bi-funnel-fill me-1"></i>Nhiễu: @o.NoiseReason</span>
+                                                }
+                                            </div>
+                                        }
+                                        <div class="fw-semibold text-dark saler-clamp-2">@o.Title</div>
+                                        <div class="small text-muted">
+                                            <span class="fw-semibold @(o.TransactionType == "THUE" ? "text-success" : "text-danger")">@(o.TransactionType == "THUE" ? "Cho thuê" : "Bán")</span> · @o.SourceLabel · @o.CreatedAtUtc.AddHours(7).ToString("dd/MM HH:mm")
                                         </div>
-                                        <div class="fw-semibold text-dark">@o.Title</div>
                                     </td>
                                     <td>
                                         <div class="fw-bold text-danger">@o.PriceDisplay</div>
                                         @if (o.Area is > 0)
                                         {
-                                            <small class="text-muted">@o.Area.Value.ToString("0.##") m²</small>
+                                            <small class="text-muted d-block">@o.Area.Value.ToString("0.##") m²</small>
+                                        }
+                                        @if (o.AiEstimatedPriceVnd.HasValue)
+                                        {
+                                            <small class="d-block @(o.IsBargain ? "text-danger fw-semibold" : "text-muted")" title="@o.AiBenchmarkSource">
+                                                AI: @RealEstateTextExtractor.FormatVndReadable(o.AiEstimatedPriceVnd.Value) (@(o.AiDiffPercent >= 0 ? "+" : "")@o.AiDiffPercent?.ToString("0.#")%)
+                                            </small>
                                         }
                                     </td>
                                     <td>
@@ -665,7 +982,17 @@
                                         <small class="text-muted">@o.PropertyType</small>
                                     </td>
                                     <td>
-                                        <div class="small">@o.SellerName</div>
+                                        <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                            @if (o.SellerRole == "OWNER")
+                                            {
+                                                <span class="badge bg-success text-white">Chính chủ</span>
+                                            }
+                                            else if (o.SellerRole == "BROKER")
+                                            {
+                                                <span class="badge bg-secondary-subtle text-dark border">Môi giới@(o.BrokerPostCount > 1 ? $" ({o.BrokerPostCount} tin)" : "")</span>
+                                            }
+                                            <span class="small">@o.SellerName</span>
+                                        </div>
                                         @if (!string.IsNullOrWhiteSpace(o.SellerPhone))
                                         {
                                             <span class="badge bg-success-subtle text-success border">@o.SellerPhone</span>
@@ -676,17 +1003,28 @@
                                         {
                                             <a href="tel:@o.SellerPhone" class="btn btn-sm btn-success rounded-pill px-2 mb-1">Gọi chủ</a>
                                         }
-                                        @if (!string.IsNullOrWhiteSpace(zaloSeller))
-                                        {
-                                            <a href="@zaloSeller" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info rounded-pill px-2 mb-1">Zalo</a>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(o.ListingUrl))
+                                        else if (!string.IsNullOrWhiteSpace(o.ListingUrl))
                                         {
                                             <a href="@o.ListingUrl" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill px-2 mb-1">Xem gốc</a>
                                         }
-                                        @if (!string.IsNullOrWhiteSpace(o.Ward))
+                                        <button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2 mb-1 btn-quick-reverse-match" data-desc="@reversePrompt" data-tx="@o.TransactionType">
+                                            Tìm khách
+                                        </button>
+                                        @if ((!string.IsNullOrWhiteSpace(o.SellerPhone) && (!string.IsNullOrWhiteSpace(zaloSeller) || !string.IsNullOrWhiteSpace(o.ListingUrl))))
                                         {
-                                            <a href="@TabUrl("deals", o.Ward)" class="btn btn-sm btn-outline-dark rounded-pill px-2 mb-1">Tìm khách</a>
+                                            <div class="dropdown d-inline-block mb-1">
+                                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Thêm thao tác">⋯</button>
+                                                <ul class="dropdown-menu dropdown-menu-end shadow-sm border">
+                                                    @if (!string.IsNullOrWhiteSpace(zaloSeller))
+                                                    {
+                                                        <li><a class="dropdown-item small" href="@zaloSeller" target="_blank" rel="noopener noreferrer"><i class="bi bi-chat-dots me-2 text-info"></i>Nhắn Zalo chủ</a></li>
+                                                    }
+                                                    @if (!string.IsNullOrWhiteSpace(o.ListingUrl))
+                                                    {
+                                                        <li><a class="dropdown-item small" href="@o.ListingUrl" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right me-2 text-primary"></i>Xem tin gốc</a></li>
+                                                    }
+                                                </ul>
+                                            </div>
                                         }
                                     </td>
                                 </tr>
@@ -889,8 +1227,193 @@
     }
 </div>
 
+<!-- Modal 1: Khách Nóng Tức Thì -->
+<div class="modal fade" id="hotLeadsModal" tabindex="-1" aria-labelledby="hotLeadsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title fw-bold" id="hotLeadsModalLabel"><i class="bi bi-fire me-2"></i>Khách Nóng Mới Nhất (Có SĐT / Điểm quan tâm &ge; 85%)</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body" id="hotLeadsModalBody">
+                @if (!Model.HotLeads.Any())
+                {
+                    <div class="text-center text-muted py-4">Chưa có khách nóng trạng thái Mới.</div>
+                }
+                else
+                {
+                    <div class="d-flex flex-column gap-2">
+                        @foreach (var h in Model.HotLeads)
+                        {
+                            var hZalo = SalerDealMatcher.BuildZaloUrl(h.BuyerPhone);
+                            <div class="border rounded-3 p-3 bg-light bg-opacity-50">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                    <div>
+                                        <strong class="text-dark">@h.BuyerName</strong>
+                                        @if (!string.IsNullOrWhiteSpace(h.BuyerPhone))
+                                        {
+                                            <span class="badge bg-danger text-white ms-1">@h.BuyerPhone</span>
+                                        }
+                                        <span class="badge bg-success-subtle text-success border ms-1">@h.IntentScore.ToString("0")%</span>
+                                    </div>
+                                    <small class="text-muted">@h.CreatedAtUtc.AddHours(7).ToString("dd/MM HH:mm")</small>
+                                </div>
+                                <div class="small text-dark mb-2">"@h.SummaryText"</div>
+                                <div class="d-flex flex-wrap gap-2">
+                                    @if (!string.IsNullOrWhiteSpace(h.BuyerPhone))
+                                    {
+                                        <a href="tel:@h.BuyerPhone" class="btn btn-sm btn-danger rounded-pill px-3">Gọi ngay</a>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(hZalo))
+                                    {
+                                        <a href="@hZalo" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-info text-white rounded-pill px-3">Zalo</a>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(h.FacebookProfileUrl))
+                                    {
+                                        <a href="@h.FacebookProfileUrl" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary rounded-pill px-3">Mở FB</a>
+                                    }
+                                    @if (h.LeadId.HasValue || h.SourceDataId.HasValue)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-dark rounded-pill px-3 btn-claim-hot-lead" data-lead-id="@h.LeadId" data-source-data-id="@h.SourceDataId">Nhận kèo (Đã liên hệ)</button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal 2: Phiếu So Sánh Zalo (Ẩn SĐT Chủ Nhà) -->
+<div class="modal fade" id="compareCardModal" tabindex="-1" aria-labelledby="compareCardModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title fw-bold" id="compareCardModalLabel"><i class="bi bi-card-checklist me-2"></i>Phiếu So Sánh Gửi Khách Qua Zalo (Đã Ẩn SĐT &amp; Link Chủ Nhà)</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <div class="table-responsive mb-3">
+                    <table class="table table-bordered align-middle small mb-0" id="compareTablePreview">
+                        <thead class="table-light">
+                            <tr>
+                                <th>#</th>
+                                <th>Sản phẩm (Không hiện thông tin chủ)</th>
+                                <th>Khu vực</th>
+                                <th>Diện tích</th>
+                                <th>Giá rao</th>
+                                <th>Đánh giá AI</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <label class="form-label small fw-bold text-dark">Tin nhắn so sánh gửi Zalo / Messenger:</label>
+                <textarea id="compareZaloText" rows="7" class="form-control form-control-sm font-monospace mb-3"></textarea>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" id="btnCopyCompareZalo" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                        <i class="bi bi-clipboard-check me-1"></i>Copy tin nhắn Zalo
+                    </button>
+                    <button type="button" id="btnDownloadComparePng" class="btn btn-outline-success rounded-pill px-4 fw-semibold">
+                        <i class="bi bi-image me-1"></i>Tải ảnh phiếu (PNG)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal 3: Cập nhật CRM Khách Hàng -->
+<div class="modal fade" id="crmEditModal" tabindex="-1" aria-labelledby="crmEditModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title fw-bold" id="crmEditModalLabel"><i class="bi bi-kanban me-2"></i>Cập nhật CRM &amp; Hoa hồng</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <form id="crmModalForm" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnTab" value="@Model.ActiveTab" />
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <div class="small text-muted">Khách hàng</div>
+                        <div class="fw-bold text-dark" id="crmModalBuyerName">-</div>
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-sm-6">
+                            <label class="form-label small fw-semibold" for="crmModalStatus">Trạng thái</label>
+                            <select id="crmModalStatus" name="status" class="form-select form-select-sm">
+                                <option value="NEW">Mới</option>
+                                <option value="CONTACTED">Đã liên hệ</option>
+                                <option value="VIEWING">Đang hẹn xem</option>
+                                <option value="CLOSED">Đã chốt</option>
+                                <option value="IGNORED">Bỏ qua</option>
+                            </select>
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label small fw-semibold" for="crmModalViewingAt">Ngày giờ hẹn xem</label>
+                            <input type="datetime-local" id="crmModalViewingAt" name="viewingAt" class="form-control form-control-sm" />
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-sm-6">
+                            <label class="form-label small fw-semibold" for="crmModalCommPct">Hoa hồng (%)</label>
+                            <div class="input-group input-group-sm">
+                                <input type="text" id="crmModalCommPct" name="commissionPercent" class="form-control" placeholder="VD: 1.5" />
+                                <span class="input-group-text">%</span>
+                            </div>
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label small fw-semibold" for="crmModalDealVal">Giá trị chốt dự kiến (tỷ)</label>
+                            <div class="input-group input-group-sm">
+                                <input type="text" id="crmModalDealVal" name="estimatedDealValueVnd" class="form-control" placeholder="VD: 2.5" />
+                                <span class="input-group-text">tỷ</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="crmModalCommPreview" class="alert alert-success py-1 px-3 small mb-3 d-none"></div>
+                    <div>
+                        <label class="form-label small fw-semibold" for="crmModalNotes">Ghi chú tiến độ</label>
+                        <textarea id="crmModalNotes" name="notes" rows="2" class="form-control form-control-sm" placeholder="VD: Khách hẹn xem đất lúc 14h chiều thứ 5..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Đóng</button>
+                    <button type="submit" id="crmModalSubmitBtn" class="btn btn-sm btn-dark rounded-pill px-4 fw-semibold">Lưu CRM</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script>
     (function () {
+        function escHtml(v) {
+            return String(v ?? '').replace(/[&<>"']/g, function (c) {
+                return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+            });
+        }
+        function getCsrfToken() {
+            const inp = document.querySelector('#salerAntiForgeryForm input[name="__RequestVerificationToken"]')
+                || document.querySelector('input[name="__RequestVerificationToken"]');
+            return inp ? inp.value : '';
+        }
+
+        const demandSelect = document.querySelector('#quickSalerCrawlBox select[name="demandOnly"]');
+        const kwInput = document.querySelector('#quickSalerCrawlBox input[name="keyword"]');
+        if (demandSelect && kwInput) {
+            demandSelect.addEventListener('change', function () {
+                const cur = (kwInput.value || '').trim();
+                if (demandSelect.value === 'true' && (cur === '' || cur.toLowerCase() === 'nhà đất')) {
+                    kwInput.value = 'cần mua nhà đất';
+                } else if (demandSelect.value === 'false' && cur.toLowerCase() === 'cần mua nhà đất') {
+                    kwInput.value = 'nhà đất';
+                }
+            });
+        }
+
         document.querySelectorAll('.copy-script-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 const txt = btn.getAttribute('data-script') || '';
@@ -903,28 +1426,371 @@
             });
         });
 
-        document.querySelectorAll('.js-lead-crm-form').forEach(function (form) {
-            form.addEventListener('submit', function (e) {
+        // CRM Modal handling (Tab 1 & Tab 2)
+        const crmModalEl = document.getElementById('crmEditModal');
+        const crmModalForm = document.getElementById('crmModalForm');
+        const crmBuyerNameEl = document.getElementById('crmModalBuyerName');
+        const crmStatusEl = document.getElementById('crmModalStatus');
+        const crmViewingEl = document.getElementById('crmModalViewingAt');
+        const crmCommPctEl = document.getElementById('crmModalCommPct');
+        const crmDealValEl = document.getElementById('crmModalDealVal');
+        const crmNotesEl = document.getElementById('crmModalNotes');
+        const crmCommPreviewEl = document.getElementById('crmModalCommPreview');
+        const crmSubmitBtn = document.getElementById('crmModalSubmitBtn');
+        let crmDefaultBudgetBillions = 0;
+
+        function refreshCrmModalPreview() {
+            if (!crmCommPreviewEl) return;
+            const pct = parseFloat((crmCommPctEl.value || '').replace(',', '.'));
+            const valB = parseFloat((crmDealValEl.value || '').replace(',', '.')) || crmDefaultBudgetBillions;
+            if (!isNaN(pct) && pct > 0 && !isNaN(valB) && valB > 0) {
+                const commMillion = Math.round(valB * 1000 * pct / 100 * 10) / 10;
+                crmCommPreviewEl.textContent = 'Hoa hồng dự kiến: ' + (commMillion >= 1000 ? (Math.round(commMillion / 10) / 100 + ' tỷ') : (commMillion + ' triệu'));
+                crmCommPreviewEl.classList.remove('d-none');
+            } else {
+                crmCommPreviewEl.classList.add('d-none');
+            }
+        }
+        if (crmCommPctEl) crmCommPctEl.addEventListener('input', refreshCrmModalPreview);
+        if (crmDealValEl) crmDealValEl.addEventListener('input', refreshCrmModalPreview);
+
+        document.querySelectorAll('.btn-open-crm-modal').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const leadId = (btn.getAttribute('data-lead-id') || '').trim();
+                const sourceDataId = (btn.getAttribute('data-source-data-id') || '').trim();
+                if ((!leadId && !sourceDataId) || !crmModalForm) return;
+                crmModalForm.action = leadId
+                    ? ('/SaleRadar/UpdateLeadStatus/' + encodeURIComponent(leadId))
+                    : ('/SaleRadar/ClaimDemandPost/' + encodeURIComponent(sourceDataId));
+                crmBuyerNameEl.textContent = btn.getAttribute('data-buyer-name') || 'Khách hàng';
+                crmStatusEl.value = btn.getAttribute('data-status') || 'NEW';
+                crmViewingEl.value = btn.getAttribute('data-viewing') || '';
+                crmCommPctEl.value = btn.getAttribute('data-comm-pct') || '';
+                crmDealValEl.value = btn.getAttribute('data-deal-val') || '';
+                crmNotesEl.value = btn.getAttribute('data-notes') || '';
+                const budgetVnd = parseFloat(btn.getAttribute('data-budget-vnd') || '0');
+                crmDefaultBudgetBillions = (!isNaN(budgetVnd) && budgetVnd > 0) ? (budgetVnd / 1e9) : 0;
+                if (crmSubmitBtn) {
+                    crmSubmitBtn.disabled = false;
+                    crmSubmitBtn.textContent = 'Lưu CRM';
+                }
+                refreshCrmModalPreview();
+                if (window.bootstrap && bootstrap.Modal) {
+                    bootstrap.Modal.getOrCreateInstance(crmModalEl).show();
+                }
+            });
+        });
+
+        if (crmModalForm) {
+            crmModalForm.addEventListener('submit', function (e) {
                 e.preventDefault();
-                const btn = form.querySelector('button[type="submit"]');
-                const prevText = btn ? btn.textContent : '';
-                if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu...'; }
-                fetch(form.action, {
+                if (crmSubmitBtn) {
+                    crmSubmitBtn.disabled = true;
+                    crmSubmitBtn.textContent = 'Đang lưu...';
+                }
+                fetch(crmModalForm.action, {
                     method: 'POST',
-                    body: new FormData(form),
+                    body: new FormData(crmModalForm),
                     headers: { 'X-Requested-With': 'XMLHttpRequest' }
                 })
                 .then(function (r) { return r.json(); })
                 .then(function (res) {
-                    if (res && res.success && btn) {
-                        btn.textContent = 'Đã lưu';
-                        setTimeout(function () { btn.textContent = prevText; btn.disabled = false; }, 1200);
+                    if (res && res.success) {
+                        if (crmSubmitBtn) crmSubmitBtn.textContent = 'Đã lưu ✓';
+                        setTimeout(function () { window.location.reload(); }, 350);
+                    } else {
+                        crmModalForm.submit();
                     }
                 })
                 .catch(function () {
-                    if (btn) { btn.textContent = prevText; btn.disabled = false; }
-                    form.submit();
+                    crmModalForm.submit();
                 });
+            });
+        }
+
+        // Feature 3: Phiếu So Sánh Zalo + PNG export
+        let currentCompareOffers = [];
+        function openCompareModal(buyerName, offers) {
+            if (!offers || offers.length === 0) {
+                alert('Vui lòng chọn ít nhất 1 lô hàng để tạo phiếu so sánh.');
+                return;
+            }
+            currentCompareOffers = offers.slice(0, 5);
+            const tbody = document.querySelector('#compareTablePreview tbody');
+            tbody.innerHTML = currentCompareOffers.map(function (o, idx) {
+                const loc = [o.ward, o.province].filter(Boolean).join(', ') || 'Nghệ An / Hà Tĩnh';
+                const areaTxt = o.area ? (o.area + ' m²') : '-';
+                const aiTxt = o.isBargain && o.aiDiffPercent != null
+                    ? ('<span class="badge bg-danger">Hàng ngộp ' + escHtml(o.aiDiffPercent) + '%</span>')
+                    : (o.aiDiffPercent != null ? (escHtml(o.aiDiffPercent) + '% so với AI') : '-');
+                return '<tr>'
+                    + '<td><strong>#' + (idx + 1) + '</strong></td>'
+                    + '<td>' + escHtml((o.title || '').replace(/(?:\+?84|0)[.\-\s]?[35789](?:[.\-\s]?\d){8}/g, '[Ẩn SĐT]')) + '</td>'
+                    + '<td>' + escHtml(loc) + '</td>'
+                    + '<td>' + escHtml(areaTxt) + '</td>'
+                    + '<td class="fw-bold text-danger">' + escHtml(o.priceDisplay || 'Thỏa thuận') + '</td>'
+                    + '<td>' + aiTxt + '</td>'
+                    + '</tr>';
+            }).join('');
+
+            fetch('/SaleRadar/BuildComparisonCard', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'RequestVerificationToken': getCsrfToken()
+                },
+                body: JSON.stringify({ buyerName: buyerName || null, offers: currentCompareOffers })
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                document.getElementById('compareZaloText').value = (res && res.zaloText) ? res.zaloText : '';
+                if (window.bootstrap && bootstrap.Modal) {
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('compareCardModal')).show();
+                }
+            });
+        }
+
+        document.querySelectorAll('.btn-build-deal-compare').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const card = btn.closest('.deal-pair-card');
+                const checked = Array.from(card.querySelectorAll('.cmp-offer-chk:checked'))
+                    .map(function (chk) { return JSON.parse(chk.getAttribute('data-offer')); });
+                openCompareModal(btn.getAttribute('data-buyer-name'), checked);
+            });
+        });
+
+        const offerChks = Array.from(document.querySelectorAll('.offer-select-chk'));
+        const selCountEl = document.getElementById('selectedOfferCount');
+        function refreshOfferSelCount() {
+            if (selCountEl) selCountEl.textContent = String(offerChks.filter(function (c) { return c.checked; }).length);
+        }
+        offerChks.forEach(function (c) { c.addEventListener('change', refreshOfferSelCount); });
+        const chkAll = document.getElementById('chkAllOffers');
+        if (chkAll) {
+            chkAll.addEventListener('change', function () {
+                offerChks.forEach(function (c) { c.checked = chkAll.checked; });
+                refreshOfferSelCount();
+            });
+        }
+        const btnCmpSel = document.getElementById('btnCompareSelectedOffers');
+        if (btnCmpSel) {
+            btnCmpSel.addEventListener('click', function () {
+                const selected = offerChks.filter(function (c) { return c.checked; })
+                    .map(function (c) { return JSON.parse(c.getAttribute('data-offer')); });
+                openCompareModal('anh/chị', selected);
+            });
+        }
+
+        const btnCopyCmp = document.getElementById('btnCopyCompareZalo');
+        if (btnCopyCmp) {
+            btnCopyCmp.addEventListener('click', function () {
+                const ta = document.getElementById('compareZaloText');
+                if (!ta || !ta.value) return;
+                navigator.clipboard.writeText(ta.value).then(function () {
+                    const prev = btnCopyCmp.innerHTML;
+                    btnCopyCmp.innerHTML = '<i class="bi bi-check2 me-1"></i>Đã copy tin nhắn!';
+                    setTimeout(function () { btnCopyCmp.innerHTML = prev; }, 1600);
+                });
+            });
+        }
+
+        const btnDlPng = document.getElementById('btnDownloadComparePng');
+        if (btnDlPng) {
+            btnDlPng.addEventListener('click', function () {
+                if (!currentCompareOffers.length) return;
+                const canvas = document.createElement('canvas');
+                const w = 1000, rowH = 95, headerH = 110, pad = 32;
+                canvas.width = w;
+                canvas.height = headerH + currentCompareOffers.length * rowH + 60;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(0, 0, w, canvas.height);
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, w, 82);
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 26px sans-serif';
+                ctx.fillText('PHIẾU SO SÁNH SẢN PHẨM BẤT ĐỘNG SẢN', pad, 46);
+                ctx.font = '14px sans-serif';
+                ctx.fillStyle = '#93c5fd';
+                ctx.fillText('Tổng hợp lựa chọn thực tế - Liên hệ trực tiếp Saler để xem đất & định vị', pad, 68);
+
+                currentCompareOffers.forEach(function (o, idx) {
+                    const y = headerH + idx * rowH;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(pad, y, w - pad * 2, rowH - 14);
+                    ctx.strokeStyle = '#cbd5e1';
+                    ctx.strokeRect(pad, y, w - pad * 2, rowH - 14);
+                    ctx.fillStyle = '#0f172a';
+                    ctx.font = 'bold 17px sans-serif';
+                    const safeT = String(o.title || '').replace(/(?:\+?84|0)[.\-\s]?[35789](?:[.\-\s]?\d){8}/g, '[Ẩn SĐT]').slice(0, 72);
+                    ctx.fillText((idx + 1) + '. ' + safeT, pad + 16, y + 30);
+                    ctx.fillStyle = '#475569';
+                    ctx.font = '15px sans-serif';
+                    const loc = [o.ward, o.province].filter(Boolean).join(', ') || 'Nghệ An / Hà Tĩnh';
+                    ctx.fillText('Khu vực: ' + loc + '   |   Diện tích: ' + (o.area ? (o.area + ' m2') : '-'), pad + 16, y + 58);
+                    ctx.fillStyle = '#dc2626';
+                    ctx.font = 'bold 20px sans-serif';
+                    ctx.fillText(o.priceDisplay || 'Thỏa thuận', w - pad - 180, y + 48);
+                });
+
+                const a = document.createElement('a');
+                a.download = 'phieu-so-sanh-bds.png';
+                a.href = canvas.toDataURL('image/png');
+                a.click();
+            });
+        }
+
+        // Feature 5: Nhận kèo nhanh trong modal Khách nóng + Poll 30s
+        function updateHotBellUi(hotCount) {
+            const cntEl = document.getElementById('hotLeadBellCount');
+            const bellBtn = document.getElementById('btnHotLeadBell');
+            const cleanCount = Math.max(0, Number(hotCount) || 0);
+            if (cntEl) cntEl.textContent = String(cleanCount);
+            if (bellBtn) {
+                bellBtn.classList.toggle('btn-danger', cleanCount > 0);
+                bellBtn.classList.toggle('btn-outline-light', cleanCount === 0);
+            }
+        }
+
+        function bindClaimHotLeadButtons() {
+            document.querySelectorAll('.btn-claim-hot-lead').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const id = (btn.getAttribute('data-lead-id') || '').trim();
+                    const srcId = (btn.getAttribute('data-source-data-id') || '').trim();
+                    if (!id && !srcId) return;
+                    const targetUrl = id
+                        ? ('/SaleRadar/UpdateLeadStatus/' + encodeURIComponent(id))
+                        : ('/SaleRadar/ClaimDemandPost/' + encodeURIComponent(srcId));
+                    const fd = new FormData();
+                    fd.append('status', 'CONTACTED');
+                    fd.append('notes', 'Đã nhận kèo từ cảnh báo Khách nóng');
+                    fd.append('__RequestVerificationToken', getCsrfToken());
+                    btn.disabled = true;
+                    fetch(targetUrl, {
+                        method: 'POST',
+                        body: fd,
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (res && res.success) {
+                            btn.textContent = 'Đã nhận kèo ✓';
+                            btn.classList.remove('btn-dark');
+                            btn.classList.add('btn-success');
+                            if (res.id) btn.setAttribute('data-lead-id', String(res.id));
+                            const curCnt = parseInt(document.getElementById('hotLeadBellCount')?.textContent || '0', 10);
+                            if (!isNaN(curCnt) && curCnt > 0) updateHotBellUi(curCnt - 1);
+                        } else {
+                            btn.disabled = false;
+                        }
+                    })
+                    .catch(function () {
+                        btn.disabled = false;
+                    });
+                });
+            });
+        }
+        bindClaimHotLeadButtons();
+
+        setInterval(function () {
+            fetch('/SaleRadar/HotLeadAlerts')
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (data) {
+                    if (!data) return;
+                    updateHotBellUi(data.hotCount || 0);
+                })
+                .catch(function () { });
+        }, 30000);
+
+        // Feature 6b: Quét ngược từ lô đất mới -> Khách mua phù hợp
+        const revForm = document.getElementById('reverseMatchForm');
+        const revInput = document.getElementById('reverseMatchInput');
+        const revTx = document.getElementById('reverseMatchTx');
+        const revOut = document.getElementById('reverseMatchResults');
+
+        function runReverseMatch(description, txType) {
+            if (!description || description.trim().length < 8) return;
+            revOut.classList.remove('d-none');
+            revOut.innerHTML = '<div class="small text-muted py-2"><span class="spinner-border spinner-border-sm me-2"></span>Đang định giá AI và quét 3 nguồn khách cần mua (Bẫy giá, SaleRadar, Leads)...</div>';
+            fetch('/SaleRadar/ReverseMatchOffer', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'RequestVerificationToken': getCsrfToken()
+                },
+                body: JSON.stringify({ description: description.trim(), transactionType: txType || 'BAN' })
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (!res || !res.success) {
+                    revOut.innerHTML = '<div class="alert alert-warning small mb-0">' + escHtml(res?.message || 'Không phân tích được mô tả.') + '</div>';
+                    return;
+                }
+                const po = res.parsedOffer || {};
+                const aiPart = po.aiEstimatedDisplay
+                    ? (' · AI tham chiếu: <strong>' + escHtml(po.aiEstimatedDisplay) + '</strong> (' + (po.aiDiffPercent >= 0 ? '+' : '') + escHtml(po.aiDiffPercent) + '%)' + (po.isBargain ? ' <span class="badge bg-danger">Hàng ngộp</span>' : ''))
+                    : '';
+                let html = '<div class="alert alert-light border small mb-2">'
+                    + '<strong>Đã nhận diện lô hàng:</strong> ' + escHtml(po.transactionType) + ' · ' + escHtml(po.propertyType)
+                    + ' · ' + escHtml(po.location || 'Nghệ An')
+                    + ' · Giá: <strong class="text-danger">' + escHtml(po.priceDisplay) + '</strong>'
+                    + (po.area ? (' · DT: ' + escHtml(po.area) + ' m²') : '')
+                    + aiPart
+                    + '</div>';
+
+                const list = res.matches || [];
+                if (list.length === 0) {
+                    html += '<div class="text-muted small py-2">Chưa tìm thấy khách cần mua phù hợp khu vực &amp; tầm giá này.</div>';
+                    revOut.innerHTML = html;
+                    return;
+                }
+
+                html += '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0 small">'
+                    + '<thead class="table-light"><tr><th>Khách cần mua</th><th>Tầng khu vực</th><th>Ngân sách &amp; Nhu cầu</th><th>Liên hệ</th><th class="text-end">Chào khách</th></tr></thead><tbody>';
+                list.forEach(function (m) {
+                    const tierBadge = m.locationTier === 1 ? '<span class="badge bg-success">Tầng 1 · Đúng xã</span>'
+                        : m.locationTier === 2 ? '<span class="badge bg-info text-dark">Tầng 2 · Lân cận</span>'
+                        : '<span class="badge bg-secondary">Tầng 3 · Cùng tỉnh</span>';
+                    html += '<tr>'
+                        + '<td><strong>' + escHtml(m.buyerName) + '</strong><div><span class="badge bg-light text-dark border">' + escHtml(m.sourceBadge) + '</span> ' + (m.createdAtVn ? ('<span class="text-muted ms-1">' + escHtml(m.createdAtVn) + '</span> ') : '') + '<span class="badge bg-success-subtle text-success border">Khớp ' + escHtml(m.matchScore) + '%</span></div></td>'
+                        + '<td>' + tierBadge + '<div class="text-muted">' + escHtml(m.location) + '</div></td>'
+                        + '<td><div class="fw-semibold text-danger">' + escHtml(m.budgetDisplay) + '</div><div>' + escHtml((m.summaryText || '').slice(0, 110)) + '</div></td>'
+                        + '<td>' + (m.buyerPhone ? ('<span class="badge bg-warning-subtle text-dark border">' + escHtml(m.buyerPhone) + '</span>') : '<span class="text-muted">-</span>') + '</td>'
+                        + '<td class="text-end text-nowrap">'
+                        + (m.zaloUrl ? '<a href="' + escHtml(m.zaloUrl) + '" target="_blank" class="btn btn-sm btn-outline-info rounded-pill px-2 me-1">Zalo</a>' : '')
+                        + '<button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2 btn-copy-rev" data-script="' + escHtml(m.outreachScript) + '">Copy chào</button>'
+                        + '</td></tr>';
+                });
+                html += '</tbody></table></div>';
+                revOut.innerHTML = html;
+                revOut.querySelectorAll('.btn-copy-rev').forEach(function (b) {
+                    b.addEventListener('click', function () {
+                        navigator.clipboard.writeText(b.getAttribute('data-script') || '');
+                        b.textContent = 'Đã copy ✓';
+                        setTimeout(function () { b.textContent = 'Copy chào'; }, 1500);
+                    });
+                });
+            });
+        }
+
+        if (revForm) {
+            revForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                runReverseMatch(revInput.value, revTx.value);
+            });
+        }
+        document.querySelectorAll('.btn-quick-reverse-match').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const desc = btn.getAttribute('data-desc') || '';
+                const tx = btn.getAttribute('data-tx') || 'BAN';
+                const revBox = document.getElementById('reverseMatchCollapse');
+                if (revBox && window.bootstrap && bootstrap.Collapse) {
+                    bootstrap.Collapse.getOrCreateInstance(revBox, { toggle: false }).show();
+                }
+                if (revInput) revInput.value = desc;
+                if (revTx) revTx.value = tx;
+                runReverseMatch(desc, tx);
+                if (revBox) revBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
             });
         });
     })();

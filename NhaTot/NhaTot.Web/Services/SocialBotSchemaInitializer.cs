@@ -825,6 +825,19 @@ public static class SocialBotSchemaInitializer
             await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('008-sale-radar')");
         }
 
+        await EnsureColumnAsync("SocialCommentLead", "ViewingAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("SocialCommentLead", "CommissionPercent", "decimal(5, 2) NULL", "decimal(5, 2) NULL");
+        await EnsureColumnAsync("SocialCommentLead", "EstimatedDealValueVnd", "decimal(18, 2) NULL", "decimal(18, 2) NULL");
+        await EnsureColumnAsync("SocialCommentLead", "LastContactedAtUtc", "datetime NULL", "datetime2 NULL");
+
+        if (isSqlServer && await TableExistsAsync("DuLieuThuThap") && !await IndexExistsAsync("DuLieuThuThap", "IX_DuLieuThuThap_SaleRadar_Feed"))
+        {
+            await ExecuteAsync(@"
+                CREATE INDEX IX_DuLieuThuThap_SaleRadar_Feed
+                ON dbo.DuLieuThuThap (LoaiNoiDungDaDuyet, TrangThaiXuLy, MaDuLieu DESC)
+                INCLUDE (NgayDangNguon, NgayThuThap)");
+        }
+
         await transaction.CommitAsync();
 
         await EnsurePropertyTypesAsync(db);

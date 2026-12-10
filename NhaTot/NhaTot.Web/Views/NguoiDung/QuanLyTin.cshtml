@@ -1,4 +1,5 @@
 @model IEnumerable<NhaTot.Domain.Entities.TinDang>
+@using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Quản lý tin đăng";
 }
@@ -69,8 +70,16 @@
                                     </small>
                                 </td>
                                 <td>@(item.MaBdsNavigation?.MaLoaiBdsNavigation?.TenLoaiBds ?? "BĐS")</td>
-                                <td class="fw-bold text-danger">
-                                    @((item.GiaRaoVnd ?? 0).ToString("N0")) đ
+                                <td>
+                                    @if (item.GiaRaoVnd is > 0)
+                                    {
+                                        <div class="fw-bold text-danger">@RealEstateTextExtractor.FormatVndReadable(item.GiaRaoVnd.Value)</div>
+                                        <small class="text-muted">@item.GiaRaoVnd.Value.ToString("N0") đ</small>
+                                    }
+                                    else
+                                    {
+                                        <span class="fw-bold text-danger">Thỏa thuận</span>
+                                    }
                                 </td>
                                 <td>
                                     @if (item.ClosedAtUtc.HasValue)
@@ -91,8 +100,8 @@
                                     }
                                 </td>
                                 <td>@(item.NgayDang?.ToString("dd/MM/yyyy") ?? "--")</td>
-                                <td class="text-end pe-4">
-                                    <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+                                <td class="text-end pe-4 text-nowrap">
+                                    <div class="d-inline-flex align-items-center justify-content-end gap-1">
                                         <a href="/TinDang/ChiTiet/@item.MaTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
                                             Xem
                                         </a>
@@ -101,19 +110,32 @@
                                         </a>
                                         @if (!item.ClosedAtUtc.HasValue)
                                         {
-                                            <form asp-controller="TinDang" asp-action="ToggleReceiveDemand" asp-route-id="@item.MaTin" method="post" class="d-inline">
-                                                @Html.AntiForgeryToken()
-                                                <input type="hidden" name="enabled" value="@(item.ReceiveDemandNotifications ? "false" : "true")" />
-                                                <button type="submit" class="btn btn-sm @(item.ReceiveDemandNotifications ? "btn-success" : "btn-outline-success") rounded-pill px-3">
-                                                    @(item.ReceiveDemandNotifications ? "Nhận nhu cầu: Bật" : "Bật nhận nhu cầu")
+                                            <div class="dropdown d-inline-block">
+                                                <button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Tùy chọn tin đăng">
+                                                    ⋯
                                                 </button>
-                                            </form>
-                                            <form asp-controller="TinDang" asp-action="CloseListing" asp-route-id="@item.MaTin" method="post" class="d-inline" onsubmit="return confirm('Đóng tin đăng #@item.MaTin?');">
-                                                @Html.AntiForgeryToken()
-                                                <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3">
-                                                    Đóng tin
-                                                </button>
-                                            </form>
+                                                <ul class="dropdown-menu dropdown-menu-end shadow-sm border">
+                                                    <li>
+                                                        <form asp-controller="TinDang" asp-action="ToggleReceiveDemand" asp-route-id="@item.MaTin" method="post">
+                                                            @Html.AntiForgeryToken()
+                                                            <input type="hidden" name="enabled" value="@(item.ReceiveDemandNotifications ? "false" : "true")" />
+                                                            <button type="submit" class="dropdown-item small">
+                                                                <i class="bi @(item.ReceiveDemandNotifications ? "bi-bell-slash text-secondary" : "bi-bell-fill text-success") me-2"></i>
+                                                                @(item.ReceiveDemandNotifications ? "Tắt nhận email nhu cầu" : "Bật nhận email nhu cầu")
+                                                            </button>
+                                                        </form>
+                                                    </li>
+                                                    <li><hr class="dropdown-divider my-1" /></li>
+                                                    <li>
+                                                        <form asp-controller="TinDang" asp-action="CloseListing" asp-route-id="@item.MaTin" method="post" onsubmit="return confirm('Đóng tin đăng #@item.MaTin?');">
+                                                            @Html.AntiForgeryToken()
+                                                            <button type="submit" class="dropdown-item small text-danger">
+                                                                <i class="bi bi-x-circle me-2"></i>Đóng tin đăng
+                                                            </button>
+                                                        </form>
+                                                    </li>
+                                                </ul>
+                                            </div>
                                         }
                                     </div>
                                 </td>

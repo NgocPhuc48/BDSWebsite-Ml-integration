@@ -1,4 +1,5 @@
 @model NhaTot.Web.Models.ChiTietTinDangViewModel
+@using NhaTot.Web.Services
 
 @{
     ViewData["Title"] = Model.TinDang?.TieuDe ?? "Chi tiết tin đăng";
@@ -19,6 +20,15 @@
     var bds = Model.BatDongSan;
     string tenLoaiBds = bds?.MaLoaiBdsNavigation?.TenLoaiBds ?? "";
     bool isDat = tenLoaiBds.Contains("Đất", StringComparison.OrdinalIgnoreCase) || Model.ChiTietDat != null;
+    string defaultPreviewImg = isDat
+        ? "https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=900&q=80"
+        : "https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=900&q=80";
+
+    var dienTichChinh = bds?.DienTichDat ?? bds?.DienTichSuDung;
+    var giaRao = Model.TinDang?.GiaRaoVnd;
+    var donGiaM2 = (giaRao is > 0 && dienTichChinh is > 0)
+        ? $"~{Math.Round((giaRao.Value / dienTichChinh.Value) / 1_000_000m, 1):0.#} triệu/m²"
+        : null;
 
     string diaChiDayDu = bds != null
         ? string.Join(", ", new[] { bds.DiaChiMoTa, bds.MaPhuongXaNavigation?.TenPhuongXa, bds.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.TenQuanHuyen, bds.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.MaTinhNavigation?.TenTinh }.Where(s => !string.IsNullOrWhiteSpace(s)))
@@ -61,40 +71,56 @@
             <div class="mb-4">
                 @if (dsAnh.Any())
                 {
-                    <img id="anhChinh" src="@dsAnh[0]" class="img-fluid rounded w-100" style="max-height: 450px; object-fit: cover;" alt="Hình ảnh" />
+                    <img id="anhChinh" src="@dsAnh[0]" class="img-fluid rounded-4 border w-100" style="max-height: 450px; object-fit: cover;" alt="Hình ảnh bất động sản"
+                         onerror="this.onerror=null; this.src='@defaultPreviewImg';" />
                     @if (dsAnh.Count > 1)
                     {
                         <div class="d-flex gap-2 mt-2 flex-wrap">
                             @foreach (var a in dsAnh)
                             {
-                                <img src="@a" class="rounded" style="width:80px;height:60px;object-fit:cover;cursor:pointer;"
-                                     onclick="document.getElementById('anhChinh').src=this.src" alt="Ảnh nhỏ" />
+                                <img src="@a" class="rounded border" style="width:80px;height:60px;object-fit:cover;cursor:pointer;"
+                                     onclick="document.getElementById('anhChinh').src=this.src"
+                                     onerror="this.style.display='none';" alt="Ảnh thu nhỏ" />
                             }
                         </div>
                     }
                 }
                 else
                 {
-                    <div class="bg-secondary text-white text-center py-5 rounded">Không có hình ảnh</div>
+                    <div class="bg-light border rounded-4 text-center py-5 text-muted">
+                        <i class="bi bi-images fs-2 d-block mb-2 text-secondary"></i>
+                        <span class="small">Tin đăng chưa có hình ảnh thực tế</span>
+                    </div>
                 }
             </div>
 
             <!-- Giá & định giá AI -->
-            <div class="card mb-4 border-primary">
+            <div class="card mb-4 border shadow-sm rounded-4">
                 <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                         <div>
-                            <span class="text-muted d-block">Giá rao bán:</span>
-                            <h3 class="text-danger fw-bold m-0">
-                                @(Model.TinDang?.GiaRaoVnd.HasValue == true ? Model.TinDang.GiaRaoVnd.Value.ToString("N0") + " VNĐ" : "Thỏa thuận")
+                            <span class="text-muted small d-block">Giá rao bán:</span>
+                            <h3 class="text-danger fw-bold mb-1">
+                                @(giaRao is > 0 ? RealEstateTextExtractor.FormatVndReadable(giaRao.Value) : "Thỏa thuận")
                             </h3>
+                            @if (giaRao is > 0)
+                            {
+                                <div class="small text-muted">
+                                    @giaRao.Value.ToString("N0") VNĐ
+                                    @if (!string.IsNullOrEmpty(donGiaM2))
+                                    {
+                                        <span>· <strong>@donGiaM2</strong></span>
+                                    }
+                                </div>
+                            }
                         </div>
 
-                        @if (Model.GiaDinhGiaAi.HasValue)
+                        @if (Model.GiaDinhGiaAi is > 0)
                         {
-                            <div class="text-end">
-                                <span class="badge bg-info text-dark mb-1">Định giá AI đề xuất</span>
-                                <h4 class="text-primary fw-bold m-0">@Model.GiaDinhGiaAi.Value.ToString("N0") VNĐ</h4>
+                            <div class="text-md-end">
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle mb-1">Định giá AI tham khảo</span>
+                                <h4 class="text-primary fw-bold mb-0">@RealEstateTextExtractor.FormatVndReadable(Model.GiaDinhGiaAi.Value)</h4>
+                                <small class="text-muted">@Model.GiaDinhGiaAi.Value.ToString("N0") VNĐ</small>
                             </div>
                         }
                     </div>
@@ -102,14 +128,14 @@
                     @if (Model.MucChechLechGia.HasValue && Model.PhamViChechLechPhanTram.HasValue)
                     {
                         <hr />
-                        <div class="alert @(Model.MucChechLechGia > 0 ? "alert-warning" : "alert-success") mb-0">
+                        <div class="alert @(Model.MucChechLechGia > 0 ? "alert-warning" : "alert-success") mb-0 py-2">
                             @if (Model.MucChechLechGia > 0)
                             {
-                                <span>Giá rao cao hơn định giá AI khoảng <strong>@Model.MucChechLechGia.Value.ToString("N0") VNĐ</strong> (@Model.PhamViChechLechPhanTram.Value.ToString("N1")%).</span>
+                                <span>Giá rao cao hơn định giá AI khoảng <strong>@RealEstateTextExtractor.FormatVndReadable(Model.MucChechLechGia.Value)</strong> (@Model.PhamViChechLechPhanTram.Value.ToString("N1")%).</span>
                             }
                             else
                             {
-                                <span>Giá rao thấp hơn định giá AI khoảng <strong>@Math.Abs(Model.MucChechLechGia.Value).ToString("N0") VNĐ</strong> (@Model.PhamViChechLechPhanTram.Value.ToString("N1")%).</span>
+                                <span>Giá rao thấp hơn định giá AI khoảng <strong>@RealEstateTextExtractor.FormatVndReadable(Math.Abs(Model.MucChechLechGia.Value))</strong> (@Model.PhamViChechLechPhanTram.Value.ToString("N1")%).</span>
                             }
                         </div>
                     }
@@ -117,114 +143,164 @@
             </div>
 
             <!-- Mô tả -->
-            <div class="card mb-4">
-                <div class="card-header bg-white fw-bold">Mô tả chi tiết</div>
+            <div class="card mb-4 border shadow-sm rounded-4">
+                <div class="card-header bg-white fw-bold border-bottom">Mô tả chi tiết</div>
                 <div class="card-body">
-                    <p style="white-space: pre-line;">@Model.TinDang?.MoTa</p>
+                    <p class="mb-0" style="white-space: pre-line;">@Model.TinDang?.MoTa</p>
                 </div>
             </div>
 
             <!-- Đặc điểm Bất động sản chung -->
-            <div class="card mb-4 border-primary-subtle shadow-sm">
-                <div class="card-header bg-white fw-bold"><i class="bi bi-info-circle text-primary me-2"></i>Đặc điểm bất động sản</div>
+            @{
+                bool hasAnyBasicSpec = (bds?.DienTichDat is > 0)
+                    || (bds?.DienTichSuDung is > 0)
+                    || !string.IsNullOrWhiteSpace(bds?.Huong)
+                    || !string.IsNullOrWhiteSpace(bds?.PhapLy)
+                    || !string.IsNullOrWhiteSpace(bds?.TenDuAn)
+                    || !string.IsNullOrWhiteSpace(bds?.DiaChiMoTa)
+                    || (Model.TinDang?.TienCocVnd is > 0)
+                    || Model.TinDang?.KyHanThanhToanThang.HasValue == true
+                    || Model.TinDang?.ThoiHanHopDongMinThang.HasValue == true
+                    || !string.IsNullOrWhiteSpace(bds?.MoTaDacDiem);
+            }
+            <div class="card mb-4 border shadow-sm rounded-4">
+                <div class="card-header bg-white fw-bold border-bottom"><i class="bi bi-info-circle text-primary me-2"></i>Đặc điểm bất động sản</div>
                 <div class="card-body">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <span class="text-muted d-block small">Diện tích đất:</span>
-                            <strong>@(bds?.DienTichDat.HasValue == true ? bds.DienTichDat.Value.ToString("N1") + " m²" : "—")</strong>
+                    @if (!hasAnyBasicSpec)
+                    {
+                        <span class="small text-muted">Chưa cập nhật thông số chi tiết.</span>
+                    }
+                    else
+                    {
+                        <div class="row g-3">
+                            @if (bds?.DienTichDat is > 0)
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Diện tích đất:</span>
+                                    <strong>@bds.DienTichDat.Value.ToString("0.##") m²</strong>
+                                </div>
+                            }
+                            @if (bds?.DienTichSuDung is > 0)
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Diện tích sử dụng:</span>
+                                    <strong>@bds.DienTichSuDung.Value.ToString("0.##") m²</strong>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(bds?.Huong))
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Hướng nhà / đất:</span>
+                                    <strong>@bds.Huong</strong>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(bds?.PhapLy))
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Tình trạng pháp lý:</span>
+                                    <strong>@bds.PhapLy</strong>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(bds?.TenDuAn))
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Tên dự án:</span>
+                                    <strong class="text-primary">@bds.TenDuAn</strong>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(bds?.DiaChiMoTa))
+                            {
+                                <div class="col-md-6">
+                                    <span class="text-muted d-block small">Địa chỉ mô tả:</span>
+                                    <strong>@bds.DiaChiMoTa</strong>
+                                </div>
+                            }
+                            @if (Model.TinDang?.TienCocVnd is > 0)
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Tiền đặt cọc:</span>
+                                    <strong class="text-danger">@RealEstateTextExtractor.FormatVndReadable(Model.TinDang.TienCocVnd.Value)</strong>
+                                </div>
+                            }
+                            @if (Model.TinDang?.KyHanThanhToanThang.HasValue == true)
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Kỳ hạn thanh toán:</span>
+                                    <strong>@Model.TinDang.KyHanThanhToanThang tháng / lần</strong>
+                                </div>
+                            }
+                            @if (Model.TinDang?.ThoiHanHopDongMinThang.HasValue == true)
+                            {
+                                <div class="col-6 col-md-4">
+                                    <span class="text-muted d-block small">Thời hạn HĐ tối thiểu:</span>
+                                    <strong>@Model.TinDang.ThoiHanHopDongMinThang tháng</strong>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(bds?.MoTaDacDiem))
+                            {
+                                <div class="col-12 mt-2 pt-2 border-top">
+                                    <span class="text-muted d-block small">Mô tả đặc điểm BĐS:</span>
+                                    <p class="mb-0 text-dark" style="white-space: pre-line;">@bds.MoTaDacDiem</p>
+                                </div>
+                            }
                         </div>
-                        <div class="col-md-6">
-                            <span class="text-muted d-block small">Diện tích sử dụng:</span>
-                            <strong>@(bds?.DienTichSuDung.HasValue == true ? bds.DienTichSuDung.Value.ToString("N1") + " m²" : "—")</strong>
-                        </div>
-                        <div class="col-md-6">
-                            <span class="text-muted d-block small">Hướng nhà / đất:</span>
-                            <strong>@(string.IsNullOrEmpty(bds?.Huong) ? "—" : bds.Huong)</strong>
-                        </div>
-                        <div class="col-md-6">
-                            <span class="text-muted d-block small">Tình trạng pháp lý:</span>
-                            <strong>@(string.IsNullOrEmpty(bds?.PhapLy) ? "—" : bds.PhapLy)</strong>
-                        </div>
-                        @if (!string.IsNullOrEmpty(bds?.TenDuAn))
-                        {
-                            <div class="col-md-6">
-                                <span class="text-muted d-block small">Tên dự án:</span>
-                                <strong class="text-primary">@bds.TenDuAn</strong>
-                            </div>
-                        }
-                        <div class="col-md-6">
-                            <span class="text-muted d-block small">Địa chỉ mô tả:</span>
-                            <strong>@(string.IsNullOrEmpty(bds?.DiaChiMoTa) ? "—" : bds.DiaChiMoTa)</strong>
-                        </div>
-
-                        <!-- Các thông tin thêm từ TinDang: Tiền cọc, Kỳ hạn thanh toán, Thời hạn hợp đồng -->
-                        @if (Model.TinDang?.TienCocVnd.HasValue == true && Model.TinDang.TienCocVnd.Value > 0)
-                        {
-                            <div class="col-md-6">
-                                <span class="text-muted d-block small">Tiền đặt cọc:</span>
-                                <strong class="text-danger">@Model.TinDang.TienCocVnd.Value.ToString("N0") VNĐ</strong>
-                            </div>
-                        }
-                        @if (Model.TinDang?.KyHanThanhToanThang.HasValue == true)
-                        {
-                            <div class="col-md-6">
-                                <span class="text-muted d-block small">Kỳ hạn thanh toán:</span>
-                                <strong>@Model.TinDang.KyHanThanhToanThang tháng / lần</strong>
-                            </div>
-                        }
-                        @if (Model.TinDang?.ThoiHanHopDongMinThang.HasValue == true)
-                        {
-                            <div class="col-md-6">
-                                <span class="text-muted d-block small">Thời hạn HĐ tối thiểu:</span>
-                                <strong>@Model.TinDang.ThoiHanHopDongMinThang tháng</strong>
-                            </div>
-                        }
-                        @if (!string.IsNullOrEmpty(bds?.MoTaDacDiem))
-                        {
-                            <div class="col-12 mt-2 pt-2 border-top">
-                                <span class="text-muted d-block small">Mô tả đặc điểm BĐS:</span>
-                                <p class="mb-0 text-dark" style="white-space: pre-line;">@bds.MoTaDacDiem</p>
-                            </div>
-                        }
-                    </div>
+                    }
                 </div>
             </div>
 
             <!-- Phân hệ thông tin nhà ở -->
-            @if (Model.ChiTietNha != null)
+            @{
+                bool hasHouseSpecs = Model.ChiTietNha != null && (
+                    Model.ChiTietNha.SoTang.HasValue
+                    || Model.ChiTietNha.SoPhongNgu.HasValue
+                    || Model.ChiTietNha.SoWc.HasValue
+                    || Model.ChiTietNha.NamXayDung.HasValue
+                    || !string.IsNullOrWhiteSpace(Model.ChiTietNha.TinhTrangNha)
+                    || !string.IsNullOrWhiteSpace(Model.ChiTietNha.NoiThat));
+            }
+            @if (hasHouseSpecs && Model.ChiTietNha != null)
             {
-                <div class="card mb-4 border-info-subtle">
+                <div class="card mb-4 border shadow-sm rounded-4">
                     <div class="card-header bg-info-subtle text-info-emphasis fw-bold">
                         <i class="bi bi-house-door me-2"></i>Thông tin chi tiết nhà ở
                     </div>
                     <div class="card-body">
-                        <div class="row">
-                            <div class="col-6 col-md-4 mb-2">Số tầng: <strong>@(Model.ChiTietNha.SoTang?.ToString() ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Phòng ngủ: <strong>@(Model.ChiTietNha.SoPhongNgu?.ToString() ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Phòng vệ sinh: <strong>@(Model.ChiTietNha.SoWc?.ToString() ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Năm xây dựng: <strong>@(Model.ChiTietNha.NamXayDung?.ToString() ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Tình trạng: <strong>@(Model.ChiTietNha.TinhTrangNha ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Nội thất: <strong>@(Model.ChiTietNha.NoiThat ?? "—")</strong></div>
+                        <div class="row g-2">
+                            @if (Model.ChiTietNha.SoTang.HasValue) { <div class="col-6 col-md-4">Số tầng: <strong>@Model.ChiTietNha.SoTang</strong></div> }
+                            @if (Model.ChiTietNha.SoPhongNgu.HasValue) { <div class="col-6 col-md-4">Phòng ngủ: <strong>@Model.ChiTietNha.SoPhongNgu</strong></div> }
+                            @if (Model.ChiTietNha.SoWc.HasValue) { <div class="col-6 col-md-4">Phòng vệ sinh: <strong>@Model.ChiTietNha.SoWc</strong></div> }
+                            @if (Model.ChiTietNha.NamXayDung.HasValue) { <div class="col-6 col-md-4">Năm xây dựng: <strong>@Model.ChiTietNha.NamXayDung</strong></div> }
+                            @if (!string.IsNullOrWhiteSpace(Model.ChiTietNha.TinhTrangNha)) { <div class="col-6 col-md-4">Tình trạng: <strong>@Model.ChiTietNha.TinhTrangNha</strong></div> }
+                            @if (!string.IsNullOrWhiteSpace(Model.ChiTietNha.NoiThat)) { <div class="col-6 col-md-4">Nội thất: <strong>@Model.ChiTietNha.NoiThat</strong></div> }
                         </div>
                     </div>
                 </div>
             }
 
             <!-- Phân hệ thông tin đất -->
-            @if (Model.ChiTietDat != null || isDat)
+            @{
+                bool hasLandSpecs = Model.ChiTietDat != null && (
+                    !string.IsNullOrWhiteSpace(Model.ChiTietDat.LoaiDat)
+                    || Model.ChiTietDat.MatTienM.HasValue
+                    || Model.ChiTietDat.ChieuSauM.HasValue
+                    || !string.IsNullOrWhiteSpace(Model.ChiTietDat.LoaiDuong)
+                    || Model.ChiTietDat.DoRongDuongM.HasValue
+                    || !string.IsNullOrWhiteSpace(Model.ChiTietDat.HinhDang));
+            }
+            @if (hasLandSpecs && Model.ChiTietDat != null)
             {
-                <div class="card mb-4 border-success-subtle">
+                <div class="card mb-4 border shadow-sm rounded-4">
                     <div class="card-header bg-success-subtle text-success-emphasis fw-bold">
                         <i class="bi bi-bounding-box me-2"></i>Thông tin chi tiết thửa đất
                     </div>
                     <div class="card-body">
-                        <div class="row">
-                            <div class="col-6 col-md-4 mb-2">Loại đất: <strong>@(Model.ChiTietDat?.LoaiDat ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Mặt tiền: <strong>@(Model.ChiTietDat?.MatTienM?.ToString("N1") ?? "—") m</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Chiều sâu: <strong>@(Model.ChiTietDat?.ChieuSauM?.ToString("N1") ?? "—") m</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Loại đường: <strong>@(Model.ChiTietDat?.LoaiDuong ?? "—")</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Độ rộng đường: <strong>@(Model.ChiTietDat?.DoRongDuongM?.ToString("N1") ?? "—") m</strong></div>
-                            <div class="col-6 col-md-4 mb-2">Hình dạng: <strong>@(Model.ChiTietDat?.HinhDang ?? "—")</strong></div>
+                        <div class="row g-2">
+                            @if (!string.IsNullOrWhiteSpace(Model.ChiTietDat.LoaiDat)) { <div class="col-6 col-md-4">Loại đất: <strong>@Model.ChiTietDat.LoaiDat</strong></div> }
+                            @if (Model.ChiTietDat.MatTienM.HasValue) { <div class="col-6 col-md-4">Mặt tiền: <strong>@Model.ChiTietDat.MatTienM.Value.ToString("0.##") m</strong></div> }
+                            @if (Model.ChiTietDat.ChieuSauM.HasValue) { <div class="col-6 col-md-4">Chiều sâu: <strong>@Model.ChiTietDat.ChieuSauM.Value.ToString("0.##") m</strong></div> }
+                            @if (!string.IsNullOrWhiteSpace(Model.ChiTietDat.LoaiDuong)) { <div class="col-6 col-md-4">Loại đường: <strong>@Model.ChiTietDat.LoaiDuong</strong></div> }
+                            @if (Model.ChiTietDat.DoRongDuongM.HasValue) { <div class="col-6 col-md-4">Độ rộng đường: <strong>@Model.ChiTietDat.DoRongDuongM.Value.ToString("0.##") m</strong></div> }
+                            @if (!string.IsNullOrWhiteSpace(Model.ChiTietDat.HinhDang)) { <div class="col-6 col-md-4">Hình dạng: <strong>@Model.ChiTietDat.HinhDang</strong></div> }
                         </div>
                     </div>
                 </div>
@@ -301,7 +377,7 @@
                                     <div class="card-body">
                                         <h6 class="card-title">@item.TieuDe</h6>
                                         <div class="text-danger fw-bold">
-                                            @(item.GiaRaoVnd.HasValue ? item.GiaRaoVnd.Value.ToString("N0") + " VNĐ" : "Thỏa thuận")
+                                            @(item.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(item.GiaRaoVnd.Value) : "Thỏa thuận")
                                         </div>
                                     </div>
                                 </div>

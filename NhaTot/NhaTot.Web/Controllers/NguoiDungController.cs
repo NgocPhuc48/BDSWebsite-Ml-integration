@@ -76,7 +76,7 @@ namespace NhaTot.Web.Controllers
                 .ToListAsync();
 
             ViewBag.LichSu = lichSuGiaoDich;
-            return View(vi);
+            return View("QuanLyVi", vi);
         }
 
         // GET: /NguoiDung/LichSuGiaoDich
@@ -120,7 +120,7 @@ namespace NhaTot.Web.Controllers
             vi.NgayCapNhat = DateTime.Now;
 
             string moTaGiaoDich = string.IsNullOrWhiteSpace(model.GhiChu)
-                ? $"Nạp tiền qua mã QR thanh toán (+{soDiemNap:N0} điểm/VNĐ) phục vụ Bẫy Giá"
+                ? $"Nạp tiền vào ví qua mã VietQR (+{soDiemNap:N0} đ)"
                 : model.GhiChu.Trim();
 
             var gd = new LichSuGiaoDich
@@ -238,8 +238,13 @@ namespace NhaTot.Web.Controllers
         {
             long userId = GetCurrentUserId();
             var yeuThich = await _context.YeuThiches
+                .AsNoTracking()
                 .Include(y => y.MaTinNavigation)
                     .ThenInclude(t => t!.MaBdsNavigation)
+                        .ThenInclude(b => b!.MaLoaiBdsNavigation)
+                .Include(y => y.MaTinNavigation)
+                    .ThenInclude(t => t!.MaBdsNavigation)
+                        .ThenInclude(b => b!.MaPhuongXaNavigation)
                 .Where(y => y.MaNguoiDung == userId)
                 .OrderByDescending(y => y.NgayLuu)
                 .ToListAsync();

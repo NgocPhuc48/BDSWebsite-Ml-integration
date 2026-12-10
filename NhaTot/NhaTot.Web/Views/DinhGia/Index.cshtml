@@ -42,6 +42,10 @@
         border-color: #2563eb;
         box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
     }
+    .input-group > .dinhgia-input:first-child {
+        border-top-right-radius: 0;
+        border-bottom-right-radius: 0;
+    }
     .result-kpi-card {
         border: 1px solid #e2e8f0;
         border-radius: 16px;
@@ -63,58 +67,57 @@
         <div class="col-xl-10">
             <div class="card dinhgia-card bg-white">
                 <!-- Header Banner -->
-                <div class="dinhgia-hero py-4 px-4 px-md-5 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div class="dinhgia-hero py-3 px-4 px-md-5 d-flex flex-wrap justify-content-between align-items-center gap-3">
                     <div>
-                        <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-white bg-opacity-10 small fw-semibold mb-2">
-                            <i class="bi bi-cpu-fill text-info"></i> PropTech AI Valuation · Nghệ An & Hà Tĩnh
+                        <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-white bg-opacity-10 small fw-semibold mb-1">
+                            <i class="bi bi-cpu-fill text-info"></i> Định giá thông minh · Nghệ An &amp; Hà Tĩnh
                         </div>
-                        <h3 class="m-0 fw-bold">Định giá Bất động sản AI & Dự báo 6 tháng</h3>
+                        <h3 class="m-0 fw-bold">Định giá Bất động sản AI &amp; Dự báo 6 tháng</h3>
                         <p class="mb-0 text-white-50 small mt-1">
-                            Ước tính giá rao theo mô hình học máy huấn luyện trên dữ liệu thực tế đã làm sạch
+                            Ước tính giá trị bất động sản từ dữ liệu thị trường thực tế đã kiểm duyệt
                         </p>
                     </div>
                     <div class="text-md-end">
                         @if (activeModel != null)
                         {
-                            <span class="badge bg-success px-3 py-2 rounded-pill fs-6 shadow-sm">
-                                <i class="bi bi-check-circle-fill me-1"></i> @activeModel.TenMoHinh · Đang hoạt động
+                            <span class="badge bg-success px-3 py-2 rounded-pill shadow-sm">
+                                <i class="bi bi-check-circle-fill me-1"></i> AI Định giá · Đang hoạt động
                             </span>
                         }
                         else
                         {
-                            <span class="badge bg-warning text-dark px-3 py-2 rounded-pill fs-6 shadow-sm">
-                                <i class="bi bi-exclamation-triangle-fill me-1"></i> Chế độ so sánh dữ liệu
+                            <span class="badge bg-warning text-dark px-3 py-2 rounded-pill shadow-sm">
+                                <i class="bi bi-exclamation-triangle-fill me-1"></i> Chế độ tham chiếu dữ liệu
                             </span>
                         }
                     </div>
                 </div>
 
-                <!-- Live Model Status Strip -->
-                <div class="model-status-strip px-4 px-md-5 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
-                    @if (activeModel != null)
-                    {
-                        <div class="d-flex flex-wrap align-items-center gap-3 text-secondary">
-                            <span><strong class="text-dark">Phiên bản:</strong> <code>@activeModel.PhienBan</code></span>
-                            <span><strong class="text-dark">Mẫu huấn luyện:</strong> @(activeModel.SoMauHuanLuyen?.ToString("N0") ?? "—") mẫu</span>
-                            @if (activeEval != null)
-                            {
-                                <span><strong class="text-dark">R² kiểm tra:</strong> @activeEval.R2?.ToString("0.000")</span>
-                                <span><strong class="text-dark">MAE:</strong> @((activeEval.Mae ?? 0).ToString("N0")) đ</span>
-                            }
-                        </div>
-                    }
-                    else
-                    {
-                        <span class="text-muted">Chưa có mô hình ML đang kích hoạt. Hệ thống sẽ tham khảo tin bán tương đồng trong phường/xã.</span>
-                    }
-
-                    @if (User.IsInRole("Admin"))
-                    {
+                @if (User.IsInRole("Admin"))
+                {
+                    <!-- Live Model Status Strip (Admin only) -->
+                    <div class="model-status-strip px-4 px-md-5 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                        @if (activeModel != null)
+                        {
+                            <div class="d-flex flex-wrap align-items-center gap-3 text-secondary">
+                                <span><strong class="text-dark">Mô hình:</strong> @activeModel.TenMoHinh (<code>@activeModel.PhienBan</code>)</span>
+                                <span><strong class="text-dark">Mẫu huấn luyện:</strong> @(activeModel.SoMauHuanLuyen?.ToString("N0") ?? "—") mẫu</span>
+                                @if (activeEval != null)
+                                {
+                                    <span><strong class="text-dark">R² kiểm tra:</strong> @activeEval.R2?.ToString("0.000")</span>
+                                    <span><strong class="text-dark">MAE:</strong> @((activeEval.Mae ?? 0).ToString("N0")) đ</span>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <span class="text-muted">Chưa có mô hình ML đang kích hoạt. Hệ thống đang tham khảo tin bán tương đồng.</span>
+                        }
                         <a href="/Admin/MlOps" class="btn btn-sm btn-outline-primary rounded-pill fw-semibold">
                             <i class="bi bi-sliders me-1"></i>Quản lý MLOps
                         </a>
-                    }
-                </div>
+                    </div>
+                }
 
                 <!-- Subscription Quota Strip -->
                 <div class="px-4 px-md-5 py-2 bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2 small">
@@ -127,7 +130,7 @@
                             </span>
                             @if (!planStatus.CanViewFullAnalytics)
                             {
-                                <span class="text-muted">· Bản Free ẩn <code>DoTinCay</code>, <code>CanhBao</code> chi tiết &amp; lịch sử</span>
+                                <span class="text-muted">· Bản Free ẩn độ tin cậy, cảnh báo giá chi tiết &amp; lịch sử</span>
                             }
                         </div>
                         <a href="/GoiDichVu" class="btn btn-sm @(planStatus.IsPro ? "btn-outline-primary" : "btn-primary") rounded-pill fw-semibold">
@@ -339,7 +342,7 @@
                                 <h5 class="fw-bold text-dark mb-0">
                                     <i class="bi bi-graph-up-arrow text-danger me-2"></i>Dự báo xu hướng giá 6 tháng tới
                                 </h5>
-                                <span class="badge bg-light text-muted border">Ngoại suy xu hướng từ RidgeLogPrice-v1</span>
+                                <span class="badge bg-light text-muted border">Dự báo xu hướng theo dữ liệu khu vực</span>
                             </div>
                             <div style="position: relative; height: 300px; width: 100%;" class="mb-4">
                                 <canvas id="chartDuBao"></canvas>
@@ -407,7 +410,7 @@
                         <div class="mt-4 p-3 rounded-4 bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <div class="small text-secondary">
                                 <i class="bi bi-lock-fill text-warning me-1"></i>
-                                <strong>Lịch sử định giá, DoTinCay &amp; CanhBao chi tiết</strong> chỉ mở cho gói <strong>Pro (100.000đ/tháng)</strong>.
+                                <strong>Lịch sử định giá, độ tin cậy &amp; cảnh báo giá chi tiết</strong> chỉ mở cho gói <strong>Pro (100.000đ/tháng)</strong>.
                             </div>
                             <a href="/GoiDichVu" class="btn btn-sm btn-primary rounded-pill fw-semibold">Nâng cấp Pro</a>
                         </div>

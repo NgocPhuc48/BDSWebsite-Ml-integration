@@ -64,15 +64,15 @@
         }
         .navbar-brand-logo {
             font-weight: 800;
-            font-size: 1.35rem;
+            font-size: 1.22rem;
             color: #0f172a;
             letter-spacing: -0.5px;
         }
         .nav-link-custom {
             font-weight: 500;
-            font-size: 0.92rem;
+            font-size: 0.84rem;
             color: #475569;
-            padding: 7px 12px !important;
+            padding: 6px 8px !important;
             border-radius: 10px;
             transition: all 0.2s ease;
             white-space: nowrap;
@@ -91,7 +91,8 @@
             background: #fffbeb;
             border: 1px solid #fde68a;
             color: #92400e;
-            padding: 6px 12px;
+            padding: 4px 9px;
+            font-size: 0.8rem;
             border-radius: 999px;
             transition: all 0.2s ease;
         }
@@ -101,7 +102,7 @@
         }
         .btn-account-pill {
             white-space: nowrap;
-            height: 38px;
+            height: 35px;
             border-radius: 999px;
             border: 1px solid #e2e8f0;
             background: #ffffff;
@@ -115,9 +116,9 @@
             background: linear-gradient(135deg, #ff6b6b 0%, #ee5253 100%);
             color: white;
             font-weight: 600;
-            font-size: 0.9rem;
+            font-size: 0.84rem;
             border: none;
-            padding: 8px 16px;
+            padding: 6px 12px;
             border-radius: 10px;
             box-shadow: 0 4px 12px rgba(238, 82, 83, 0.25);
             transition: all 0.2s ease;
@@ -155,9 +156,9 @@
     }
     <header class="sticky-top" style="z-index: 1020;">
         <nav class="navbar navbar-expand-lg navbar-nhatot py-2">
-            <div class="container-xl">
+            <div class="container-fluid px-2 px-xxl-4" style="max-width: 1400px;">
                 <!-- Logo -->
-                <a class="navbar-brand d-flex align-items-center gap-2 me-2" href="/">
+                <a class="navbar-brand d-flex align-items-center gap-2 me-1" href="/">
                     <span class="brand-icon"><i class="bi bi-houses-fill"></i></span>
                     <span class="navbar-brand-logo">NhaTot<span class="text-danger">.vn</span></span>
                 </a>
@@ -168,7 +169,7 @@
 
                 <div class="collapse navbar-collapse" id="navbarMain">
                     <!-- Left Nav Menu -->
-                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 ms-lg-2 gap-lg-1 align-items-lg-center">
+                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 ms-lg-1 align-items-lg-center">
                         <li class="nav-item">
                             <a class="nav-link nav-link-custom @(isHome && string.IsNullOrEmpty(reqTx) ? "active" : "")" href="/"><i class="bi bi-house me-1"></i>Trang chủ</a>
                         </li>
@@ -196,7 +197,7 @@
                     </ul>
 
                     <!-- Right User Control -->
-                    <div class="d-flex align-items-center gap-2 flex-nowrap">
+                    <div class="d-flex align-items-center gap-1 gap-xxl-2 flex-nowrap">
 
                         @if (User.Identity != null && User.Identity.IsAuthenticated)
                         {
@@ -204,15 +205,15 @@
                             
                             <!-- 1. Hiển thị Ví điểm của tài khoản -->
                             <a href="/NguoiDung/QuanLyVi" class="text-decoration-none d-none d-md-inline-flex align-items-center wallet-pill shadow-sm" title="Số dư ví tài khoản">
-                                <i class="bi bi-wallet2 text-warning me-2"></i>
+                                <i class="bi bi-wallet2 text-warning me-1"></i>
                                 <span class="small fw-bold">@string.Format("{0:N0} điểm", layoutSoDuVi)</span>
                             </a>
 
                             <!-- 2. Menu thả xuống cho User đã đăng nhập -->
                             <div class="dropdown">
-                                <button class="btn btn-account-pill px-2 px-xl-3 d-inline-flex align-items-center gap-2 shadow-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                <button class="btn btn-account-pill px-2 d-inline-flex align-items-center gap-1 shadow-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                                     <i class="bi bi-person-circle fs-5 text-primary"></i>
-                                    <span class="d-none d-xl-inline small fw-semibold text-dark text-truncate" style="max-width: 110px;">@User.Identity.Name</span>
+                                    <span class="d-none d-xl-inline small fw-semibold text-dark text-truncate" style="max-width: 84px;">@User.Identity.Name</span>
                                     <i class="bi bi-chevron-down small text-muted"></i>
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end border-0 shadow-lg mt-2">
@@ -319,7 +320,8 @@
         </div>
     </footer>
 
-    <!-- Bootstrap & Leaflet JS -->
+    <!-- jQuery, Bootstrap & Leaflet JS -->
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     

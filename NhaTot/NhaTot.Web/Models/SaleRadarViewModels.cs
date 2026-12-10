@@ -17,10 +17,28 @@ public sealed class SaleRadarIndexViewModel
     public bool OnlyWithPhone { get; set; }
     public string? SearchQuery { get; set; }
     public string OfferSourceFilter { get; set; } = "ALL";
+    public bool ShowNoise { get; set; }
+    public bool OnlyBargain { get; set; }
+    public string SellerRoleFilter { get; set; } = "ALL";
+    public bool HideDuplicates { get; set; } = true;
 
     public int TotalBuyerDemandsCount { get; set; }
     public int TotalSellerOffersCount { get; set; }
     public int TotalMatchedDealsCount { get; set; }
+    public int HiddenBuyerNoiseCount { get; set; }
+    public int HiddenOfferNoiseCount { get; set; }
+    public int TotalHiddenNoiseCount => HiddenBuyerNoiseCount + HiddenOfferNoiseCount;
+
+    public int BargainOffersCount { get; set; }
+    public int OwnerOffersCount { get; set; }
+    public int DuplicateOffersCount { get; set; }
+    public int HotLeadsCount { get; set; }
+    public int UpcomingViewingsCount { get; set; }
+    public int OverdueFollowUpsCount { get; set; }
+    public decimal TotalEstimatedCommissionVnd { get; set; }
+
+    public List<SalerBuyerDemandDto> HotLeads { get; set; } = new();
+    public List<SalerBuyerDemandDto> FollowUpReminders { get; set; } = new();
 
     public List<SalerDealPairDto> DealPairs { get; set; } = new();
     public List<SalerBuyerDemandDto> BuyerDemands { get; set; } = new();

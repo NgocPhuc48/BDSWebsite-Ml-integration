@@ -1,6 +1,10 @@
 @model IEnumerable<NhaTot.Domain.Entities.YeuThich>
+@using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Tin đã lưu";
+    var defaultHouseImg = "https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=700&q=80";
+    var defaultLandImg = "https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=700&q=80";
+    var defaultAptImg = "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=700&q=80";
 }
 
 <div class="container py-4">
@@ -25,19 +29,44 @@
         <div class="row g-4">
             @foreach (var item in Model)
             {
+                var tin = item.MaTinNavigation;
+                var loaiName = (tin?.MaBdsNavigation?.MaLoaiBdsNavigation?.TenLoaiBds ?? "").ToLowerInvariant();
+                var fallbackImg = loaiName.Contains("đất") ? defaultLandImg
+                    : (loaiName.Contains("căn hộ") || loaiName.Contains("chung cư")) ? defaultAptImg
+                    : defaultHouseImg;
+                var rawAnh = (tin?.DanhSachAnhDatDai ?? "").Trim();
+                var thumbUrl = fallbackImg;
+                if (!string.IsNullOrWhiteSpace(rawAnh))
+                {
+                    var firstImg = rawAnh.Trim('[', ']', '"', '\'').Split(new[] { "\",\"", "','", ",", ";", "|", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                    if (!string.IsNullOrWhiteSpace(firstImg))
+                    {
+                        thumbUrl = firstImg.Trim('"', '\'', ' ');
+                    }
+                }
+                var areaVal = tin?.MaBdsNavigation?.DienTichDat ?? tin?.MaBdsNavigation?.DienTichSuDung;
                 <div class="col-md-6 col-lg-4">
                     <div class="card h-100 border-0 shadow-sm rounded-4 overflow-hidden">
+                        <a href="/TinDang/ChiTiet/@item.MaTin" class="d-block bg-light" style="aspect-ratio: 16 / 10; overflow: hidden;">
+                            <img src="@thumbUrl" alt="@(tin?.TieuDe ?? "Bất động sản")" class="w-100 h-100" style="object-fit: cover;" onerror="this.onerror=null; this.src='@fallbackImg';" />
+                        </a>
                         <div class="card-body d-flex flex-column">
-                            <h6 class="card-title fw-bold">
+                            <h6 class="card-title fw-bold mb-2">
                                 <a href="/TinDang/ChiTiet/@item.MaTin" class="text-decoration-none text-dark">
-                                    @(item.MaTinNavigation?.TieuDe ?? "Bất động sản")
+                                    @(tin?.TieuDe ?? "Bất động sản")
                                 </a>
                             </h6>
-                            <div class="text-danger fw-bold fs-5 mb-2">
-                                @((item.MaTinNavigation?.GiaRaoVnd ?? 0).ToString("N0")) đ
+                            <div class="d-flex justify-content-between align-items-baseline mb-2">
+                                <div class="text-danger fw-bold fs-5">
+                                    @(tin?.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(tin.GiaRaoVnd.Value) : "Thỏa thuận")
+                                </div>
+                                @if (areaVal is > 0)
+                                {
+                                    <span class="badge bg-light text-dark border">@areaVal.Value.ToString("0.##") m²</span>
+                                }
                             </div>
-                            <div class="text-muted small mb-3">
-                                <i class="bi bi-geo-alt me-1"></i>@(item.MaTinNavigation?.MaBdsNavigation?.DiaChiMoTa ?? "")
+                            <div class="text-muted small mb-3 text-truncate">
+                                <i class="bi bi-geo-alt me-1 text-primary"></i>@(tin?.MaBdsNavigation?.MaPhuongXaNavigation?.TenPhuongXa ?? tin?.MaBdsNavigation?.DiaChiMoTa ?? "Nghệ An")
                             </div>
                             <div class="mt-auto pt-2 border-top d-flex justify-content-between align-items-center">
                                 <span class="text-muted small">Đã lưu: @(item.NgayLuu?.ToString("dd/MM/yyyy") ?? "--")</span>

@@ -14,13 +14,17 @@ public sealed record ExtensionCapturedCommentDto(
     string? CommenterName,
     string? CommenterUid,
     string? CommenterProfileUrl,
-    string? CommentText);
+    string? CommentText,
+    string? CommentedAtText = null,
+    DateTime? CommentedAtUtc = null);
 
 public sealed record ExtensionCapturedPostDto(
     string? PostUrl,
     string? PostTitle,
     string? AuthorName,
-    IReadOnlyList<ExtensionCapturedCommentDto>? Comments);
+    IReadOnlyList<ExtensionCapturedCommentDto>? Comments,
+    string? PostedAtText = null,
+    DateTime? PostedAtUtc = null);
 
 public sealed record ExtensionIngestRequest(
     string? ChannelUrl,

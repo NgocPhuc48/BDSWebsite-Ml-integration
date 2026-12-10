@@ -54,7 +54,8 @@
 
                             <div class="col-md-4">
                                 <label asp-for="GiaRaoVnd" class="form-label fw-bold">Giá rao (VNĐ) <span class="text-danger">*</span></label>
-                                <input asp-for="GiaRaoVnd" type="number" class="form-control" placeholder="Ví dụ: 2500000000" />
+                                <input asp-for="GiaRaoVnd" id="inpGiaRaoVnd" type="number" class="form-control" placeholder="Ví dụ: 2500000000" />
+                                <div id="giaRaoReadable" class="form-text text-primary fw-semibold"></div>
                                 <span asp-validation-for="GiaRaoVnd" class="text-danger"></span>
                             </div>
 
@@ -191,10 +192,10 @@
                             </div>
                         </div>
 
-                        <!-- 3. CHI TIẾT RIÊNG CHO ĐẤT (ChiTietDat) -->
+                        <!-- 3. CHI TIẾT RIÊNG CHO ĐẤT -->
                         <div id="sectionChiTietDat" class="mb-4">
                             <h5 class="fw-bold text-success mb-3">
-                                <i class="bi bi-bounding-box-circles me-1"></i> 3. Chi tiết đặc tính Đất nền / Đất thổ cư (ChiTietDat)
+                                <i class="bi bi-bounding-box-circles me-1"></i> 3. Chi tiết đặc tính Đất nền / Đất thổ cư
                             </h5>
                             <div class="row g-3 p-3 bg-light rounded-3 border">
                                 <div class="col-md-4">
@@ -224,10 +225,10 @@
                             </div>
                         </div>
 
-                        <!-- 4. CHI TIẾT RIÊNG CHO NHÀ Ở (ChiTietNha) -->
+                        <!-- 4. CHI TIẾT RIÊNG CHO NHÀ Ở -->
                         <div id="sectionChiTietNha" class="mb-4">
                             <h5 class="fw-bold text-primary mb-3">
-                                <i class="bi bi-house-door me-1"></i> 4. Chi tiết đặc tính Nhà ở / Căn hộ (ChiTietNha)
+                                <i class="bi bi-house-door me-1"></i> 4. Chi tiết đặc tính Nhà ở / Căn hộ
                             </h5>
                             <div class="row g-3 p-3 bg-light rounded-3 border">
                                 <div class="col-md-4">
@@ -301,21 +302,48 @@
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
     <script>
-        // 1. Tự động ẩn/hiện nhóm ChiTietDat hoặc ChiTietNha theo Loại BĐS
+        // 1. Tự động ẩn/hiện nhóm thông số Đất hoặc Nhà theo Loại BĐS + đọc giá bằng chữ
+        const inpGiaRao = document.getElementById('inpGiaRaoVnd');
+        const giaRaoReadable = document.getElementById('giaRaoReadable');
+        function updateReadablePrice() {
+            if (!inpGiaRao || !giaRaoReadable) return;
+            const v = parseFloat(inpGiaRao.value);
+            if (isNaN(v) || v <= 0) {
+                giaRaoReadable.textContent = '';
+                return;
+            }
+            if (v >= 1_000_000_000) {
+                giaRaoReadable.textContent = '≈ ' + (v / 1_000_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' tỷ VNĐ';
+            } else if (v >= 1_000_000) {
+                giaRaoReadable.textContent = '≈ ' + (v / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' triệu VNĐ';
+            } else {
+                giaRaoReadable.textContent = '≈ ' + Math.round(v).toLocaleString('vi-VN') + ' VNĐ';
+            }
+        }
+        if (inpGiaRao) {
+            inpGiaRao.addEventListener('input', updateReadablePrice);
+            updateReadablePrice();
+        }
+
         const ddlLoaiBds = document.getElementById('ddlLoaiBds');
         const secChiTietDat = document.getElementById('sectionChiTietDat');
         const secChiTietNha = document.getElementById('sectionChiTietNha');
 
         function updateFormSections() {
+            if (!ddlLoaiBds || !ddlLoaiBds.value) {
+                secChiTietDat.classList.add('d-none');
+                secChiTietNha.classList.add('d-none');
+                return;
+            }
             const selectedText = ddlLoaiBds.options[ddlLoaiBds.selectedIndex]?.text?.toLowerCase() || '';
             const isDat = selectedText.includes('đất') || selectedText.includes('dat');
 
             if (isDat) {
-                // Nếu là Đất: Hiện mục ChiTietDat, Ẩn hoàn toàn mục ChiTietNha
+                // Nếu là Đất: Hiện mục thông số Đất, Ẩn hoàn toàn mục Nhà ở
                 secChiTietDat.classList.remove('d-none');
                 secChiTietNha.classList.add('d-none');
             } else {
-                // Nếu là Nhà ở / Căn hộ / v.v.: Hiện mục ChiTietNha, và vẫn giữ mục ChiTietDat (vì nhà phố vẫn có đất, mặt tiền, đường vào)
+                // Nếu là Nhà ở / Căn hộ / v.v.: Hiện mục Nhà ở và Đất
                 secChiTietDat.classList.remove('d-none');
                 secChiTietNha.classList.remove('d-none');
             }

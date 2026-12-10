@@ -1044,6 +1044,8 @@ public partial class NhaTotDbContext : DbContext
             entity.Property(e => e.DedupeHash).HasMaxLength(64).IsUnicode(false).IsRequired();
             entity.Property(e => e.Status).HasMaxLength(20).IsUnicode(false).IsRequired();
             entity.Property(e => e.Notes).HasMaxLength(500);
+            entity.Property(e => e.CommissionPercent).HasColumnType("decimal(5, 2)");
+            entity.Property(e => e.EstimatedDealValueVnd).HasColumnType("decimal(18, 2)");
             entity.HasIndex(e => new { e.OwnerUserId, e.DedupeHash }).IsUnique().HasDatabaseName("UX_SocialCommentLead_Owner_DedupeHash");
             entity.HasIndex(e => new { e.OwnerUserId, e.CreatedAtUtc }).HasDatabaseName("IX_SocialCommentLead_Owner_Created");
             entity.HasOne(d => d.ChannelNavigation).WithMany()

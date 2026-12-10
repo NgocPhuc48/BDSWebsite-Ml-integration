@@ -46,8 +46,11 @@ public sealed class MultiSourcePlaywrightCrawler(
     public static string BuildNhaTotSearchUrl(string txSlug, string provinceSlug, string? keyword, int pageNo = 1)
     {
         var queryParts = new List<string> { "sp=0" };
-        if (!string.IsNullOrWhiteSpace(keyword))
-            queryParts.Add($"q={Uri.EscapeDataString(keyword.Trim())}");
+        var kwNorm = RealEstateTextExtractor.Normalize(keyword ?? "");
+        var isGenericKeyword = string.IsNullOrWhiteSpace(kwNorm)
+            || kwNorm is "nha dat" or "bat dong san" or "mua ban nha dat" or "mua ban bat dong san" or "cho thue nha dat" or "cho thue bat dong san";
+        if (!isGenericKeyword)
+            queryParts.Add($"q={Uri.EscapeDataString(keyword!.Trim())}");
         if (pageNo > 1)
             queryParts.Add($"page={pageNo}");
         return $"https://www.nhatot.com/{txSlug}-{provinceSlug}?{string.Join("&", queryParts)}";
@@ -348,6 +351,7 @@ public sealed class MultiSourcePlaywrightCrawler(
             var batchContentHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var batchCanonicalHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var batchExtIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ingestBaseUtc = DateTime.UtcNow;
 
             foreach (var item in candidates.OrderByDescending(c => c.PostedAtUtc ?? DateTime.MinValue).Take(Math.Max(effectiveMax * 3, 250)))
             {
@@ -433,7 +437,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                     DienTich = item.AreaHint,
                     HashNoiDung = contentHash,
                     NgayDangNguon = item.PostedAtUtc,
-                    NgayThuThap = DateTime.UtcNow,
+                    NgayThuThap = ingestBaseUtc.AddMilliseconds(-inserted),
                     CrawlRunId = run.Id,
                     TrangThaiXuLy = "NEW"
                 };
@@ -692,6 +696,8 @@ public sealed class MultiSourcePlaywrightCrawler(
                     return out;
                 }");
 
+                var fallbackBaseUtc = DateTime.UtcNow;
+                var domIdx = 0;
                 foreach (var row in domRows.EnumerateArray())
                 {
                     var href = ReadJsonString(row, "href");
@@ -712,7 +718,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                         AreaHint: null,
                         PhoneHint: null,
                         RawJson: row.GetRawText(),
-                        PostedAtUtc: DateTime.UtcNow));
+                        PostedAtUtc: fallbackBaseUtc.AddMilliseconds(-domIdx++)));
                     addedOnPage++;
                 }
             }
@@ -741,6 +747,8 @@ public sealed class MultiSourcePlaywrightCrawler(
         await AttachResourceBlockerAsync(page);
 
         var maxPages = Math.Clamp(request.MaxPages, 1, 10);
+        var bdsFallbackBaseUtc = DateTime.UtcNow;
+        var bdsDomIdx = 0;
         for (var pageNo = 1; pageNo <= maxPages; pageNo++)
         {
             if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
@@ -826,7 +834,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                     AreaHint: null,
                     PhoneHint: null,
                     RawJson: row.GetRawText(),
-                    PostedAtUtc: ParseVietnamesePublishedDateUtc(publishedText) ?? DateTime.UtcNow));
+                    PostedAtUtc: ParseVietnamesePublishedDateUtc(publishedText) ?? bdsFallbackBaseUtc.AddMilliseconds(-bdsDomIdx++)));
 
                 addedOnPage++;
                 if (items.Count >= request.MaxItemsPerSource) break;
@@ -936,6 +944,8 @@ public sealed class MultiSourcePlaywrightCrawler(
                 return out;
             }");
 
+            var tiktokFallbackBaseUtc = DateTime.UtcNow;
+            var tiktokDomIdx = 0;
             foreach (var row in domLinks.EnumerateArray())
             {
                 var href = ReadJsonString(row, "href");
@@ -958,7 +968,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                     AreaHint: null,
                     PhoneHint: null,
                     RawJson: row.GetRawText(),
-                    PostedAtUtc: DateTime.UtcNow));
+                    PostedAtUtc: tiktokFallbackBaseUtc.AddMilliseconds(-tiktokDomIdx++)));
             }
         }
 
@@ -1038,6 +1048,17 @@ public sealed class MultiSourcePlaywrightCrawler(
 
             var groupUrls = customUrls.Count > 0 ? customUrls : await GetFacebookGroupUrlsAsync(ct);
             var broadKeyword = BuildBroadKeyword(request);
+            static string EnsureBuyerQuery(string kw, string tx)
+            {
+                var norm = RealEstateTextExtractor.Normalize(kw);
+                if (norm.Contains("can mua", StringComparison.Ordinal) || norm.Contains("tim mua", StringComparison.Ordinal)
+                    || norm.Contains("muon mua", StringComparison.Ordinal) || norm.Contains("can thue", StringComparison.Ordinal)
+                    || norm.Contains("tim thue", StringComparison.Ordinal) || norm.Contains("muon thue", StringComparison.Ordinal))
+                    return kw.Trim();
+                var prefix = string.Equals(tx, "CHO_THUE", StringComparison.OrdinalIgnoreCase) ? "cần thuê" : "cần mua";
+                return $"{prefix} {kw.Trim()}".Trim();
+            }
+
             if (groupUrls.Count > 0)
             {
                 foreach (var gUrl in groupUrls.Take(8))
@@ -1047,8 +1068,11 @@ public sealed class MultiSourcePlaywrightCrawler(
                         : gUrl.TrimEnd('/');
                     if (cleanBase.Contains("/groups/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(request.Keyword))
                     {
+                        var groupKw = request.DemandOnly
+                            ? EnsureBuyerQuery(request.Keyword, request.TransactionType)
+                            : request.Keyword.Trim();
                         targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
-                            $"{cleanBase}/search/?q={Uri.EscapeDataString(request.Keyword)}"));
+                            $"{cleanBase}/search/?q={Uri.EscapeDataString(groupKw)}"));
                     }
                     else
                     {
@@ -1058,12 +1082,26 @@ public sealed class MultiSourcePlaywrightCrawler(
             }
             else
             {
+                var primaryKw = request.DemandOnly
+                    ? EnsureBuyerQuery(request.Keyword, request.TransactionType)
+                    : request.Keyword.Trim();
                 targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
-                    $"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(request.Keyword)}"));
-                if (!string.Equals(broadKeyword, request.Keyword, StringComparison.OrdinalIgnoreCase))
+                    $"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(primaryKw)}"));
+                if (!string.Equals(broadKeyword, primaryKw, StringComparison.OrdinalIgnoreCase))
                 {
                     targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
                         $"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(broadKeyword)}"));
+                }
+                if (request.DemandOnly)
+                {
+                    var altPrefix = string.Equals(request.TransactionType, "CHO_THUE", StringComparison.OrdinalIgnoreCase) ? "tìm thuê" : "tìm mua";
+                    var altKw = $"{altPrefix} đất {StripProvincePrefix(request.Province) ?? "Nghệ An"}";
+                    if (!string.Equals(altKw, primaryKw, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(altKw, broadKeyword, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetUrls.Add(FacebookCommentScannerService.EnsureNewestFacebookUrl(
+                            $"https://www.facebook.com/search/posts?q={Uri.EscapeDataString(altKw)}"));
+                    }
                 }
             }
 
@@ -1073,11 +1111,13 @@ public sealed class MultiSourcePlaywrightCrawler(
             for (var urlIdx = 0; urlIdx < targetUrls.Count; urlIdx++)
             {
                 var targetUrl = targetUrls[urlIdx];
-                if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
+                var effectiveGathered = request.DemandOnly ? items.Count(IsLikelyBuyerDemandCandidate) : items.Count;
+                if (ct.IsCancellationRequested || effectiveGathered >= request.MaxItemsPerSource)
                     break;
-                if (groupUrls.Count == 0 && urlIdx > 0 && items.Count >= Math.Min(request.MaxItemsPerSource, 10))
+                if (groupUrls.Count == 0 && urlIdx > 0 && effectiveGathered >= Math.Min(request.MaxItemsPerSource, 10))
                     break;
 
+                var startCount = items.Count;
                 await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45_000 });
                 await page.WaitForTimeoutAsync(Random.Shared.Next(2000, 3200));
 
@@ -1087,11 +1127,19 @@ public sealed class MultiSourcePlaywrightCrawler(
                 if (blockReason != null)
                     return (blockReason.Value.Status, blockReason.Value.Message, items);
 
-                await TryEnableFacebookRecentPostsToggleAsync(page, ct);
-                await TrySelectNewestFacebookGroupSortAsync(page, ct);
+                var toggled = await TryEnableFacebookRecentPostsToggleAsync(page, ct);
+                var sorted = await TrySelectNewestFacebookGroupSortAsync(page, ct);
+                if (toggled || sorted)
+                {
+                    for (var k = items.Count - 1; k >= startCount; k--)
+                    {
+                        seenUrls.Remove(items[k].Url);
+                        items.RemoveAt(k);
+                    }
+                }
 
                 var staleScrolls = 0;
-                for (var i = 0; i < maxScrolls && items.Count < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
+                for (var i = 0; i < maxScrolls && (request.DemandOnly ? items.Count(IsLikelyBuyerDemandCandidate) : items.Count) < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
                 {
                     var beforeCount = items.Count;
                     await page.EvaluateAsync("window.scrollBy(0, 1200)");
@@ -1124,6 +1172,9 @@ public sealed class MultiSourcePlaywrightCrawler(
                             const cleanHref = a.href.split('?__cft__')[0].split('&__cft__')[0];
                             if (seen.has(cleanHref)) continue;
                             seen.add(cleanHref);
+                            const tsAnchor = art.querySelector('a[href*=""/posts/""], a[href*=""/permalink/""], a[href*=""story_fbid""], a[href*=""pfbid""]') || a;
+                            const abbrEl = art.querySelector('abbr');
+                            const timeText = (tsAnchor?.innerText || tsAnchor?.getAttribute('aria-label') || abbrEl?.innerText || abbrEl?.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
                             const msg = art.querySelector('div[data-ad-preview=""message""]');
                             let text = (msg?.innerText || '').trim();
                             if (text.length < 15) {
@@ -1134,16 +1185,19 @@ public sealed class MultiSourcePlaywrightCrawler(
                             }
                             if (text.length < 15) text = (art.innerText || '').trim();
                             if (text.length < 20) continue;
-                            out.push({ href: cleanHref, text: text.slice(0, 4000) });
+                            out.push({ href: cleanHref, text: text.slice(0, 4000), timeText });
                             if (out.length >= limit) break;
                         }
                         return out;
                     }", domLimit);
 
+                    var fbFallbackBaseUtc = DateTime.UtcNow;
+                    var fbDomIdx = 0;
                     foreach (var row in domRows.EnumerateArray())
                     {
                         var href = ReadJsonString(row, "href");
                         var text = ReadJsonString(row, "text");
+                        var timeText = ReadJsonString(row, "timeText");
                         if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
                         var canonical = CrawlImportService.CanonicalUrl(href);
                         if (!seenUrls.Add(canonical)) continue;
@@ -1161,7 +1215,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                             AreaHint: null,
                             PhoneHint: ExtractFirstPhone(text),
                             RawJson: row.GetRawText(),
-                            PostedAtUtc: DateTime.UtcNow));
+                            PostedAtUtc: FacebookCommentScannerService.ParseSocialTimestampUtc(timeText, fbFallbackBaseUtc) ?? fbFallbackBaseUtc.AddMilliseconds(-fbDomIdx++)));
                     }
                 }
             }
@@ -1243,11 +1297,11 @@ public sealed class MultiSourcePlaywrightCrawler(
         catch { }
     }
 
-    private static async Task TryEnableFacebookRecentPostsToggleAsync(IPage page, CancellationToken ct)
+    private static async Task<bool> TryEnableFacebookRecentPostsToggleAsync(IPage page, CancellationToken ct)
     {
         if (ct.IsCancellationRequested)
         {
-            return;
+            return false;
         }
 
         try
@@ -1271,19 +1325,21 @@ public sealed class MultiSourcePlaywrightCrawler(
             if (clicked)
             {
                 await page.WaitForTimeoutAsync(2500);
+                return true;
             }
         }
         catch
         {
             // Bỏ qua nếu trang hiện tại không có bộ lọc Recent posts
         }
+        return false;
     }
 
-    private static async Task TrySelectNewestFacebookGroupSortAsync(IPage page, CancellationToken ct)
+    private static async Task<bool> TrySelectNewestFacebookGroupSortAsync(IPage page, CancellationToken ct)
     {
         if (ct.IsCancellationRequested || !page.Url.Contains("/groups/", StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            return false;
         }
 
         try
@@ -1301,16 +1357,16 @@ public sealed class MultiSourcePlaywrightCrawler(
                 return false;
             }");
 
-            if (!opened) return;
+            if (!opened) return false;
             await page.WaitForTimeoutAsync(900);
 
             var picked = await page.EvaluateAsync<bool>(@"() => {
                 const newestPattern = /(bài viết mới|mới nhất|new posts|most recent)/i;
                 const options = Array.from(document.querySelectorAll('div[role=""menuitem""], div[role=""menuitemradio""], span'));
                 for (const opt of options) {
-                    const txt = (opt.innerText || '').trim();
-                    if (txt.length > 40) continue;
-                    if (newestPattern.test(txt)) {
+                    const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+                    if (!firstLine || firstLine.length > 40) continue;
+                    if (newestPattern.test(firstLine)) {
                         opt.click();
                         return true;
                     }
@@ -1321,12 +1377,14 @@ public sealed class MultiSourcePlaywrightCrawler(
             if (picked)
             {
                 await page.WaitForTimeoutAsync(1800);
+                return true;
             }
         }
         catch
         {
             // Bỏ qua nếu trang nhóm không hiển thị menu sắp xếp
         }
+        return false;
     }
 
     private async Task LoadOptionalFacebookCookiesAsync(IBrowserContext context)
@@ -1663,43 +1721,7 @@ public sealed class MultiSourcePlaywrightCrawler(
     }
 
     private static DateTime? ParseVietnamesePublishedDateUtc(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return null;
-
-        var raw = text.Trim();
-        var exactMatch = Regex.Match(raw, @"\b(\d{1,2})/(\d{1,2})/(\d{4})\b");
-        if (exactMatch.Success && DateTime.TryParseExact(
-            $"{int.Parse(exactMatch.Groups[1].Value):D2}/{int.Parse(exactMatch.Groups[2].Value):D2}/{exactMatch.Groups[3].Value}",
-            "dd/MM/yyyy",
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.None,
-            out var parsedDate))
-        {
-            return DateTime.SpecifyKind(parsedDate, DateTimeKind.Utc);
-        }
-
-        var norm = RealEstateTextExtractor.Normalize(raw);
-        var todayUtc = DateTime.UtcNow.Date;
-        if (norm.Contains("hom nay", StringComparison.Ordinal))
-            return todayUtc;
-        if (norm.Contains("hom qua", StringComparison.Ordinal))
-            return todayUtc.AddDays(-1);
-
-        var daysMatch = Regex.Match(norm, @"(\d+)\s*ngay\s*truoc");
-        if (daysMatch.Success && int.TryParse(daysMatch.Groups[1].Value, out var days))
-            return todayUtc.AddDays(-days);
-
-        var weeksMatch = Regex.Match(norm, @"(\d+)\s*tuan\s*truoc");
-        if (weeksMatch.Success && int.TryParse(weeksMatch.Groups[1].Value, out var weeks))
-            return todayUtc.AddDays(-7 * weeks);
-
-        var monthsMatch = Regex.Match(norm, @"(\d+)\s*thang\s*truoc");
-        if (monthsMatch.Success && int.TryParse(monthsMatch.Groups[1].Value, out var months))
-            return todayUtc.AddMonths(-months);
-
-        return null;
-    }
+        => FacebookCommentScannerService.ParseSocialTimestampUtc(text, DateTime.UtcNow);
 
     private static string? ExtractWardHintFromLocation(string? locationText)
     {
@@ -1974,6 +1996,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                         ? $"https://www.tiktok.com/@tiktok/video/{id}"
                         : $"https://www.tiktok.com/@{authorUnique}/video/{id}";
 
+                    var createTime = ReadJsonLong(node, "createTime");
                     items.Add(new CrawledItemCandidate(
                         ExternalId: id,
                         Url: videoUrl,
@@ -1988,7 +2011,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                         AreaHint: null,
                         PhoneHint: null,
                         RawJson: node.GetRawText(),
-                        PostedAtUtc: DateTime.UtcNow));
+                        PostedAtUtc: ParseUnixTimestampUtc(createTime) ?? DateTime.UtcNow));
                 }
             }
 
@@ -2037,6 +2060,14 @@ public sealed class MultiSourcePlaywrightCrawler(
                 var canonical = CrawlImportService.CanonicalUrl(url);
                 if (!string.IsNullOrWhiteSpace(canonical) && seenUrls.Add(canonical))
                 {
+                    var creationTs = ReadJsonLong(node, "creation_time") ?? ReadJsonLong(node, "publish_time");
+                    if (!creationTs.HasValue
+                        && node.TryGetProperty("comet_sections", out var csProp) && csProp.ValueKind == JsonValueKind.Object
+                        && csProp.TryGetProperty("context_layout", out var clProp) && clProp.ValueKind == JsonValueKind.Object
+                        && clProp.TryGetProperty("story", out var stProp) && stProp.ValueKind == JsonValueKind.Object)
+                    {
+                        creationTs = ReadJsonLong(stProp, "creation_time") ?? ReadJsonLong(stProp, "publish_time");
+                    }
                     items.Add(new CrawledItemCandidate(
                         ExternalId: postId ?? ExtractFacebookPostId(canonical),
                         Url: canonical,
@@ -2051,7 +2082,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                         AreaHint: null,
                         PhoneHint: ExtractFirstPhone(message),
                         RawJson: node.GetRawText(),
-                        PostedAtUtc: DateTime.UtcNow));
+                        PostedAtUtc: ParseUnixTimestampUtc(creationTs) ?? DateTime.UtcNow));
                 }
             }
 
@@ -2255,11 +2286,31 @@ public sealed class MultiSourcePlaywrightCrawler(
             "thu duc", "go vap", "binh thanh", "quan 10", "pho hien"
         ];
         string[] targetSignals = RealEstateTextExtractor.Normalize(targetProvince).Contains("ha tinh", StringComparison.Ordinal)
-            ? ["ha tinh", "hong linh", "ky anh", "thach ha", "can loc", "duc tho", "nghi xuan", "cam xuyen"]
-            : ["nghe an", "vinh", "cua lo", "hung nguyen", "dien chau", "nghi loc", "quynh luu", "nam dan", "do luong", "thai hoa", "hoang mai", "hung binh", "ben thuy", "truong thi", "le loi", "ha huy tap"];
+            ? [
+                "ha tinh", "hong linh", "ky anh", "thach ha", "can loc", "duc tho",
+                "nghi xuan", "xuan an", "cam xuyen", "loc ha", "huong son", "huong khe",
+                "vu quang", "thien cam"
+            ]
+            : [
+                "nghe an", "vinh", "cua lo", "hung nguyen", "dien chau", "nghi loc",
+                "quynh luu", "nam dan", "do luong", "thai hoa", "hoang mai", "hung binh",
+                "ben thuy", "truong thi", "le loi", "ha huy tap", "nghi kim", "nghi phu",
+                "nghi an", "nghi duc", "nghi lien", "nghi phong", "nghi thai", "quan bau",
+                "hung dung", "hung loc", "hung dong", "hung chinh", "hung phuc", "hung hoa",
+                "dong vinh", "cua nam", "quang trung", "le mao", "hong son", "doi cung",
+                "vinh tan", "trung do", "truong vinh", "thanh vinh", "vinh phu", "vinh loc",
+                "vinh hung", "vsip", "ecopark vinh", "tan ky", "anh son", "thanh chuong",
+                "yen thanh", "nghia dan", "quy hop", "con cuong", "nam cam", "ql46"
+            ];
+
+        var urlNorm = RealEstateTextExtractor.Normalize(item.Url);
+        string[] targetUrlHints = RealEstateTextExtractor.Normalize(targetProvince).Contains("ha tinh", StringComparison.Ordinal)
+            ? ["hatinh", "ha-tinh"]
+            : ["nghean", "nghe-an", "tpvinh", "vinhna", "vinh-nghe-an"];
 
         var hasOtherProvince = otherProvinceSignals.Any(p => combined.Contains(p, StringComparison.Ordinal));
-        var hasTargetProvince = targetSignals.Any(t => combined.Contains(t, StringComparison.Ordinal));
+        var hasTargetProvince = targetSignals.Any(t => combined.Contains(t, StringComparison.Ordinal))
+            || targetUrlHints.Any(u => urlNorm.Contains(u, StringComparison.Ordinal));
         if (hasOtherProvince && !hasTargetProvince)
             return false;
         if (string.IsNullOrWhiteSpace(item.ProvinceHint) && !hasTargetProvince)

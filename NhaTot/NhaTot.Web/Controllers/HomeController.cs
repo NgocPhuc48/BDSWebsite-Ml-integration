@@ -20,17 +20,13 @@ public class HomeController : Controller
         var viewModel = new HomeViewModel
         {
             Filter = filter,
-            DanhSachLoaiBds = await _context.LoaiBds.Where(l => l.TrangThai == true).ToListAsync(),
-            DanhSachTinhThanh = await _context.TinhThanhs.Where(t => t.TrangThai == true).ToListAsync()
+            DanhSachLoaiBds = await _context.LoaiBds.AsNoTracking().Where(l => l.TrangThai == true).ToListAsync(),
+            DanhSachTinhThanh = await _context.TinhThanhs.AsNoTracking().Where(t => t.TrangThai == true).ToListAsync()
         };
 
-        // Truy vấn gốc tin đã được duyệt
+        // Truy vấn gốc tin đã được duyệt (projection trực tiếp tránh Include thừa)
         var query = _context.TinDangs
-            .Include(t => t.MaBdsNavigation)
-                .ThenInclude(b => b!.MaLoaiBdsNavigation)
-            .Include(t => t.MaBdsNavigation)
-                .ThenInclude(b => b!.MaPhuongXaNavigation)
-                    .ThenInclude(p => p!.MaQuanHuyenNavigation)
+            .AsNoTracking()
             .Where(t => t.TrangThai == "APPROVED" && t.ClosedAtUtc == null)
             .AsQueryable();
 
@@ -71,6 +67,7 @@ public class HomeController : Controller
         // Lấy danh sách kết quả theo trang
         viewModel.TinMoiNhat = await query
             .OrderByDescending(t => t.NgayDang)
+            .ThenByDescending(t => t.MaTin)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(t => new TinDangItemDto
@@ -171,6 +168,7 @@ public class HomeController : Controller
 
         var tinList = await query
             .OrderByDescending(t => t.NgayDang)
+            .ThenByDescending(t => t.MaTin)
             .Take(100)
             .ToListAsync();
 

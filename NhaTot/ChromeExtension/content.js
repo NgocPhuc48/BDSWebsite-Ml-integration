@@ -32,8 +32,8 @@
         await sleep(700);
         const options = Array.from(document.querySelectorAll('div[role="menuitem"], div[role="menuitemradio"], span'));
         const newestOpt = options.find(opt => {
-          const txt = (opt.innerText || '').trim();
-          return txt.length > 0 && txt.length <= 40 && feedNewest.test(txt);
+          const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+          return firstLine.length > 0 && firstLine.length <= 40 && feedNewest.test(firstLine);
         });
         if (newestOpt) {
           newestOpt.click();
@@ -41,17 +41,22 @@
         }
       }
 
-      const commentTrigger = /^(phù hợp nhất|bình luận hàng đầu|most relevant|top comments)$/i;
-      const commentNewest = /(mới nhất|newest)/i;
-      const commentBtns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'));
-      const openCmtBtn = commentBtns.find(el => commentTrigger.test((el.innerText || '').trim().split('\n')[0].trim()));
-      if (openCmtBtn) {
+      const commentTrigger = /^(phù hợp nhất|bình luận hàng đầu|tất cả bình luận|most relevant|top comments|all comments)$/i;
+      const strictNewestCmt = /^(mới nhất|newest|gần đây nhất|most recent)$/i;
+      const fallbackAllCmt = /^(tất cả bình luận|all comments)$/i;
+      const commentBtns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'))
+        .filter(el => commentTrigger.test((el.innerText || '').trim().split('\n')[0].trim()))
+        .slice(0, 5);
+      for (const openCmtBtn of commentBtns) {
         openCmtBtn.click();
         await sleep(500);
         const cOptions = Array.from(document.querySelectorAll('div[role="menuitem"], div[role="menuitemradio"], span'));
         const newestCmtOpt = cOptions.find(opt => {
-          const txt = (opt.innerText || '').trim();
-          return txt.length > 0 && txt.length <= 40 && commentNewest.test(txt);
+          const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+          return firstLine.length > 0 && firstLine.length <= 40 && strictNewestCmt.test(firstLine);
+        }) || cOptions.find(opt => {
+          const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+          return firstLine.length > 0 && firstLine.length <= 40 && fallbackAllCmt.test(firstLine);
         });
         if (newestCmtOpt) {
           newestCmtOpt.click();
@@ -95,12 +100,16 @@
       const title = (msgEl?.innerText || art.innerText || '').trim().split('\n')[0].slice(0, 280);
       const authorEl = art.querySelector('h2 a, h3 a, h4 a, strong a');
       const authorName = (authorEl?.innerText || '').trim() || channelName;
+      const postAbbrEl = art.querySelector('abbr');
+      const postedAtText = (postLinkEl.innerText || postLinkEl.getAttribute('aria-label') || postAbbrEl?.innerText || postAbbrEl?.getAttribute('aria-label') || '')
+        .trim().split('\n')[0].trim();
 
       if (!postsMap.has(postUrl)) {
         postsMap.set(postUrl, {
           postUrl,
           postTitle: title,
           authorName,
+          postedAtText,
           comments: []
         });
       }
@@ -109,12 +118,17 @@
       const tsRegex = /^\d+\s*(?:s|m|h|d|w|y|giây|phút|giờ|ngày|tuần|năm|sec|min|hr|day|wk|yr)s?$/i;
       const subArticles = Array.from(art.querySelectorAll('div[role="article"]'));
       for (const cArt of subArticles) {
-        const cCandidates = Array.from(cArt.querySelectorAll('a[href*="facebook.com/"]'))
-          .map(a => ({ a, txt: (a.innerText || '').trim(), href: a.href || '' }))
-          .filter(x => x.txt && !tsRegex.test(x.txt) && !noiseBtnRegex.test(x.txt));
+        const rawLinks = Array.from(cArt.querySelectorAll('a[href*="facebook.com/"]'))
+          .map(a => ({ a, txt: (a.innerText || '').trim(), aria: (a.getAttribute('aria-label') || '').trim(), href: a.href || '' }));
+        const cCandidates = rawLinks.filter(x => x.txt && !tsRegex.test(x.txt) && !noiseBtnRegex.test(x.txt));
         const cLink = (cCandidates.find(x => !x.href.includes('comment_id=')) || cCandidates[0])?.a;
         const commenterName = (cLink?.innerText || '').trim();
         const commenterProfileUrl = cleanHref(cLink?.href || '');
+        const cmtTimeLink = rawLinks.find(x => x.href.includes('comment_id=') && (tsRegex.test(x.txt) || x.txt.length > 0))
+          || rawLinks.find(x => tsRegex.test(x.txt));
+        const cmtAbbrEl = cArt.querySelector('abbr');
+        const commentedAtText = (cmtTimeLink?.txt || cmtTimeLink?.aria || cmtAbbrEl?.innerText || cmtAbbrEl?.getAttribute('aria-label') || '')
+          .trim().split('\n')[0].trim();
         const parts = Array.from(cArt.querySelectorAll('div[dir="auto"], span[dir="auto"]'))
           .map(x => (x.innerText || '').trim())
           .filter(t => t && t !== commenterName && !noiseBtnRegex.test(t));
@@ -125,7 +139,8 @@
             commenterName: commenterName.slice(0, 180),
             commenterUid: extractUid(commenterProfileUrl),
             commenterProfileUrl,
-            commentText: commentText.slice(0, 1500)
+            commentText: commentText.slice(0, 1500),
+            commentedAtText
           });
         }
       }

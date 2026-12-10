@@ -262,7 +262,7 @@ public sealed class FacebookCommentScannerService(
             return new SaleRadarScanResult(false, "NOT_FOUND", 0, 0, 0, 0, 0, "Không tìm thấy kênh theo dõi.");
         }
 
-        var isAdmin = channel.OwnerUserNavigation?.VaiTro == 0;
+        var isAdmin = channel.OwnerUserNavigation?.VaiTro == 4;
         var quota = await subscription.CheckRadarQuotaAsync(channel.OwnerUserId);
         if (!isAdmin && !quota.Allowed)
         {
@@ -276,7 +276,7 @@ public sealed class FacebookCommentScannerService(
         var maxPosts = Math.Clamp(channel.MaxPostsPerScan, 3, 20);
         var headless = configuration.GetValue<bool?>("MultiSourceCrawler:Headless") ?? true;
 
-        var discoveredPosts = new List<(string PostUrl, string PostTitle, string? AuthorName, List<ExtensionCapturedCommentDto> Comments)>();
+        var discoveredPosts = new List<(string PostUrl, string PostTitle, string? AuthorName, DateTime? PostedAtUtc, List<ExtensionCapturedCommentDto> Comments)>();
         var scanStatus = "COMPLETED";
         string? stopMsg = null;
 
@@ -339,6 +339,32 @@ public sealed class FacebookCommentScannerService(
                     });
 
                     var targetUrl = EnsureNewestFacebookUrl(channel.ChannelUrl);
+                    var isDirectPermalink = targetUrl.Contains("/posts/", StringComparison.OrdinalIgnoreCase)
+                        || targetUrl.Contains("/permalink/", StringComparison.OrdinalIgnoreCase)
+                        || targetUrl.Contains("story_fbid", StringComparison.OrdinalIgnoreCase)
+                        || targetUrl.Contains("pfbid", StringComparison.OrdinalIgnoreCase);
+
+                    var rawTargets = new List<(string Url, string Title, DateTime? PostedAtUtc, int DomIdx)>();
+                    var seenCanon = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var feedSyncLock = new object();
+                    EventHandler<IResponse>? onFeedGraphQl = null;
+
+                    if (!isDirectPermalink)
+                    {
+                        onFeedGraphQl = async (_, resp) =>
+                        {
+                            try
+                            {
+                                if (!resp.Url.Contains("/api/graphql", StringComparison.OrdinalIgnoreCase) || resp.Status != 200)
+                                    return;
+                                var payload = await resp.TextAsync();
+                                ExtractFacebookPostTargetsFromJson(payload, rawTargets, seenCanon, feedSyncLock);
+                            }
+                            catch { }
+                        };
+                        page.Response += onFeedGraphQl;
+                    }
+
                     await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45_000 });
                     await page.WaitForTimeoutAsync(Random.Shared.Next(2000, 3200));
 
@@ -346,48 +372,126 @@ public sealed class FacebookCommentScannerService(
                     if (page.Url.Contains("/login", StringComparison.OrdinalIgnoreCase)
                         || page.Url.Contains("/checkpoint", StringComparison.OrdinalIgnoreCase))
                     {
+                        if (onFeedGraphQl != null) page.Response -= onFeedGraphQl;
                         scanStatus = "CHECKPOINT";
                         stopMsg = "Facebook yêu cầu xác minh/đăng nhập lại. Nên chuyển sang dùng Chrome Extension trên trình duyệt thật.";
                     }
                     else
                     {
-                        await TrySelectNewestGroupSortAsync(page, ct);
-
-                        for (var s = 0; s < 3 && !ct.IsCancellationRequested; s++)
+                        List<(string Url, string Title, DateTime? PostedAtUtc)> postTargets;
+                        if (isDirectPermalink)
                         {
-                            await page.EvaluateAsync("window.scrollBy(0, 1200)");
-                            await page.WaitForTimeoutAsync(Random.Shared.Next(1300, 2200));
+                            postTargets = [(targetUrl, channel.ChannelName, null)];
                         }
-
-                        var postLinksJson = await page.EvaluateAsync<JsonElement>(@"(limit) => {
-                            const out = [];
-                            const seen = new Set();
-                            const arts = Array.from(document.querySelectorAll('div[role=""article""]'));
-                            for (const art of arts) {
-                                const a = art.querySelector('a[href*=""/posts/""], a[href*=""/permalink/""], a[href*=""story_fbid""], a[href*=""pfbid""], a[href*=""/videos/""]');
-                                if (!a || !a.href) continue;
-                                const href = a.href.split('?__cft__')[0].split('&__cft__')[0];
-                                if (seen.has(href)) continue;
-                                seen.add(href);
-                                const msg = (art.querySelector('div[data-ad-preview=""message""]')?.innerText || art.innerText || '').trim();
-                                out.push({ url: href, title: msg.split('\n')[0].slice(0, 300) });
-                                if (out.length >= limit) break;
-                            }
-                            return out;
-                        }", maxPosts);
-
-                        var postTargets = new List<(string Url, string Title)>();
-                        foreach (var el in postLinksJson.EnumerateArray())
+                        else
                         {
-                            var u = el.TryGetProperty("url", out var uProp) ? uProp.GetString() : null;
-                            var t = el.TryGetProperty("title", out var tProp) ? tProp.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(u))
+                            try
                             {
-                                postTargets.Add((u, t ?? "Bài viết Facebook"));
+                                await page.WaitForSelectorAsync("div[role=\"article\"]", new PageWaitForSelectorOptions { Timeout = 6000 });
+                            }
+                            catch { }
+
+                            var groupResorted = await TrySelectNewestGroupSortAsync(page, ct);
+                            if (groupResorted)
+                            {
+                                lock (feedSyncLock)
+                                {
+                                    rawTargets.Clear();
+                                    seenCanon.Clear();
+                                }
+                            }
+
+                            for (var s = 0; s < 4 && !ct.IsCancellationRequested; s++)
+                            {
+                                await page.EvaluateAsync("window.scrollBy(0, 1200)");
+                                await page.WaitForTimeoutAsync(Random.Shared.Next(1300, 2200));
+                            }
+
+                            try
+                            {
+                                var ssrBlocks = await page.EvaluateAsync<string[]>(@"() =>
+                                    Array.from(document.querySelectorAll('script[type=""application/json""]'))
+                                        .map(s => s.textContent || '')
+                                        .filter(t => t.includes('permalink_url') || t.includes('comet_sections'))");
+                                if (ssrBlocks != null)
+                                {
+                                    foreach (var block in ssrBlocks)
+                                    {
+                                        ExtractFacebookPostTargetsFromJson(block, rawTargets, seenCanon, feedSyncLock);
+                                    }
+                                }
+                            }
+                            catch { }
+
+                            var postLinksJson = await page.EvaluateAsync<JsonElement>(@"(limit) => {
+                                const out = [];
+                                const seen = new Set();
+                                const arts = Array.from(document.querySelectorAll('div[role=""article""]'));
+                                for (const art of arts) {
+                                    const a = art.querySelector('a[href*=""/posts/""], a[href*=""/permalink/""], a[href*=""story_fbid""], a[href*=""pfbid""], a[href*=""multi_permalinks""], a[href*=""/videos/""]');
+                                    if (!a || !a.href) continue;
+                                    const href = a.href.split('?__cft__')[0].split('&__cft__')[0];
+                                    if (seen.has(href)) continue;
+                                    seen.add(href);
+                                    const abbrEl = art.querySelector('abbr');
+                                    const timeText = (a.innerText || a.getAttribute('aria-label') || abbrEl?.innerText || abbrEl?.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+                                    const msg = (art.querySelector('div[data-ad-preview=""message""]')?.innerText || art.innerText || '').trim();
+                                    out.push({ url: href, title: msg.split('\n')[0].slice(0, 300), timeText });
+                                    if (out.length >= limit) break;
+                                }
+                                return out;
+                            }", maxPosts * 2);
+
+                            if (onFeedGraphQl != null) page.Response -= onFeedGraphQl;
+
+                            var scanRefUtc = DateTime.UtcNow;
+                            foreach (var el in postLinksJson.EnumerateArray())
+                            {
+                                var u = el.TryGetProperty("url", out var uProp) ? uProp.GetString() : null;
+                                var t = el.TryGetProperty("title", out var tProp) ? tProp.GetString() : null;
+                                var tt = el.TryGetProperty("timeText", out var ttProp) ? ttProp.GetString() : null;
+                                if (string.IsNullOrWhiteSpace(u)) continue;
+                                var canon = CrawlImportService.CanonicalUrl(u);
+                                if (string.IsNullOrWhiteSpace(canon)) continue;
+                                lock (feedSyncLock)
+                                {
+                                    if (!seenCanon.Add(canon)) continue;
+                                    rawTargets.Add((canon, string.IsNullOrWhiteSpace(t) ? "Bài viết Facebook" : t, ParseSocialTimestampUtc(tt, scanRefUtc), rawTargets.Count));
+                                }
+                            }
+
+                            lock (feedSyncLock)
+                            {
+                                postTargets = rawTargets
+                                    .OrderBy(x => x.PostedAtUtc.HasValue ? 0 : 1)
+                                    .ThenByDescending(x => x.PostedAtUtc ?? DateTime.MinValue)
+                                    .ThenBy(x => x.DomIdx)
+                                    .Take(maxPosts)
+                                    .Select(x => (x.Url, x.Title, x.PostedAtUtc))
+                                    .ToList();
                             }
                         }
 
-                        foreach (var (postUrl, postTitle) in postTargets)
+                        if (postTargets.Count == 0)
+                        {
+                            var bodyCue = await page.EvaluateAsync<string>(@"() => (document.body?.innerText || '').slice(0, 2500)");
+                            var normCue = NormalizeAscii(bodyCue);
+                            if (normCue.Contains("nhom rieng tu", StringComparison.Ordinal)
+                                || normCue.Contains("private group", StringComparison.Ordinal)
+                                || normCue.Contains("tham gia nhom", StringComparison.Ordinal)
+                                || normCue.Contains("join group", StringComparison.Ordinal))
+                            {
+                                stopMsg = "Nhóm Facebook là nhóm riêng tư / chưa tham gia nên tài khoản quét chưa đọc được bài viết. Nên dùng Chrome Extension trên tab Chrome đã tham gia nhóm.";
+                            }
+                            else if (normCue.Contains("noi dung nay hien khong hien thi", StringComparison.Ordinal)
+                                || normCue.Contains("content isn't available", StringComparison.Ordinal)
+                                || normCue.Contains("dang nhap", StringComparison.Ordinal))
+                            {
+                                stopMsg = "Facebook hạn chế xem nội dung bằng phiên tự động (yêu cầu tham gia/đăng nhập lại). Khuyên dùng Chrome Extension trên trình duyệt thật.";
+                            }
+                        }
+
+                        foreach (var (postUrl, postTitle, postTimeUtc) in postTargets)
                         {
                             if (ct.IsCancellationRequested) break;
                             await page.GotoAsync(postUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
@@ -413,12 +517,16 @@ public sealed class FacebookCommentScannerService(
                                 const actionRegex = /^(Follow|Theo dõi|Like|Thích|Reply|Trả lời|Phản hồi|Share|Chia sẻ|Comment|Bình luận)$/i;
                                 const items = Array.from(document.querySelectorAll('div[role=""article""]'));
                                 for (const item of items) {
-                                    const candidateLinks = Array.from(item.querySelectorAll('a[href*=""facebook.com/""]'))
-                                        .map(a => ({ a, txt: (a.innerText || '').trim(), href: a.href || '' }))
-                                        .filter(x => x.txt && !tsRegex.test(x.txt) && !actionRegex.test(x.txt));
+                                    const rawLinks = Array.from(item.querySelectorAll('a[href*=""facebook.com/""]'))
+                                        .map(a => ({ a, txt: (a.innerText || '').trim(), aria: (a.getAttribute('aria-label') || '').trim(), href: a.href || '' }));
+                                    const candidateLinks = rawLinks.filter(x => x.txt && !tsRegex.test(x.txt) && !actionRegex.test(x.txt));
                                     const picked = candidateLinks.find(x => !x.href.includes('comment_id=')) || candidateLinks[0];
                                     const name = picked?.txt || '';
                                     const profileUrl = picked?.href ? picked.href.split('?__cft__')[0].split('&__cft__')[0] : '';
+                                    const cmtTimeLink = rawLinks.find(x => x.href.includes('comment_id=') && (tsRegex.test(x.txt) || x.txt.length > 0))
+                                        || rawLinks.find(x => tsRegex.test(x.txt));
+                                    const abbrEl = item.querySelector('abbr');
+                                    const timeText = (cmtTimeLink?.txt || cmtTimeLink?.aria || abbrEl?.innerText || abbrEl?.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
                                     const texts = Array.from(item.querySelectorAll('div[dir=""auto""], span[dir=""auto""]'))
                                         .map(x => (x.innerText || '').trim())
                                         .filter(t => t && t !== name && !/^(Thích|Trả lời|Phản hồi|Like|Reply|Share)$/i.test(t));
@@ -427,23 +535,31 @@ public sealed class FacebookCommentScannerService(
                                     const key = name + '|' + body.slice(0, 60);
                                     if (seen.has(key)) continue;
                                     seen.add(key);
-                                    out.push({ name: name.slice(0, 180), profileUrl, text: body.slice(0, 1500) });
+                                    out.push({ name: name.slice(0, 180), profileUrl, text: body.slice(0, 1500), timeText });
                                 }
                                 return out;
                             }");
 
                             var list = new List<ExtensionCapturedCommentDto>();
+                            var cmtRefUtc = DateTime.UtcNow;
                             foreach (var cEl in commentsJson.EnumerateArray())
                             {
                                 var cName = cEl.TryGetProperty("name", out var np) ? np.GetString() : null;
                                 var cProf = cEl.TryGetProperty("profileUrl", out var pp) ? pp.GetString() : null;
                                 var cText = cEl.TryGetProperty("text", out var tp) ? tp.GetString() : null;
+                                var cTimeText = cEl.TryGetProperty("timeText", out var ttp) ? ttp.GetString() : null;
                                 if (!string.IsNullOrWhiteSpace(cName) && !string.IsNullOrWhiteSpace(cText))
                                 {
-                                    list.Add(new ExtensionCapturedCommentDto(cName, ExtractUidFromUrl(cProf), cProf, cText));
+                                    list.Add(new ExtensionCapturedCommentDto(
+                                        cName,
+                                        ExtractUidFromUrl(cProf),
+                                        cProf,
+                                        cText,
+                                        cTimeText,
+                                        ParseSocialTimestampUtc(cTimeText, cmtRefUtc)));
                                 }
                             }
-                            discoveredPosts.Add((postUrl, postTitle, channel.ChannelName, list));
+                            discoveredPosts.Add((postUrl, postTitle, channel.ChannelName, postTimeUtc, list));
                         }
                     }
                 }
@@ -513,7 +629,7 @@ public sealed class FacebookCommentScannerService(
         CancellationToken ct = default)
     {
         var owner = await db.NguoiDungs.AsNoTracking().FirstOrDefaultAsync(u => u.MaNguoiDung == userId, ct);
-        var isAdmin = owner?.VaiTro == 0;
+        var isAdmin = owner?.VaiTro == 4;
         var quota = await subscription.CheckRadarQuotaAsync(userId);
         if (!isAdmin && !quota.Allowed)
         {
@@ -538,12 +654,14 @@ public sealed class FacebookCommentScannerService(
                 .FirstOrDefaultAsync(ct);
         }
 
+        var ingestRefUtc = DateTime.UtcNow;
         var postsInput = (request.Posts ?? Array.Empty<ExtensionCapturedPostDto>())
             .Where(p => !string.IsNullOrWhiteSpace(p.PostUrl))
             .Select(p => (
                 PostUrl: p.PostUrl!.Trim(),
                 PostTitle: string.IsNullOrWhiteSpace(p.PostTitle) ? "Bài viết Facebook" : p.PostTitle.Trim(),
                 AuthorName: p.AuthorName,
+                PostedAtUtc: p.PostedAtUtc ?? ParseSocialTimestampUtc(p.PostedAtText, ingestRefUtc),
                 Comments: (p.Comments ?? Array.Empty<ExtensionCapturedCommentDto>()).ToList()))
             .ToList();
 
@@ -652,11 +770,63 @@ public sealed class FacebookCommentScannerService(
         return row.UserId;
     }
 
+    /// <summary>Sắp xếp các bài và bình luận mới nhất trước và gán CreatedAtUtc giảm dần đơn điệu theo thứ tự lô.</summary>
+    public static List<(string PostUrl, string PostTitle, string? AuthorName, ExtensionCapturedCommentDto Comment, DateTime AssignedCreatedAtUtc)>
+        OrderCommentsForBatch(
+            IEnumerable<(string PostUrl, string PostTitle, string? AuthorName, DateTime? PostedAtUtc, List<ExtensionCapturedCommentDto> Comments)> posts,
+            DateTime? batchBaseUtc = null)
+    {
+        var baseUtc = batchBaseUtc.HasValue
+            ? (batchBaseUtc.Value.Kind == DateTimeKind.Utc ? batchBaseUtc.Value : DateTime.SpecifyKind(batchBaseUtc.Value, DateTimeKind.Utc))
+            : DateTime.UtcNow;
+        var orderedPosts = posts
+            .Select((post, idx) => (post, idx))
+            .OrderBy(x => x.post.PostedAtUtc.HasValue ? 0 : 1)
+            .ThenByDescending(x => x.post.PostedAtUtc ?? DateTime.MinValue)
+            .ThenBy(x => x.idx)
+            .Select(x => x.post)
+            .ToList();
+
+        var results = new List<(string PostUrl, string PostTitle, string? AuthorName, ExtensionCapturedCommentDto Comment, DateTime AssignedCreatedAtUtc)>();
+        var orderIndex = 0;
+
+        foreach (var post in orderedPosts)
+        {
+            var orderedComments = (post.Comments ?? [])
+                .Select((c, idx) =>
+                {
+                    var resolvedTs = c.CommentedAtUtc ?? ParseSocialTimestampUtc(c.CommentedAtText, baseUtc);
+                    return (Comment: c, Index: idx, ResolvedTs: resolvedTs, SortKey: resolvedTs ?? baseUtc.AddMilliseconds(-idx));
+                })
+                .OrderByDescending(x => x.SortKey)
+                .ThenBy(x => x.Index)
+                .ToList();
+
+            foreach (var entry in orderedComments)
+            {
+                DateTime assigned;
+                if (entry.ResolvedTs.HasValue)
+                {
+                    var clamped = entry.ResolvedTs.Value <= baseUtc ? entry.ResolvedTs.Value : baseUtc;
+                    assigned = DateTime.SpecifyKind(clamped.AddMilliseconds(-orderIndex), DateTimeKind.Utc);
+                }
+                else
+                {
+                    assigned = DateTime.SpecifyKind(baseUtc.AddMilliseconds(-orderIndex), DateTimeKind.Utc);
+                }
+                orderIndex++;
+                results.Add((post.PostUrl, post.PostTitle, post.AuthorName, entry.Comment, assigned));
+            }
+        }
+
+        return results;
+    }
+
     private async Task<(int Discovered, int Inserted, int Duplicate, int FilteredOut, List<SocialCommentLead> NewLeads)> PersistCapturedCommentsAsync(
         long ownerUserId,
         long? channelId,
         string captureMethod,
-        List<(string PostUrl, string PostTitle, string? AuthorName, List<ExtensionCapturedCommentDto> Comments)> posts,
+        List<(string PostUrl, string PostTitle, string? AuthorName, DateTime? PostedAtUtc, List<ExtensionCapturedCommentDto> Comments)> posts,
         int remainingLeadQuota,
         CancellationToken ct)
     {
@@ -666,74 +836,70 @@ public sealed class FacebookCommentScannerService(
         var filteredOut = 0;
         var newLeads = new List<SocialCommentLead>();
         var batchHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var batchBaseUtc = DateTime.UtcNow;
 
-        foreach (var post in posts)
+        foreach (var entry in OrderCommentsForBatch(posts, batchBaseUtc))
         {
-            var canonicalPostUrl = CrawlImportService.CanonicalUrl(post.PostUrl);
+            var canonicalPostUrl = CrawlImportService.CanonicalUrl(entry.PostUrl);
             if (string.IsNullOrWhiteSpace(canonicalPostUrl)) continue;
 
-            foreach (var c in post.Comments)
+            var c = entry.Comment;
+            if (string.IsNullOrWhiteSpace(c.CommenterName) || string.IsNullOrWhiteSpace(c.CommentText))
+                continue;
+
+            discovered++;
+            var (isLead, score, reasons, phone) = EvaluateCommentIntent(c.CommenterName, c.CommentText, entry.AuthorName);
+            if (!isLead)
             {
-                if (string.IsNullOrWhiteSpace(c.CommenterName) || string.IsNullOrWhiteSpace(c.CommentText))
-                    continue;
+                filteredOut++;
+                continue;
+            }
 
-                discovered++;
-                var (isLead, score, reasons, phone) = EvaluateCommentIntent(c.CommenterName, c.CommentText, post.AuthorName);
-                if (!isLead)
-                {
-                    filteredOut++;
-                    continue;
-                }
+            var uid = !string.IsNullOrWhiteSpace(c.CommenterUid) ? c.CommenterUid.Trim() : ExtractUidFromUrl(c.CommenterProfileUrl);
+            var hash = ComputeCommentDedupeHash(ownerUserId, canonicalPostUrl, uid, c.CommenterName);
+            if (!batchHashes.Add(hash))
+            {
+                duplicate++;
+                continue;
+            }
 
-                var uid = !string.IsNullOrWhiteSpace(c.CommenterUid) ? c.CommenterUid.Trim() : ExtractUidFromUrl(c.CommenterProfileUrl);
-                var hash = ComputeCommentDedupeHash(ownerUserId, canonicalPostUrl, uid, c.CommenterName);
-                if (!batchHashes.Add(hash))
-                {
-                    duplicate++;
-                    continue;
-                }
-
-                var exists = await db.SocialCommentLeads
-                    .AsNoTracking()
-                    .AnyAsync(x => x.OwnerUserId == ownerUserId && x.DedupeHash == hash, ct);
-                if (exists)
-                {
-                    duplicate++;
-                    continue;
-                }
-
-                if (inserted >= remainingLeadQuota)
-                {
-                    break;
-                }
-
-                var lead = new SocialCommentLead
-                {
-                    ChannelId = channelId,
-                    OwnerUserId = ownerUserId,
-                    SourcePlatform = "FACEBOOK",
-                    CaptureMethod = captureMethod,
-                    PostUrl = Truncate(canonicalPostUrl, 1000)!,
-                    PostTitle = Truncate(post.PostTitle, 500),
-                    CommenterName = Truncate(c.CommenterName.Trim(), 200)!,
-                    CommenterUid = Truncate(uid, 120),
-                    CommenterProfileUrl = Truncate(c.CommenterProfileUrl?.Trim(), 1000),
-                    CommentText = Truncate(c.CommentText.Trim(), 2000)!,
-                    PhoneNumber = Truncate(phone, 30),
-                    IntentScore = (decimal)score,
-                    IntentReasons = Truncate(reasons, 300),
-                    DedupeHash = hash,
-                    Status = "NEW",
-                    CreatedAtUtc = DateTime.UtcNow
-                };
-
-                db.SocialCommentLeads.Add(lead);
-                newLeads.Add(lead);
-                inserted++;
+            var exists = await db.SocialCommentLeads
+                .AsNoTracking()
+                .AnyAsync(x => x.OwnerUserId == ownerUserId && x.DedupeHash == hash, ct);
+            if (exists)
+            {
+                duplicate++;
+                continue;
             }
 
             if (inserted >= remainingLeadQuota)
+            {
                 break;
+            }
+
+            var lead = new SocialCommentLead
+            {
+                ChannelId = channelId,
+                OwnerUserId = ownerUserId,
+                SourcePlatform = "FACEBOOK",
+                CaptureMethod = captureMethod,
+                PostUrl = Truncate(canonicalPostUrl, 1000)!,
+                PostTitle = Truncate(entry.PostTitle, 500),
+                CommenterName = Truncate(c.CommenterName.Trim(), 200)!,
+                CommenterUid = Truncate(uid, 120),
+                CommenterProfileUrl = Truncate(c.CommenterProfileUrl?.Trim(), 1000),
+                CommentText = Truncate(c.CommentText.Trim(), 2000)!,
+                PhoneNumber = Truncate(phone, 30),
+                IntentScore = (decimal)score,
+                IntentReasons = Truncate(reasons, 300),
+                DedupeHash = hash,
+                Status = "NEW",
+                CreatedAtUtc = entry.AssignedCreatedAtUtc
+            };
+
+            db.SocialCommentLeads.Add(lead);
+            newLeads.Add(lead);
+            inserted++;
         }
 
         if (newLeads.Count > 0)
@@ -783,10 +949,13 @@ public sealed class FacebookCommentScannerService(
             }
             sb.Append($"<p style=\"margin-top:14px;\"><a href=\"{encode.Encode(baseUrl + "/SaleRadar")}\" style=\"display:inline-block;padding:10px 18px;background:#0d6efd;color:#fff;text-decoration:none;border-radius:6px;\">Mở bảng Săn khách đối thủ</a></p>");
 
+            var hasHotLead = newLeads.Any(l => !string.IsNullOrWhiteSpace(l.PhoneNumber) || l.IntentScore >= 85m);
+            var hotPrefix = hasHotLead ? "🔥 [KHÁCH NÓNG CÓ SĐT] " : "";
+
             var payload = new EmailMessagePayload(
                 ToEmail: owner.Email.Trim(),
                 ToName: owner.HoTen,
-                Subject: $"[Nhà Tốt Săn Khách] Có {newLeads.Count} khách bình luận quan tâm mới từ {channelName}",
+                Subject: $"{hotPrefix}[Nhà Tốt Săn Khách] Có {newLeads.Count} khách bình luận quan tâm mới từ {channelName}",
                 BodyHtml: sb.ToString(),
                 MessageId: $"<nt-radar-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}@nhatot.local>");
 
@@ -894,9 +1063,119 @@ public sealed class FacebookCommentScannerService(
     private static string Sha256Hex(string input) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
 
-    private static async Task TrySelectNewestGroupSortAsync(IPage page, CancellationToken ct)
+    /// <summary>Phân tích mốc thời gian đăng bài/bình luận MXH (tương đối hoặc tuyệt đối) về UTC, giới hạn không vượt quá thời điểm tham chiếu.</summary>
+    public static DateTime? ParseSocialTimestampUtc(string? text, DateTime? referenceUtc = null)
     {
-        if (ct.IsCancellationRequested) return;
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        var refUtc = referenceUtc.HasValue
+            ? (referenceUtc.Value.Kind == DateTimeKind.Utc ? referenceUtc.Value : DateTime.SpecifyKind(referenceUtc.Value, DateTimeKind.Utc))
+            : DateTime.UtcNow;
+
+        DateTime ClampToRef(DateTime utc)
+        {
+            var asUtc = utc.Kind == DateTimeKind.Utc ? utc : DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+            return asUtc > refUtc ? refUtc : asUtc;
+        }
+
+        var raw = text.Trim();
+        if (Regex.IsMatch(raw, @"^\d{4}-\d{2}-\d{2}")
+            && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var isoDto))
+        {
+            return ClampToRef(isoDto.UtcDateTime);
+        }
+
+        var dmyMatch = Regex.Match(raw, @"\b(\d{1,2})/(\d{1,2})/(\d{4})(?:\s*(?:luc|lúc|at|,)?\s*(\d{1,2}):(\d{2}))?\b", RegexOptions.IgnoreCase);
+        if (dmyMatch.Success
+            && int.TryParse(dmyMatch.Groups[1].Value, out var d)
+            && int.TryParse(dmyMatch.Groups[2].Value, out var m)
+            && int.TryParse(dmyMatch.Groups[3].Value, out var y))
+        {
+            var hh = dmyMatch.Groups[4].Success && int.TryParse(dmyMatch.Groups[4].Value, out var hVal) ? Math.Clamp(hVal, 0, 23) : 0;
+            var mm = dmyMatch.Groups[5].Success && int.TryParse(dmyMatch.Groups[5].Value, out var minVal) ? Math.Clamp(minVal, 0, 59) : 0;
+            try
+            {
+                var localVn = new DateTime(y, m, d, hh, mm, 0, DateTimeKind.Unspecified);
+                return ClampToRef(DateTime.SpecifyKind(localVn.AddHours(-7), DateTimeKind.Utc));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        var norm = NormalizeAscii(raw);
+
+        var viMonthMatch = Regex.Match(norm, @"\b(\d{1,2})\s+thang\s+(\d{1,2})(?:\s*(?:nam\s*)?(\d{4}))?(?:\s*(?:luc|at|,)?\s*(\d{1,2}):(\d{2}))?\b");
+        if (viMonthMatch.Success
+            && int.TryParse(viMonthMatch.Groups[1].Value, out var vd)
+            && int.TryParse(viMonthMatch.Groups[2].Value, out var vm))
+        {
+            var refVn = refUtc.AddHours(7);
+            var vy = viMonthMatch.Groups[3].Success && int.TryParse(viMonthMatch.Groups[3].Value, out var yVal) ? yVal : refVn.Year;
+            var hh = viMonthMatch.Groups[4].Success && int.TryParse(viMonthMatch.Groups[4].Value, out var hVal) ? Math.Clamp(hVal, 0, 23) : 0;
+            var mm = viMonthMatch.Groups[5].Success && int.TryParse(viMonthMatch.Groups[5].Value, out var mVal) ? Math.Clamp(mVal, 0, 59) : 0;
+            try
+            {
+                var candidateUtc = DateTime.SpecifyKind(new DateTime(vy, vm, vd, hh, mm, 0, DateTimeKind.Unspecified).AddHours(-7), DateTimeKind.Utc);
+                if (!viMonthMatch.Groups[3].Success && candidateUtc > refUtc.AddDays(1))
+                    candidateUtc = DateTime.SpecifyKind(new DateTime(vy - 1, vm, vd, hh, mm, 0, DateTimeKind.Unspecified).AddHours(-7), DateTimeKind.Utc);
+                return ClampToRef(candidateUtc);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        if (norm is "vua xong" or "just now" or "now"
+            || norm.Contains("vua xong", StringComparison.Ordinal)
+            || norm.Contains("just now", StringComparison.Ordinal))
+        {
+            return refUtc;
+        }
+
+        var secMatch = Regex.Match(norm, @"\b(\d+)\s*(?:giay|sec|secs|second|seconds|s)\b");
+        if (secMatch.Success && int.TryParse(secMatch.Groups[1].Value, out var secs))
+            return ClampToRef(refUtc.AddSeconds(-secs));
+
+        var minMatch = Regex.Match(norm, @"\b(\d+)\s*(?:phut|min|mins|minute|minutes|m)\b");
+        if (minMatch.Success && int.TryParse(minMatch.Groups[1].Value, out var mins))
+            return ClampToRef(refUtc.AddMinutes(-mins));
+
+        var hrMatch = Regex.Match(norm, @"\b(\d+)\s*(?:gio|hr|hrs|hour|hours|h)\b");
+        if (hrMatch.Success && int.TryParse(hrMatch.Groups[1].Value, out var hrs))
+            return ClampToRef(refUtc.AddHours(-hrs));
+
+        if (norm.Contains("hom nay", StringComparison.Ordinal) || norm.Contains("today", StringComparison.Ordinal))
+            return ClampToRef(refUtc.AddMinutes(-15));
+
+        if (norm.Contains("hom qua", StringComparison.Ordinal) || norm.Contains("yesterday", StringComparison.Ordinal))
+            return ClampToRef(refUtc.AddDays(-1));
+
+        var dayMatch = Regex.Match(norm, @"\b(\d+)\s*(?:ngay|day|days|d)\b");
+        if (dayMatch.Success && int.TryParse(dayMatch.Groups[1].Value, out var days))
+            return ClampToRef(refUtc.AddDays(-days));
+
+        var weekMatch = Regex.Match(norm, @"\b(\d+)\s*(?:tuan|wk|wks|week|weeks|w)\b");
+        if (weekMatch.Success && int.TryParse(weekMatch.Groups[1].Value, out var weeks))
+            return ClampToRef(refUtc.AddDays(-7 * weeks));
+
+        var monthMatch = Regex.Match(norm, @"\b(\d+)\s*(?:thang|mo|mos|month|months)\b");
+        if (monthMatch.Success && int.TryParse(monthMatch.Groups[1].Value, out var months))
+            return ClampToRef(refUtc.AddMonths(-months));
+
+        var yearMatch = Regex.Match(norm, @"\b(\d+)\s*(?:nam|yr|yrs|year|years|y)\b");
+        if (yearMatch.Success && int.TryParse(yearMatch.Groups[1].Value, out var years))
+            return ClampToRef(refUtc.AddYears(-years));
+
+        return null;
+    }
+
+    private static async Task<bool> TrySelectNewestGroupSortAsync(IPage page, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return false;
         try
         {
             var opened = await page.EvaluateAsync<bool>(@"() => {
@@ -912,16 +1191,16 @@ public sealed class FacebookCommentScannerService(
                 return false;
             }");
 
-            if (!opened) return;
+            if (!opened) return false;
             await page.WaitForTimeoutAsync(900);
 
             var picked = await page.EvaluateAsync<bool>(@"() => {
                 const newestPattern = /(bài viết mới|mới nhất|new posts|most recent)/i;
                 const options = Array.from(document.querySelectorAll('div[role=""menuitem""], div[role=""menuitemradio""], span'));
                 for (const opt of options) {
-                    const txt = (opt.innerText || '').trim();
-                    if (txt.length > 40) continue;
-                    if (newestPattern.test(txt)) {
+                    const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+                    if (!firstLine || firstLine.length > 40) continue;
+                    if (newestPattern.test(firstLine)) {
                         opt.click();
                         return true;
                     }
@@ -932,11 +1211,125 @@ public sealed class FacebookCommentScannerService(
             if (picked)
             {
                 await page.WaitForTimeoutAsync(1800);
+                return true;
             }
         }
         catch
         {
             // Bỏ qua nếu Facebook không hiển thị bộ chọn sắp xếp nhóm
+        }
+        return false;
+    }
+
+    private static void ExtractFacebookPostTargetsFromJson(
+        string payload,
+        List<(string Url, string Title, DateTime? PostedAtUtc, int DomIdx)> targets,
+        HashSet<string> seenCanon,
+        object syncLock)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return;
+        foreach (var line in payload.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                CollectFacebookPostTargets(doc.RootElement, targets, seenCanon, syncLock);
+            }
+            catch { }
+        }
+    }
+
+    private static void CollectFacebookPostTargets(
+        JsonElement node,
+        List<(string Url, string Title, DateTime? PostedAtUtc, int DomIdx)> targets,
+        HashSet<string> seenCanon,
+        object syncLock)
+    {
+        static string? ReadStr(JsonElement obj, string prop)
+            => obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+        static long? ReadLong(JsonElement obj, string prop)
+        {
+            if (!obj.TryGetProperty(prop, out var el)) return null;
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var val)) return val;
+            if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)) return parsed;
+            return null;
+        }
+
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            var rawUrl = ReadStr(node, "permalink_url")
+                ?? ReadStr(node, "wwwURL")
+                ?? ReadStr(node, "url");
+
+            if (!string.IsNullOrWhiteSpace(rawUrl)
+                && rawUrl.Contains("facebook.com", StringComparison.OrdinalIgnoreCase)
+                && !rawUrl.Contains("comment_id=", StringComparison.OrdinalIgnoreCase)
+                && (rawUrl.Contains("/posts/", StringComparison.OrdinalIgnoreCase)
+                    || rawUrl.Contains("/permalink/", StringComparison.OrdinalIgnoreCase)
+                    || rawUrl.Contains("story_fbid", StringComparison.OrdinalIgnoreCase)
+                    || rawUrl.Contains("pfbid", StringComparison.OrdinalIgnoreCase)
+                    || rawUrl.Contains("/videos/", StringComparison.OrdinalIgnoreCase)))
+            {
+                var message = node.TryGetProperty("message", out var msgObj) && msgObj.ValueKind == JsonValueKind.Object
+                    ? ReadStr(msgObj, "text")
+                    : null;
+                if (string.IsNullOrWhiteSpace(message)
+                    && node.TryGetProperty("message_with_entities", out var mweObj)
+                    && mweObj.ValueKind == JsonValueKind.Object)
+                {
+                    message = ReadStr(mweObj, "text");
+                }
+
+                var ts = ReadLong(node, "creation_time") ?? ReadLong(node, "publish_time");
+                if (!ts.HasValue
+                    && node.TryGetProperty("comet_sections", out var cs) && cs.ValueKind == JsonValueKind.Object
+                    && cs.TryGetProperty("context_layout", out var cl) && cl.ValueKind == JsonValueKind.Object
+                    && cl.TryGetProperty("story", out var st) && st.ValueKind == JsonValueKind.Object)
+                {
+                    ts = ReadLong(st, "creation_time") ?? ReadLong(st, "publish_time");
+                }
+
+                var canon = CrawlImportService.CanonicalUrl(rawUrl);
+                if (!string.IsNullOrWhiteSpace(canon))
+                {
+                    DateTime? postedAtUtc = null;
+                    if (ts is > 1_000_000_000L)
+                    {
+                        try
+                        {
+                            postedAtUtc = ts.Value > 10_000_000_000L
+                                ? DateTimeOffset.FromUnixTimeMilliseconds(ts.Value).UtcDateTime
+                                : DateTimeOffset.FromUnixTimeSeconds(ts.Value).UtcDateTime;
+                        }
+                        catch { }
+                    }
+
+                    var titleText = !string.IsNullOrWhiteSpace(message)
+                        ? Truncate(message.Split('\n')[0].Trim(), 300)!
+                        : "Bài viết Facebook";
+
+                    lock (syncLock)
+                    {
+                        if (seenCanon.Add(canon))
+                        {
+                            targets.Add((canon, titleText, postedAtUtc, targets.Count));
+                        }
+                    }
+                }
+            }
+
+            foreach (var prop in node.EnumerateObject())
+            {
+                CollectFacebookPostTargets(prop.Value, targets, seenCanon, syncLock);
+            }
+        }
+        else if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in node.EnumerateArray())
+            {
+                CollectFacebookPostTargets(el, targets, seenCanon, syncLock);
+            }
         }
     }
 
@@ -946,7 +1339,7 @@ public sealed class FacebookCommentScannerService(
         try
         {
             var opened = await page.EvaluateAsync<bool>(@"() => {
-                const triggerPattern = /^(phù hợp nhất|bình luận hàng đầu|most relevant|top comments)$/i;
+                const triggerPattern = /^(phù hợp nhất|bình luận hàng đầu|tất cả bình luận|most relevant|top comments|all comments)$/i;
                 const nodes = Array.from(document.querySelectorAll('div[role=""button""], span[role=""button""]'));
                 for (const el of nodes) {
                     const txt = (el.innerText || '').trim().split('\n')[0].trim();
@@ -962,11 +1355,19 @@ public sealed class FacebookCommentScannerService(
             await page.WaitForTimeoutAsync(700);
 
             var picked = await page.EvaluateAsync<bool>(@"() => {
-                const newestPattern = /^(mới nhất|newest|tất cả bình luận|all comments)$/i;
+                const strictNewest = /^(mới nhất|newest|gần đây nhất|most recent)$/i;
+                const fallbackAll = /^(tất cả bình luận|all comments)$/i;
                 const options = Array.from(document.querySelectorAll('div[role=""menuitem""], div[role=""menuitemradio""], span'));
                 for (const opt of options) {
-                    const txt = (opt.innerText || '').trim();
-                    if (newestPattern.test(txt)) {
+                    const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+                    if (firstLine && strictNewest.test(firstLine)) {
+                        opt.click();
+                        return true;
+                    }
+                }
+                for (const opt of options) {
+                    const firstLine = (opt.innerText || '').trim().split('\n')[0].trim();
+                    if (firstLine && fallbackAll.test(firstLine)) {
                         opt.click();
                         return true;
                     }

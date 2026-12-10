@@ -2,6 +2,16 @@
 @{
     ViewData["Title"] = "Ví tài khoản";
     var lichSu = ViewBag.LichSu as List<NhaTot.Domain.Entities.LichSuGiaoDich> ?? new List<NhaTot.Domain.Entities.LichSuGiaoDich>();
+    string TxLabel(string? code) => (code ?? "").Trim().ToUpperInvariant() switch
+    {
+        "NAP_TIEN_QR" => "Nạp ví VietQR",
+        "NAP_TIEN" or "TOPUP" => "Nạp tiền vào ví",
+        "TRU_COC_BAY_GIA" or "COC_BAY_GIA" => "Tạm giữ cọc Bẫy giá",
+        "HOAN_COC_BAY_GIA" => "Hoàn cọc Bẫy giá",
+        "NANG_CAP_PRO" => "Nâng cấp Gói Pro",
+        "GIA_HAN_PRO" => "Gia hạn Gói Pro",
+        _ => string.IsNullOrWhiteSpace(code) ? "Giao dịch ví" : code.Replace('_', ' ')
+    };
 }
 
 <div class="container py-4">
@@ -30,11 +40,13 @@
                     </a>
                 </div>
                 <ul class="list-unstyled mb-0">
-                    <li class="mb-2 d-flex align-items-center text-muted">
-                        <i class="bi bi-check-circle-fill text-success me-2"></i> Sử dụng điểm để <strong>kích hoạt Bẫy Giá</strong> (10 điểm / lần tạo mục tiêu) tự động theo dõi và bắt đáy BĐS.
+                    <li class="mb-2 d-flex align-items-start text-muted">
+                        <i class="bi bi-check-circle-fill text-success me-2 mt-1"></i>
+                        <span>Sử dụng số dư ví để <strong>kích hoạt Bẫy Giá</strong> (tạm giữ cọc <strong>100.000 đ / mục tiêu</strong>, hoàn lại 100% sau 1 tháng nếu không tìm thấy tin phù hợp).</span>
                     </li>
-                    <li class="mb-2 d-flex align-items-center text-muted">
-                        <i class="bi bi-check-circle-fill text-success me-2"></i> Sử dụng số dư để đẩy tin VIP, nổi bật bất động sản tăng tốc độ tiếp cận khách mua.
+                    <li class="mb-2 d-flex align-items-start text-muted">
+                        <i class="bi bi-check-circle-fill text-success me-2 mt-1"></i>
+                        <span>Đăng ký hoặc gia hạn <strong>Gói Pro</strong> để mở khóa Định giá AI chuyên sâu, Độ tin cậy và Săn khách Saler.</span>
                     </li>
                     <li class="mb-2 d-flex align-items-center text-muted">
                         <i class="bi bi-check-circle-fill text-success me-2"></i> Nhận thưởng điểm khi có khách hàng tương tác hoặc giao dịch thành công.
@@ -74,14 +86,18 @@
                     {
                         @foreach (var gd in lichSu)
                         {
+                            var amt = gd.SoDiem ?? 0m;
+                            var isPositive = amt >= 0;
                             <tr>
                                 <td class="ps-4 fw-semibold">#@gd.MaGiaoDich</td>
                                 <td>
-                                    <span class="badge bg-light text-dark border">@gd.LoaiGiaoDich</span>
+                                    <span class="badge bg-light text-dark border">@TxLabel(gd.LoaiGiaoDich)</span>
                                 </td>
-                                <td class="fw-bold text-success">+@((gd.SoDiem ?? 0).ToString("N0"))</td>
-                                <td>@((gd.SoDuSauGiaoDich ?? 0).ToString("N0"))</td>
-                                <td>@(gd.MoTa ?? "")</td>
+                                <td class="fw-bold @(isPositive ? "text-success" : "text-danger")">
+                                    @(isPositive ? $"+{amt:N0} đ" : $"-{Math.Abs(amt):N0} đ")
+                                </td>
+                                <td>@((gd.SoDuSauGiaoDich ?? 0).ToString("N0")) đ</td>
+                                <td class="small">@(gd.MoTa ?? "")</td>
                                 <td class="text-end pe-4 text-muted small">@(gd.NgayTao?.ToString("dd/MM/yyyy HH:mm") ?? "--")</td>
                             </tr>
                         }
@@ -92,7 +108,7 @@
     </div>
 </div>
 
-<!-- Modal Nạp Tiền Bằng Mã QR & Lưu CSDL (Phục vụ Test Bẫy Giá) -->
+<!-- Modal Nạp Tiền Bằng Mã QR -->
 <div class="modal fade" id="modalNapTienQr" tabindex="-1" aria-labelledby="modalNapTienQrLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content rounded-4 border-0 shadow">
@@ -105,11 +121,11 @@
             <div class="modal-body p-4">
                 <div class="alert alert-info py-2 small mb-3">
                     <i class="bi bi-info-circle-fill me-1"></i>
-                    Nhập số tiền nạp để tự động sinh mã VietQR chuyển khoản, đồng thời bấm nút <strong>"Xác nhận đã chuyển tiền (Lưu CSDL)"</strong> để cộng ngay số dư phục vụ kiểm thử tính năng <strong>Bẫy Giá</strong>.
+                    Nhập số tiền cần nạp để hệ thống tạo mã VietQR tự động, sau khi chuyển khoản hãy bấm <strong>"Xác nhận đã chuyển tiền"</strong> để cập nhật số dư ví.
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Số tiền muốn nạp (VNĐ hoặc Điểm) <span class="text-danger">*</span></label>
+                    <label class="form-label fw-semibold">Số tiền muốn nạp (VNĐ) <span class="text-danger">*</span></label>
                     <div class="input-group">
                         <input type="number" id="txtSoTienNap" class="form-control form-control-lg fw-bold text-success" 
                                value="50000" min="1000" step="1000" placeholder="Ví dụ: 50000" oninput="capNhatMaQr()" />
@@ -142,13 +158,13 @@
 
                 <div class="mb-3">
                     <label class="form-label small text-muted">Ghi chú giao dịch (Tùy chọn)</label>
-                    <input type="text" id="txtGhiChuNap" class="form-control form-control-sm" placeholder="Ví dụ: Nạp tiền test tính năng Bẫy Giá..." />
+                    <input type="text" id="txtGhiChuNap" class="form-control form-control-sm" placeholder="Ví dụ: Nạp số dư đặt Bẫy Giá..." />
                 </div>
             </div>
             <div class="modal-footer border-0 pt-0">
                 <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">Hủy bỏ</button>
                 <button type="button" id="btnXacNhanNap" class="btn btn-success rounded-pill px-4 fw-bold shadow-sm" onclick="xacNhanNapTien()">
-                    <i class="bi bi-check2-circle me-1"></i>Xác nhận đã chuyển tiền (Lưu CSDL)
+                    <i class="bi bi-check2-circle me-1"></i>Xác nhận đã chuyển tiền
                 </button>
             </div>
         </div>
@@ -184,7 +200,7 @@
             const ghiChu = document.getElementById('txtGhiChuNap').value;
             const btn = document.getElementById('btnXacNhanNap');
             btn.disabled = true;
-            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang xử lý lưu CSDL...';
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang xử lý...';
 
             try {
                 const response = await fetch('/NguoiDung/NapTienTest', {
@@ -205,13 +221,13 @@
                 } else {
                     alert(res.message || 'Lỗi khi nạp ví!');
                     btn.disabled = false;
-                    btn.innerHTML = '<i class="bi bi-check2-circle me-1"></i>Xác nhận đã chuyển tiền (Lưu CSDL)';
+                    btn.innerHTML = '<i class="bi bi-check2-circle me-1"></i>Xác nhận đã chuyển tiền';
                 }
             } catch (err) {
                 console.error('Lỗi khi gọi API nạp tiền:', err);
                 alert('Có lỗi xảy ra khi kết nối máy chủ!');
                 btn.disabled = false;
-                btn.innerHTML = '<i class="bi bi-check2-circle me-1"></i>Xác nhận đã chuyển tiền (Lưu CSDL)';
+                btn.innerHTML = '<i class="bi bi-check2-circle me-1"></i>Xác nhận đã chuyển tiền';
             }
         }
     </script>

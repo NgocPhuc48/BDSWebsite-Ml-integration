@@ -164,7 +164,9 @@ public sealed class SubscriptionService(NhaTotDbContext db)
 
         var radarLeadsUsed = await db.SocialCommentLeads
             .AsNoTracking()
-            .CountAsync(x => x.OwnerUserId == userId && x.CreatedAtUtc >= monthStartUtc);
+            .CountAsync(x => x.OwnerUserId == userId
+                && x.CaptureMethod != "DEMAND_POST"
+                && x.CreatedAtUtc >= monthStartUtc);
 
         var activeChannels = await db.SaleWatchChannels
             .AsNoTracking()

@@ -13,7 +13,7 @@
     .hero-banner {
         position: relative;
         background: linear-gradient(180deg, #eef2f6 0%, #ffffff 100%);
-        padding: 40px 0 60px 0;
+        padding: 24px 0 28px 0;
     }
     
     /* Clean Search Card */
@@ -22,7 +22,7 @@
         border-radius: 20px;
         box-shadow: 0 15px 35px rgba(15, 23, 42, 0.08);
         border: 1px solid #f1f5f9;
-        padding: 24px;
+        padding: 18px 20px;
     }
 
     /* Tabbed Switcher (Bán / Cho Thuê) */
@@ -272,9 +272,9 @@
 <!-- HERO SEARCH SECTION -->
 <section class="hero-banner">
     <div class="container">
-        <div class="text-center max-w-2xl mx-auto mb-4">
-            <h1 class="fw-bold text-dark display-6 mb-2">Bất Động Sản Nghệ An Thực Sự Dễ Dàng</h1>
-            <p class="text-muted">Tra cứu hàng ngàn tin đăng chính chủ, bản đồ trực quan & gợi ý từ AI Định Giá</p>
+        <div class="text-center max-w-2xl mx-auto mb-3">
+            <h2 class="fw-bold text-dark mb-1">Bất Động Sản Nghệ An Thực Sự Dễ Dàng</h2>
+            <p class="text-muted small mb-0">Tra cứu tin đăng chính chủ, bản đồ trực quan &amp; gợi ý từ AI Định Giá</p>
         </div>
 
         <div class="search-card-modern">
@@ -336,14 +336,14 @@
                 <div class="row g-3 align-items-center">
                     <div class="col-12 col-md-4">
                         <div class="input-group">
-                            <input type="number" name="GiaTu" value="@Model.Filter.GiaTu" class="form-control form-control-modern" placeholder="Giá từ (VNĐ)" />
+                            <input type="number" name="GiaTu" value="@Model.Filter.GiaTu" class="form-control form-control-modern" placeholder="Giá từ (đ)" />
                             <span class="input-group-text bg-light border-0">-</span>
-                            <input type="number" name="GiaDen" value="@Model.Filter.GiaDen" class="form-control form-control-modern" placeholder="Đến (VNĐ)" />
+                            <input type="number" name="GiaDen" value="@Model.Filter.GiaDen" class="form-control form-control-modern" placeholder="Đến (đ)" />
                         </div>
                     </div>
                     <div class="col-12 col-md-4">
                         <div class="input-group">
-                            <input type="number" name="DienTichTu" value="@Model.Filter.DienTichTu" class="form-control form-control-modern" placeholder="Diện tích từ (m²)" />
+                            <input type="number" name="DienTichTu" value="@Model.Filter.DienTichTu" class="form-control form-control-modern" placeholder="DT từ (m²)" />
                             <span class="input-group-text bg-light border-0">-</span>
                             <input type="number" name="DienTichDen" value="@Model.Filter.DienTichDen" class="form-control form-control-modern" placeholder="Đến (m²)" />
                         </div>
@@ -359,62 +359,22 @@
     </div>
 </section>
 
-<!-- GIS 3D INTERACTIVE MAP SECTION -->
-<section class="py-5 gis-3d-section">
-    <div class="container">
-        <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
-            <div>
-                <h3 class="fw-bold text-dark mb-1"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Khám Phá BĐS Trên Bản Đồ 3D</h3>
-                <p class="text-muted mb-0 small">Quan sát khối nhà 3D, giữ chuột phải kéo để xoay góc nhìn và nhấn vào nhãn giá để xem chi tiết BĐS</p>
-            </div>
-            <div class="d-flex flex-wrap align-items-center gap-2">
-                <div class="map-mode-switcher" role="group" aria-label="Chọn loại bản đồ">
-                    <button type="button" id="btnMode3D" class="map-mode-btn active" onclick="setMapMode('3d')">
-                        <i class="bi bi-badge-3d me-1"></i>3D
-                    </button>
-                    <button type="button" id="btnMode2D" class="map-mode-btn" onclick="setMapMode('2d')">
-                        <i class="bi bi-map me-1"></i>2D
-                    </button>
-                    <button type="button" id="btnModeSatellite" class="map-mode-btn" onclick="setMapMode('satellite')">
-                        <i class="bi bi-globe-asia-australia me-1"></i>Vệ tinh
-                    </button>
-                </div>
-                <button type="button" id="btnAutoOrbit" class="btn btn-outline-secondary map-toolbar-btn" onclick="toggleAutoOrbit()">
-                    <i class="bi bi-arrow-repeat me-1"></i>Xoay 360°
-                </button>
-                <button type="button" class="btn btn-outline-dark map-toolbar-btn" onclick="resetMapLocation()">
-                    <i class="bi bi-compass me-1"></i>Về TP Vinh
-                </button>
-            </div>
-        </div>
-
-        <div class="gis-map-shell">
-            <div class="map-hud-overlay">
-                <div class="map-hud-pill">
-                    <span class="badge bg-primary rounded-pill" id="mapPinCount">0</span>
-                    <span>BĐS trong khung nhìn</span>
-                </div>
-                <div class="map-hud-pill light d-none d-md-inline-flex">
-                    <i class="bi bi-mouse text-primary"></i>
-                    <span>Giữ chuột phải + kéo để xoay &amp; nghiêng 3D</span>
-                </div>
-            </div>
-            <div id="gisMapContainer"></div>
-        </div>
-    </div>
-</section>
-
 <!-- FEATURED LISTINGS GRID -->
-<section class="py-5">
+<section class="py-4" id="featuredListingsSection">
     <div class="container">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
             <div>
                 <h3 class="fw-bold text-dark mb-1"><i class="bi bi-houses text-danger me-2"></i>Danh Sách Tin Rao Mới Nhất</h3>
                 <p class="text-muted mb-0 small">Tin đăng đã qua phê duyệt minh bạch thông tin</p>
             </div>
-            <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-6 px-3 py-2 rounded-pill">
-                @(((NhaTot.Web.Models.PaginationViewModel?)ViewBag.Pagination)?.TotalItems.ToString("N0") ?? Model.TinMoiNhat.Count.ToString("N0")) kết quả
-            </span>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="#gisMapSection" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
+                    <i class="bi bi-geo-alt-fill me-1"></i>Xem bản đồ 3D
+                </a>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-6 px-3 py-2 rounded-pill">
+                    @(((NhaTot.Web.Models.PaginationViewModel?)ViewBag.Pagination)?.TotalItems.ToString("N0") ?? Model.TinMoiNhat.Count.ToString("N0")) kết quả
+                </span>
+            </div>
         </div>
 
         <div class="row g-4">
@@ -545,6 +505,51 @@
         </div>
 
         @await Html.PartialAsync("_Pagination", ViewBag.Pagination as NhaTot.Web.Models.PaginationViewModel)
+    </div>
+</section>
+
+<!-- GIS 3D INTERACTIVE MAP SECTION -->
+<section class="py-5 gis-3d-section" id="gisMapSection">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+            <div>
+                <h3 class="fw-bold text-dark mb-1"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Khám Phá BĐS Trên Bản Đồ 3D</h3>
+                <p class="text-muted mb-0 small">Quan sát khối nhà 3D, giữ chuột phải kéo để xoay góc nhìn và nhấn vào nhãn giá để xem chi tiết BĐS</p>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="map-mode-switcher" role="group" aria-label="Chọn loại bản đồ">
+                    <button type="button" id="btnMode3D" class="map-mode-btn active" onclick="setMapMode('3d')">
+                        <i class="bi bi-badge-3d me-1"></i>3D
+                    </button>
+                    <button type="button" id="btnMode2D" class="map-mode-btn" onclick="setMapMode('2d')">
+                        <i class="bi bi-map me-1"></i>2D
+                    </button>
+                    <button type="button" id="btnModeSatellite" class="map-mode-btn" onclick="setMapMode('satellite')">
+                        <i class="bi bi-globe-asia-australia me-1"></i>Vệ tinh
+                    </button>
+                </div>
+                <button type="button" id="btnAutoOrbit" class="btn btn-outline-secondary map-toolbar-btn" onclick="toggleAutoOrbit()">
+                    <i class="bi bi-arrow-repeat me-1"></i>Xoay 360°
+                </button>
+                <button type="button" class="btn btn-outline-dark map-toolbar-btn" onclick="resetMapLocation()">
+                    <i class="bi bi-compass me-1"></i>Về TP Vinh
+                </button>
+            </div>
+        </div>
+
+        <div class="gis-map-shell">
+            <div class="map-hud-overlay">
+                <div class="map-hud-pill">
+                    <span class="badge bg-primary rounded-pill" id="mapPinCount">0</span>
+                    <span>BĐS trong khung nhìn</span>
+                </div>
+                <div class="map-hud-pill light d-none d-md-inline-flex">
+                    <i class="bi bi-mouse text-primary"></i>
+                    <span>Giữ chuột phải + kéo để xoay &amp; nghiêng 3D</span>
+                </div>
+            </div>
+            <div id="gisMapContainer"></div>
+        </div>
     </div>
 </section>
 

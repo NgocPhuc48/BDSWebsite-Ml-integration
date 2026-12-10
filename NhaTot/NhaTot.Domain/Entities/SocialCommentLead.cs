@@ -19,6 +19,10 @@ public sealed class SocialCommentLead
     public string DedupeHash { get; set; } = string.Empty;
     public string Status { get; set; } = "NEW"; // NEW | CONTACTED | IGNORED
     public string? Notes { get; set; }
+    public DateTime? ViewingAtUtc { get; set; }
+    public decimal? CommissionPercent { get; set; }
+    public decimal? EstimatedDealValueVnd { get; set; }
+    public DateTime? LastContactedAtUtc { get; set; }
     public DateTime? NotifiedAtUtc { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
