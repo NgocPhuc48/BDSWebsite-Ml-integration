@@ -19,6 +19,7 @@ public partial class SocialBotController
         int page = 1,
         string? status = null,
         [FromServices] RealEstatePostClassifierService? classifier = null,
+        [FromServices] CrawlPublishService? publisher = null,
         CancellationToken ct = default)
     {
         const int pageSize = 25;
@@ -52,6 +53,11 @@ public partial class SocialBotController
         {
             var nlpModel = await classifier.GetModelAsync(ct);
             ViewBag.ClassifierMap = items.ToDictionary(x => x.MaDuLieu, x => nlpModel.Predict(x.TieuDe, x.NoiDungGoc));
+        }
+
+        if (publisher != null && items.Count > 0)
+        {
+            ViewBag.PublishedListingMap = await publisher.GetPublishedListingMapAsync(items.Select(x => x.MaDuLieu), ct);
         }
 
         return View(items);

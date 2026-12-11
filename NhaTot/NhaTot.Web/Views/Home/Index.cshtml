@@ -362,12 +362,33 @@
 <!-- FEATURED LISTINGS GRID -->
 <section class="py-4" id="featuredListingsSection">
     <div class="container">
+        @if (TempData["HomeAlertMessage"] is string homeAlert)
+        {
+            <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm mb-3" role="alert">
+                <i class="bi bi-check-circle-fill me-2"></i>@homeAlert
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+            </div>
+        }
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
             <div>
                 <h3 class="fw-bold text-dark mb-1"><i class="bi bi-houses text-danger me-2"></i>Danh Sách Tin Rao Mới Nhất</h3>
                 <p class="text-muted mb-0 small">Tin đăng đã qua phê duyệt minh bạch thông tin</p>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
+                @if (User.IsInRole("Admin"))
+                {
+                    var pendingCrawl = ViewBag.PendingCrawlCount as int? ?? 0;
+                    <button type="button"
+                            class="btn btn-sm btn-warning rounded-pill px-3 fw-semibold text-dark"
+                            data-bs-toggle="modal"
+                            data-bs-target="#adminCrawlApprovalModal">
+                        <i class="bi bi-shield-check me-1"></i>Duyệt bài đã crawl
+                        @if (pendingCrawl > 0)
+                        {
+                            <span class="badge bg-danger ms-1 rounded-pill">@pendingCrawl</span>
+                        }
+                    </button>
+                }
                 <a href="#gisMapSection" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
                     <i class="bi bi-geo-alt-fill me-1"></i>Xem bản đồ 3D
                 </a>
@@ -394,7 +415,7 @@
                         : defaultHouseImg;
 
                     // Lấy ảnh đầu tiên (img[0]) từ DanhSachAnhDatDai (hỗ trợ cả JSON mảng và chuỗi ngăn cách bởi , ; | \n)
-                    string anhDaiDien = defaultImg;
+                    string? anhDaiDien = null;
                     string rawAnh = item.AnhDaiDien ?? item.HinhAnh ?? "";
 
                     if (!string.IsNullOrWhiteSpace(rawAnh))
@@ -436,12 +457,26 @@
                     <div class="col-12 col-md-6 col-lg-3">
                         <div class="card h-100 bds-card-modern">
                             <div class="bds-card-img-wrap">
-                                <a href="/TinDang/ChiTiet/@item.MaTin" class="d-block w-100 h-100">
-                                    <img src="@anhDaiDien"
-                                         class="bds-card-img"
-                                         alt="@item.TieuDe"
-                                         loading="lazy"
-                                         onerror="this.onerror=null; this.src='@defaultImg';">
+                                <a href="/TinDang/ChiTiet/@item.MaTin" class="d-block w-100 h-100 text-decoration-none">
+                                    @if (!string.IsNullOrWhiteSpace(anhDaiDien))
+                                    {
+                                        <img src="@anhDaiDien"
+                                             class="bds-card-img"
+                                             alt="@item.TieuDe"
+                                             loading="lazy"
+                                             onerror="this.style.display='none'; this.nextElementSibling?.classList.remove('d-none');">
+                                        <div class="d-none w-100 h-100 bg-light d-flex flex-column align-items-center justify-content-center text-muted">
+                                            <i class="bi bi-images fs-2 mb-1 text-secondary"></i>
+                                            <span class="small">Chưa có ảnh thực tế</span>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="w-100 h-100 bg-light d-flex flex-column align-items-center justify-content-center text-muted">
+                                            <i class="bi bi-images fs-2 mb-1 text-secondary"></i>
+                                            <span class="small">Chưa có ảnh thực tế</span>
+                                        </div>
+                                    }
                                 </a>
                                 <span class="position-absolute top-0 start-0 m-3 badge rounded-pill px-2 py-1 @(item.LoaiGiaoDich == "BAN" ? "bg-danger" : "bg-success") shadow-sm">
                                     @(item.LoaiGiaoDich == "BAN" ? "BÁN" : "CHO THUÊ")
@@ -552,6 +587,53 @@
         </div>
     </div>
 </section>
+
+@if (User.IsInRole("Admin"))
+{
+    var pendingCrawlModalCount = ViewBag.PendingCrawlCount as int? ?? 0;
+    <div class="modal fade" id="adminCrawlApprovalModal" tabindex="-1" aria-labelledby="adminCrawlApprovalModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg rounded-4">
+                <div class="modal-header border-0 pb-1">
+                    <h5 class="modal-title fw-bold text-dark" id="adminCrawlApprovalModalLabel">
+                        <i class="bi bi-shield-check text-warning me-2"></i>Duyệt dữ liệu đã crawl
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body pt-2">
+                    <p class="text-muted small mb-3">
+                        Hiện có <strong class="text-danger">@pendingCrawlModalCount bài</strong> đã thu thập đang chờ duyệt. Bạn muốn duyệt và đăng ngay lên Trang chủ hay vào trang Quản trị để xem chi tiết từng bài?
+                    </p>
+                    <div class="d-grid gap-2">
+                        <form asp-area="Admin" asp-controller="SocialBot" asp-action="PublishBatchToHome" method="post">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="returnUrl" value="/" />
+                            <button type="submit" class="btn btn-success rounded-pill w-100 fw-semibold py-2">
+                                <i class="bi bi-check2-circle me-1"></i>Đồng ý duyệt &amp; đăng ngay lên Trang chủ (tối đa 50 bài)
+                            </button>
+                        </form>
+                        <a asp-area="Admin" asp-controller="SocialBot" asp-action="DuLieu" asp-route-status="PENDING"
+                           class="btn btn-primary rounded-pill w-100 fw-semibold py-2">
+                            <i class="bi bi-sliders me-1"></i>Vào trang Admin để kiểm duyệt dữ liệu
+                        </a>
+                    </div>
+                    <hr class="my-3" />
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <span class="small text-muted">Hoặc mở công cụ thu thập mới:</span>
+                        <div class="d-flex gap-2">
+                            <a asp-area="Admin" asp-controller="SocialBot" asp-action="ToolCaoTikTok" class="btn btn-sm btn-outline-danger rounded-pill px-3">
+                                <i class="bi bi-tiktok me-1"></i>Tool Cào TikTok
+                            </a>
+                            <a asp-area="Admin" asp-controller="SocialBot" asp-action="ToolCaoDuLieu" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                <i class="bi bi-facebook me-1"></i>Tool Cào Facebook
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
 
 @section Scripts {
     <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>

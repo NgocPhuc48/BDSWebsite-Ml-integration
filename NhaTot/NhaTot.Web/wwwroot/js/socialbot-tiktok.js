@@ -292,19 +292,23 @@
         });
     }
 
+    let isSavingToDb = false;
+
     async function saveRowsToDatabase(isAuto = false) {
+        if (isSavingToDb) return;
         const mustHavePrice = Boolean(el('ttStrictFilter')?.checked);
         syncPriceToggleStorage(mustHavePrice);
         const itemsToSave = mustHavePrice ? rows.filter(hasExtractedPrice) : rows;
         if (!itemsToSave.length) {
-            if (mustHavePrice) {
+            if (mustHavePrice && !isAuto) {
                 message('Chế độ chỉ giữ video có Giá đang bật: không có video nào có giá hợp lệ để lưu vào database.');
             }
             return;
         }
+        isSavingToDb = true;
         const saveBtn = el('ttSave');
         if (saveBtn) saveBtn.disabled = true;
-        message(isAuto ? `Đang lưu nóng ${itemsToSave.length} video TikTok vào database…` : `Đang lưu ${itemsToSave.length} video vào database…`);
+        if (!isAuto) message(`Đang lưu ${itemsToSave.length} video vào database…`);
         try {
             const response = await fetch('/Admin/SocialBot/SaveKeywordPosts', {
                 method: 'POST',
@@ -321,10 +325,13 @@
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.message || 'Không lưu được vào database.');
-            message(`Đã lưu nóng ${result.saved} video mới & đồng bộ cập nhật ${result.duplicate} video sẵn có sang "Dữ liệu BĐS đã thu thập" (bỏ qua: ${result.skipped}).`);
+            lastAutoSavedCount = rows.length;
+            message(`Đã lưu nóng ${result.saved} video mới & đồng bộ ${result.duplicate} video sẵn có sang "Dữ liệu đã thu thập" (bỏ qua: ${result.skipped}).`);
         } catch (error) {
             message(`Lỗi lưu database: ${error.message}`);
-            if (saveBtn) saveBtn.disabled = false;
+        } finally {
+            isSavingToDb = false;
+            if (saveBtn) saveBtn.disabled = !rows.length;
         }
     }
 
@@ -336,9 +343,8 @@
             message(result.message || `Trạng thái: ${result.status}`);
             if (Array.isArray(result.items)) {
                 render(result.items);
-                // Lưu nóng định kỳ mỗi 15 video mới khi quét số lượng lớn / không giới hạn để an toàn dữ liệu
-                if (result.status === 'RUNNING' && rows.length - lastAutoSavedCount >= 15) {
-                    lastAutoSavedCount = rows.length;
+                // Tự động lưu nóng ngay khi có video chuẩn mới (không cần đợi đủ 15 video hay đợi kết thúc)
+                if (result.status === 'RUNNING' && rows.length > lastAutoSavedCount && !isSavingToDb) {
                     saveRowsToDatabase(true);
                 }
             }

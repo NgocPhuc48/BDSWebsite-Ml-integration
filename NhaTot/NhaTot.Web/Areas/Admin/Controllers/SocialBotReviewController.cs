@@ -128,6 +128,7 @@ public partial class SocialBotController
         CrawlReviewModel model,
         string operation,
         [FromServices] IMatchingNotificationService matching,
+        [FromServices] CrawlPublishService publisher,
         CancellationToken ct = default)
     {
         var item = await _context.DuLieuThuThaps.FindAsync([model.Id], ct);
@@ -350,6 +351,7 @@ public partial class SocialBotController
 
         await _context.SaveChangesAsync(ct);
 
+        long? publishedTinId = null;
         if (operation == "APPROVED")
         {
             if (model.ContentType == "DEMAND" && demandLead != null)
@@ -358,12 +360,104 @@ public partial class SocialBotController
             }
             else if (model.ContentType == "OFFER")
             {
+                long? adminId = long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedAdminId) ? parsedAdminId : null;
+                var pubResult = await publisher.PublishAsync(item, adminId, ct);
+                publishedTinId = pubResult?.MaTin;
                 await matching.OnCrawlDataApprovedAsync(item.MaDuLieu, ct);
             }
         }
 
-        TempData["ExtractionMessage"] = $"Đã cập nhật bài #{item.MaDuLieu} ({operation}).";
+        TempData["ExtractionMessage"] = publishedTinId.HasValue
+            ? $"Đã duyệt bài #{item.MaDuLieu} và đăng lên Trang chủ (Tin #{publishedTinId.Value})."
+            : $"Đã cập nhật bài #{item.MaDuLieu} ({operation}).";
         return RedirectToAction(nameof(DuLieu));
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> PublishToHome(
+        long id,
+        string? status,
+        [FromServices] CrawlPublishService publisher,
+        [FromServices] IMatchingNotificationService matching,
+        CancellationToken ct = default)
+    {
+        var item = await _context.DuLieuThuThaps
+            .Include(x => x.MaNguonNavigation)
+            .FirstOrDefaultAsync(x => x.MaDuLieu == id, ct);
+        if (item == null) return NotFound();
+
+        if (string.Equals(item.LoaiNoiDungDaDuyet, "DEMAND", StringComparison.OrdinalIgnoreCase))
+        {
+            TempData["ExtractionMessage"] = $"Bài #{id} là tin nhu cầu cần mua (DEMAND) nên không đăng vào danh sách tin rao bán/cho thuê.";
+            return RedirectToAction(nameof(DuLieu), new { status });
+        }
+
+        long? adminId = long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedAdminId) ? parsedAdminId : null;
+        var res = await publisher.PublishAsync(item, adminId, ct);
+        if (res != null)
+        {
+            await matching.OnCrawlDataApprovedAsync(item.MaDuLieu, ct);
+            TempData["ExtractionMessage"] = res.Created
+                ? $"Đã duyệt & đăng bài #{id} lên Trang chủ (Tin #{res.MaTin})."
+                : $"Đã đồng bộ cập nhật bài #{id} lên Trang chủ (Tin #{res.MaTin}).";
+        }
+        else
+        {
+            TempData["ExtractionMessage"] = $"Không thể đăng bài #{id} lên Trang chủ.";
+        }
+
+        return RedirectToAction(nameof(DuLieu), new { status });
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> PublishBatchToHome(
+        string? status,
+        string? returnUrl,
+        [FromServices] CrawlPublishService publisher,
+        [FromServices] IMatchingNotificationService matching,
+        CancellationToken ct = default)
+    {
+        long? adminId = long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedAdminId) ? parsedAdminId : null;
+        var candidates = await _context.DuLieuThuThaps
+            .Include(x => x.MaNguonNavigation)
+            .Where(x => x.TrangThaiXuLy != "REJECTED"
+                && (x.LoaiNoiDungDaDuyet == null || x.LoaiNoiDungDaDuyet == "OFFER"))
+            .OrderByDescending(x => x.TrangThaiXuLy == "APPROVED" ? 1 : 0)
+            .ThenByDescending(x => x.NgayThuThap ?? x.NgayDangNguon)
+            .ThenByDescending(x => x.MaDuLieu)
+            .Take(100)
+            .ToListAsync(ct);
+
+        var alreadyPublished = await publisher.GetPublishedListingMapAsync(candidates.Select(x => x.MaDuLieu), ct);
+        var toPublish = candidates.Where(x => !alreadyPublished.ContainsKey(x.MaDuLieu)).Take(50).ToList();
+
+        var created = 0;
+        var skipped = 0;
+        foreach (var item in toPublish)
+        {
+            if (ct.IsCancellationRequested) break;
+            var res = await publisher.PublishAsync(item, adminId, ct);
+            if (res != null && res.Created)
+            {
+                created++;
+                await matching.OnCrawlDataApprovedAsync(item.MaDuLieu, ct);
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        var msg = created > 0
+            ? $"Đã duyệt & đăng hàng loạt {created} tin mới lên Trang chủ (bỏ qua: {skipped})."
+            : "Tất cả các tin chào bán/cho thuê hợp lệ hiện tại đều đã được đăng lên Trang chủ.";
+        TempData["ExtractionMessage"] = msg;
+        if (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl))
+        {
+            TempData["HomeAlertMessage"] = msg;
+            return LocalRedirect(returnUrl);
+        }
+        return RedirectToAction(nameof(DuLieu), new { status });
     }
 
     private static (bool AllowContactShare, string? CustomerName, string? Phone) ReadIntakeMetadata(string? json)

@@ -18,6 +18,12 @@ namespace NhaTot.Web.Models
         public double? PhamViChechLechPhanTram { get; set; }
 
         public IEnumerable<TinDangItemDto> DanhSachBdsLienQuan { get; set; } = new List<TinDangItemDto>();
+
+        public bool IsCrawledListing { get; set; }
+        public string? CrawledSellerName { get; set; }
+        public string? CrawledSellerPhone { get; set; }
+        public string? CrawledSourceLabel { get; set; }
+        public string? CrawledOriginalUrl { get; set; }
     }
 
     public class DatLichHenInputModel

@@ -23,6 +23,7 @@ public static class CrawlModuleExtensions
         services.AddSingleton<TikTokPlaywrightService>();
         services.AddScoped<CrawlImportService>();
         services.AddScoped<CrawlExtractionService>();
+        services.AddScoped<CrawlPublishService>();
         services.AddScoped<RealEstatePostClassifierService>();
         services.AddScoped<IPublicWebCrawlerService, PublicWebCrawlerService>();
         services.AddScoped<IMultiSourcePlaywrightCrawler, MultiSourcePlaywrightCrawler>();

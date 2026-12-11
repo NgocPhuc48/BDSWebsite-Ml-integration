@@ -112,6 +112,88 @@ namespace NhaTot.Web.Controllers
                 })
                 .ToListAsync();
 
+            var publishLog = await _context.LichSuXuLyDuLieus
+                .AsNoTracking()
+                .Where(l => l.BuocXuLy == CrawlPublishService.PublishStepName && l.KetQua == id.ToString() && l.MaDuLieu.HasValue)
+                .OrderByDescending(l => l.ThoiDiem)
+                .FirstOrDefaultAsync();
+
+            bool isCrawled = false;
+            string? crawledSellerName = null;
+            string? crawledSellerPhone = null;
+            string? crawledSourceLabel = null;
+            string? crawledOriginalUrl = null;
+
+            if (publishLog?.MaDuLieu is long maDuLieu)
+            {
+                var duLieu = await _context.DuLieuThuThaps
+                    .AsNoTracking()
+                    .Include(d => d.MaNguonNavigation)
+                    .FirstOrDefaultAsync(d => d.MaDuLieu == maDuLieu);
+
+                if (duLieu != null)
+                {
+                    isCrawled = true;
+                    crawledOriginalUrl = duLieu.Urltin;
+                    crawledSourceLabel = !string.IsNullOrWhiteSpace(duLieu.MaNguonNavigation?.TenNguon)
+                        ? duLieu.MaNguonNavigation.TenNguon
+                        : (duLieu.Urltin != null && duLieu.Urltin.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase)
+                            ? "TikTok"
+                            : (duLieu.Urltin != null && duLieu.Urltin.Contains("facebook.com", StringComparison.OrdinalIgnoreCase)
+                                ? "Facebook"
+                                : "Mạng xã hội"));
+
+                    if (!string.IsNullOrWhiteSpace(duLieu.DuLieuGocJson))
+                    {
+                        try
+                        {
+                            using var doc = System.Text.Json.JsonDocument.Parse(duLieu.DuLieuGocJson);
+                            var root = doc.RootElement;
+                            if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+                            {
+                                foreach (var k in new[] { "authorName", "AuthorName", "userName", "author", "authorId", "AuthorId" })
+                                {
+                                    if (root.TryGetProperty(k, out var val) && val.ValueKind == System.Text.Json.JsonValueKind.String)
+                                    {
+                                        var s = (val.GetString() ?? "").Trim();
+                                        if (!string.IsNullOrWhiteSpace(s))
+                                        {
+                                            crawledSellerName = k.EndsWith("Id", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("@") ? $"@{s}" : s;
+                                            break;
+                                        }
+                                    }
+                                }
+                                foreach (var pk in new[] { "phone", "Phone" })
+                                {
+                                    if (root.TryGetProperty(pk, out var pval) && pval.ValueKind == System.Text.Json.JsonValueKind.String)
+                                    {
+                                        var ps = (pval.GetString() ?? "").Trim();
+                                        if (!string.IsNullOrWhiteSpace(ps) && ps != "—")
+                                        {
+                                            crawledSellerPhone = ps;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(crawledSellerPhone))
+                    {
+                        var extractedPhone = RealEstateTextExtractor.ExtractPhonesDisplay($"{duLieu.TieuDe} {duLieu.NoiDungGoc}");
+                        if (!string.IsNullOrWhiteSpace(extractedPhone) && extractedPhone != "—")
+                            crawledSellerPhone = extractedPhone;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(crawledSellerName))
+                    {
+                        crawledSellerName = $"Người bán từ {crawledSourceLabel}";
+                    }
+                }
+            }
+
             var viewModel = new ChiTietTinDangViewModel
             {
                 TinDang = tinDang,
@@ -122,7 +204,12 @@ namespace NhaTot.Web.Controllers
                 GiaDinhGiaAi = giaAi,
                 MucChechLechGia = chechLech,
                 PhamViChechLechPhanTram = phanTramChechLech,
-                DanhSachBdsLienQuan = tinLienQuan
+                DanhSachBdsLienQuan = tinLienQuan,
+                IsCrawledListing = isCrawled,
+                CrawledSellerName = crawledSellerName,
+                CrawledSellerPhone = crawledSellerPhone,
+                CrawledSourceLabel = crawledSourceLabel,
+                CrawledOriginalUrl = crawledOriginalUrl
             };
 
             return View(viewModel);

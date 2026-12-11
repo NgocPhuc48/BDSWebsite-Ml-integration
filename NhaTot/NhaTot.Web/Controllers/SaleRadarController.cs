@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -327,8 +328,7 @@ public sealed class SaleRadarController(
                         : null
                 })
                 .ToListAsync(ct))
-                .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
-                .ThenByDescending(d => d.NgayThuThap)
+                .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
                 .ThenByDescending(d => d.MaDuLieu)
                 .ToList();
 
@@ -396,8 +396,8 @@ public sealed class SaleRadarController(
         var benchmark = await GetValuationBenchmarkAsync(ct);
         var buyers = await LoadBuyerDemandsPoolAsync(userId, provinces, wards, ct, expandedForSearch);
 
-        var listingTake = expandedForSearch ? 400 : 80;
-        var offerTake = expandedForSearch ? 400 : 120;
+        var listingTake = expandedForSearch ? 400 : 120;
+        var offerTake = expandedForSearch ? 600 : 400;
 
         var now = DateTime.UtcNow;
         var approvedListings = await db.TinDangs
@@ -456,8 +456,7 @@ public sealed class SaleRadarController(
             .AsNoTracking()
             .Where(d => d.TrangThaiXuLy != "REJECTED"
                 && (d.LoaiNoiDungDaDuyet == "OFFER" || string.IsNullOrEmpty(d.LoaiNoiDungDaDuyet)))
-            .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
-            .ThenByDescending(d => d.NgayThuThap)
+            .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
             .ThenByDescending(d => d.MaDuLieu)
             .Select(d => d.MaDuLieu)
             .Take(offerTake)
@@ -492,8 +491,7 @@ public sealed class SaleRadarController(
                         : null
                 })
                 .ToListAsync(ct))
-                .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
-                .ThenByDescending(d => d.NgayThuThap)
+                .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
                 .ThenByDescending(d => d.MaDuLieu)
                 .ToList();
 
@@ -558,7 +556,7 @@ public sealed class SaleRadarController(
             normalizedStatus = "ALL";
 
         var normalizedOfferSource = (offerSource ?? "ALL").Trim().ToUpperInvariant();
-        if (normalizedOfferSource is not ("ALL" or "WEB" or "EXTERNAL"))
+        if (normalizedOfferSource is not ("ALL" or "WEB" or "EXTERNAL" or "TIKTOK" or "FACEBOOK"))
             normalizedOfferSource = "ALL";
 
         var normalizedSellerRole = (sellerRole ?? "ALL").Trim().ToUpperInvariant();
@@ -622,6 +620,14 @@ public sealed class SaleRadarController(
             if (normalizedOfferSource == "WEB" && !o.ListingId.HasValue)
                 return false;
             if (normalizedOfferSource == "EXTERNAL" && !o.SourceDataId.HasValue)
+                return false;
+            if (normalizedOfferSource == "TIKTOK"
+                && !(o.SourceLabel.Contains("TikTok", StringComparison.OrdinalIgnoreCase)
+                    || (o.ListingUrl != null && o.ListingUrl.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase))))
+                return false;
+            if (normalizedOfferSource == "FACEBOOK"
+                && !(o.SourceLabel.Contains("Facebook", StringComparison.OrdinalIgnoreCase)
+                    || (o.ListingUrl != null && o.ListingUrl.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))))
                 return false;
             if (onlyWithPhone && string.IsNullOrWhiteSpace(o.SellerPhone))
                 return false;
@@ -826,6 +832,9 @@ public sealed class SaleRadarController(
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> QuickCrawlForSaler(
+        [FromServices] FacebookPlaywrightService fbService,
+        [FromServices] TikTokPlaywrightService ttService,
+        [FromServices] CrawlImportService importer,
         string? keyword,
         string? province = "Nghệ An",
         string? customFacebookUrls = null,
@@ -881,41 +890,147 @@ public sealed class SaleRadarController(
                 cleanKeyword = $"cần mua {cleanKeyword}";
         }
         var cleanProvince = string.IsNullOrWhiteSpace(province) ? "Nghệ An" : province.Trim();
+        var location = cleanProvince.Contains("Hà Tĩnh", StringComparison.OrdinalIgnoreCase) ? "Hà Tĩnh" : "Nghệ An";
         var limit = count is 20 or 50 or 100 ? count : 20;
 
-        var report = await crawler.RunAsync(new MultiSourceCrawlRequest(
-            Keyword: cleanKeyword,
-            Province: cleanProvince,
-            TransactionType: "BAN",
-            Sources: selectedSources,
-            MaxItemsPerSource: limit,
-            AutoApproveClean: true,
-            DemandOnly: demandOnly,
-            CustomFacebookUrls: fbUrls.Length > 0 ? fbUrls : null), ct);
+        var totalDiscovered = 0;
+        var totalInserted = 0;
+        var dupCount = 0;
+        var totalFilteredOut = 0;
+        var noteParts = new List<string>();
 
-        var dupCount = report.Sources.Sum(s => s.Duplicate);
-        var perSourceNotes = string.Join(" | ", report.Sources.Select(s =>
-            string.IsNullOrWhiteSpace(s.Message)
-                ? $"{s.SourceKey}: {s.Discovered} ({s.Inserted} mới, {s.Duplicate} trùng, {s.FilteredOut} lọc)"
-                : $"{s.SourceKey}: {s.Discovered} ({s.Inserted} mới, {s.Duplicate} trùng, {s.FilteredOut} lọc — {s.Message})"));
-        var fullSummary = $"Từ khóa '{cleanKeyword}': Phát hiện {report.TotalDiscovered} = Mới {report.TotalInserted} + Trùng {dupCount} + Lọc nhiễu {report.TotalFilteredOut}. [{perSourceNotes}]";
+        // Với chế độ săn rổ hàng (OFFER): dùng trực tiếp engine FacebookPlaywrightService & TikTokPlaywrightService (không cần cookie đăng nhập & vượt CAPTCHA tốt hơn)
+        var multiSources = demandOnly
+            ? selectedSources
+            : selectedSources.Where(s => s is "NHATOT" or "BATDONGSAN").ToArray();
+
+        if (multiSources.Length > 0)
+        {
+            var report = await crawler.RunAsync(new MultiSourceCrawlRequest(
+                Keyword: cleanKeyword,
+                Province: cleanProvince,
+                TransactionType: "BAN",
+                Sources: multiSources,
+                MaxItemsPerSource: limit,
+                AutoApproveClean: true,
+                DemandOnly: demandOnly,
+                CustomFacebookUrls: fbUrls.Length > 0 ? fbUrls : null), ct);
+
+            totalDiscovered += report.TotalDiscovered;
+            totalInserted += report.TotalInserted;
+            dupCount += report.Sources.Sum(s => s.Duplicate);
+            totalFilteredOut += report.TotalFilteredOut;
+            foreach (var s in report.Sources)
+            {
+                noteParts.Add(string.IsNullOrWhiteSpace(s.Message)
+                    ? $"{s.SourceKey}: {s.Discovered} ({s.Inserted} mới, {s.Duplicate} trùng, {s.FilteredOut} lọc)"
+                    : $"{s.SourceKey}: {s.Discovered} ({s.Inserted} mới, {s.Duplicate} trùng, {s.FilteredOut} lọc — {s.Message})");
+            }
+        }
+
+        if (!demandOnly && selectedSources.Contains("FACEBOOK"))
+        {
+            var fbKeyword = cleanKeyword.Contains(location, StringComparison.OrdinalIgnoreCase)
+                ? cleanKeyword
+                : $"{cleanKeyword} ở {location}";
+            var fbState = fbService.StartCrawl(
+                $"saleradar:{userId}",
+                fbKeyword,
+                limit,
+                location,
+                cleanKeyword,
+                requirePrice: false,
+                extraGroupUrls: fbUrls,
+                maxGroups: fbUrls.Length > 0 ? fbUrls.Length : 5);
+
+            var deadline = DateTime.UtcNow.AddSeconds(70);
+            while (fbState.Status == "RUNNING" && DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(1500, ct);
+            }
+            if (fbState.Status == "RUNNING")
+            {
+                fbService.AbortRun(fbState.RunId, $"saleradar:{userId}");
+                await Task.Delay(1000, ct);
+            }
+
+            var fbItems = fbState.Posts.Values.ToList();
+            if (fbItems.Count > 0)
+            {
+                var jsonEl = JsonSerializer.SerializeToElement(fbItems, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var imported = await importer.ImportKeywordPostsAsync(jsonEl, $"Facebook: {cleanKeyword} (ở {location})", fbState.RunId, ct, requirePrice: false);
+                totalDiscovered += fbItems.Count;
+                totalInserted += imported.Saved;
+                dupCount += imported.Duplicate;
+                totalFilteredOut += imported.Skipped;
+                noteParts.Add($"facebook: {fbItems.Count} ({imported.Saved} mới, {imported.Duplicate} trùng, {imported.Skipped} lọc)");
+            }
+            else
+            {
+                noteParts.Add($"facebook: 0 (0 mới, 0 trùng, 0 lọc — {fbState.Message})");
+            }
+        }
+
+        if (!demandOnly && selectedSources.Contains("TIKTOK"))
+        {
+            var ttKeyword = cleanKeyword.Contains(location, StringComparison.OrdinalIgnoreCase)
+                ? cleanKeyword
+                : $"{cleanKeyword} ở {location}";
+            var ttState = ttService.StartCrawl(
+                $"saleradar:{userId}",
+                ttKeyword,
+                limit,
+                location,
+                cleanKeyword,
+                requirePrice: false);
+
+            var deadline = DateTime.UtcNow.AddSeconds(75);
+            while (ttState.Status == "RUNNING" && DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(1500, ct);
+            }
+            if (ttState.Status == "RUNNING")
+            {
+                ttService.AbortRun(ttState.RunId, $"saleradar:{userId}");
+                await Task.Delay(1000, ct);
+            }
+
+            var ttItems = ttState.Videos.Values.ToList();
+            if (ttItems.Count > 0)
+            {
+                var jsonEl = JsonSerializer.SerializeToElement(ttItems, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var imported = await importer.ImportKeywordPostsAsync(jsonEl, $"TikTok: {cleanKeyword} (ở {location})", ttState.RunId, ct, requirePrice: false);
+                totalDiscovered += ttItems.Count;
+                totalInserted += imported.Saved;
+                dupCount += imported.Duplicate;
+                totalFilteredOut += imported.Skipped;
+                noteParts.Add($"tiktok: {ttItems.Count} ({imported.Saved} mới, {imported.Duplicate} trùng, {imported.Skipped} lọc)");
+            }
+            else
+            {
+                noteParts.Add($"tiktok: 0 (0 mới, 0 trùng, 0 lọc — {ttState.Message})");
+            }
+        }
+
+        var perSourceNotes = string.Join(" | ", noteParts);
+        var fullSummary = $"Từ khóa '{cleanKeyword}': Phát hiện {totalDiscovered} = Mới {totalInserted} + Trùng {dupCount} + Lọc nhiễu {totalFilteredOut}. [{perSourceNotes}]";
 
         db.SaleRadarScanLogs.Add(new SaleRadarScanLog
         {
             OwnerUserId = userId,
             TriggerType = "SALER_CRAWL",
             Status = "COMPLETED",
-            PostsScanned = report.TotalDiscovered,
-            CommentsDiscovered = report.TotalDiscovered,
-            LeadsInserted = report.TotalInserted,
+            PostsScanned = totalDiscovered,
+            CommentsDiscovered = totalDiscovered,
+            LeadsInserted = totalInserted,
             DuplicateCount = dupCount,
-            FilteredOutCount = report.TotalFilteredOut,
+            FilteredOutCount = totalFilteredOut,
             Summary = fullSummary.Length > 490 ? fullSummary[..490] : fullSummary,
             CreatedAtUtc = DateTime.UtcNow
         });
         await db.SaveChangesAsync(ct);
 
-        TempData["SuccessMessage"] = $"Đã quét ({string.Join(", ", selectedSources)}) với từ khóa \"{cleanKeyword}\": Phát hiện {report.TotalDiscovered} tin = Mới {report.TotalInserted} + Trùng {dupCount} + Lọc nhiễu {report.TotalFilteredOut}. Chi tiết: {perSourceNotes}";
+        TempData["SuccessMessage"] = $"Đã quét ({string.Join(", ", selectedSources)}) với từ khóa \"{cleanKeyword}\": Phát hiện {totalDiscovered} tin = Mới {totalInserted} + Trùng {dupCount} + Lọc nhiễu {totalFilteredOut}. Chi tiết: {perSourceNotes}";
         return RedirectToAction(nameof(Index), new { tab = demandOnly ? "buyers" : "offers" });
     }
 

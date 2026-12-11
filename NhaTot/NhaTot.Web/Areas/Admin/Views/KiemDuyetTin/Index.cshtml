@@ -33,7 +33,7 @@
 
 <!-- Tabs Lọc Trạng Thái -->
 <div class="card border-0 shadow-sm mb-4">
-    <div class="card-body p-2">
+    <div class="card-body p-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
         <ul class="nav nav-pills">
             <li class="nav-item">
                 <a class="nav-link @(currentStatus == "PENDING" ? "active" : "") fw-semibold" href="/Admin/KiemDuyetTin?trangThai=PENDING">
@@ -54,6 +54,16 @@
                 <a class="nav-link @(currentStatus == "ALL" ? "active" : "") fw-semibold" href="/Admin/KiemDuyetTin?trangThai=ALL">Tất cả tin</a>
             </li>
         </ul>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="btnBulkDeleteTin" class="btn btn-sm btn-danger fw-semibold px-3" disabled onclick="bulkDeleteTin()">
+                <i class="bi bi-trash-fill me-1"></i>Xóa đã chọn (<span id="selectedTinCount">0</span>)
+            </button>
+            <button type="button" id="btnDeleteAllTin" class="btn btn-sm btn-outline-danger fw-semibold px-3"
+                    data-bs-toggle="modal" data-bs-target="#deleteAllTinModal"
+                    @((int)(ViewBag.CountPending ?? 0) + (int)(ViewBag.CountApproved ?? 0) + (int)(ViewBag.CountRejected ?? 0) == 0 ? "disabled" : "")>
+                <i class="bi bi-exclamation-octagon-fill me-1"></i>Xóa tất cả
+            </button>
+        </div>
     </div>
 </div>
 
@@ -64,6 +74,9 @@
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
+                        <th style="width: 40px;" class="text-center">
+                            <input type="checkbox" class="form-check-input" id="chkSelectAllTin" title="Chọn tất cả trên trang" aria-label="Chọn tất cả tin trên trang" />
+                        </th>
                         <th style="width: 80px;">Mã tin</th>
                         <th>Tiêu đề tin đăng</th>
                         <th>Giá rao</th>
@@ -91,6 +104,9 @@
                                 : "null";
 
                             <tr id="row-@item.MaTin" class="@rowClass">
+                                <td class="text-center">
+                                    <input type="checkbox" class="form-check-input tin-row-checkbox" value="@item.MaTin" aria-label="Chọn tin #@item.MaTin" />
+                                </td>
                                 <td><strong>#@item.MaTin</strong></td>
                                 <td>
                                     <div class="fw-bold text-dark text-truncate" style="max-width: 280px;">@item.TieuDe</div>
@@ -187,7 +203,7 @@
                     else
                     {
                         <tr>
-                            <td colspan="8" class="text-center py-4 text-muted">Không có tin đăng nào ở trạng thái này.</td>
+                            <td colspan="9" class="text-center py-4 text-muted">Không có tin đăng nào ở trạng thái này.</td>
                         </tr>
                     }
                 </tbody>
@@ -196,6 +212,37 @@
     </div>
 
     @await Html.PartialAsync("_Pagination", ViewBag.Pagination as NhaTot.Web.Models.PaginationViewModel)
+</div>
+
+<!-- Modal cảnh báo xóa toàn bộ tin đăng -->
+@{
+    var totalAllTin = (int)(ViewBag.CountPending ?? 0) + (int)(ViewBag.CountApproved ?? 0) + (int)(ViewBag.CountRejected ?? 0);
+}
+<div class="modal fade" id="deleteAllTinModal" tabindex="-1" aria-labelledby="deleteAllTinModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title fw-bold" id="deleteAllTinModalLabel">
+                    <i class="bi bi-exclamation-triangle-fill me-2"></i>Cảnh báo: Xóa tất cả tin đăng
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">
+                    Bạn có chắc chắn muốn <strong>XÓA VĨNH VIỄN toàn bộ @totalAllTin tin đăng</strong> trong hệ thống (bao gồm tất cả các trang và mọi trạng thái)?
+                </p>
+                <div class="alert alert-danger py-2 small mb-0">
+                    <i class="bi bi-shield-exclamation me-1"></i>Hành động này sẽ xóa cả dữ liệu bất động sản, lịch hẹn, yêu thích và báo cáo liên quan. <strong>Không thể hoàn tác!</strong>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                <button type="button" id="btnConfirmDeleteAllTin" class="btn btn-danger fw-semibold" onclick="confirmDeleteAllTin()">
+                    <i class="bi bi-trash-fill me-1"></i>Xác nhận xóa tất cả
+                </button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- Modal Chi Tiết Tin Đăng -->
@@ -613,6 +660,94 @@
             } catch (e) {
                 console.error("Lỗi deleteTin:", e);
                 alert("Có lỗi kết nối khi thực hiện xóa tin đăng!");
+            }
+        }
+
+        // 4b. Chọn nhiều & xóa hàng loạt tin đăng
+        function updateBulkDeleteState() {
+            const checkboxes = Array.from(document.querySelectorAll('.tin-row-checkbox'));
+            const checked = checkboxes.filter(c => c.checked);
+            const countEl = document.getElementById('selectedTinCount');
+            const btn = document.getElementById('btnBulkDeleteTin');
+            const selectAll = document.getElementById('chkSelectAllTin');
+
+            if (countEl) countEl.textContent = checked.length;
+            if (btn) btn.disabled = checked.length === 0;
+            if (selectAll) {
+                selectAll.checked = checkboxes.length > 0 && checked.length === checkboxes.length;
+                selectAll.indeterminate = checked.length > 0 && checked.length < checkboxes.length;
+            }
+        }
+
+        document.getElementById('chkSelectAllTin')?.addEventListener('change', function () {
+            document.querySelectorAll('.tin-row-checkbox').forEach(cb => {
+                cb.checked = this.checked;
+            });
+            updateBulkDeleteState();
+        });
+
+        document.querySelectorAll('.tin-row-checkbox').forEach(cb => {
+            cb.addEventListener('change', updateBulkDeleteState);
+        });
+
+        async function bulkDeleteTin() {
+            const ids = Array.from(document.querySelectorAll('.tin-row-checkbox:checked'))
+                .map(cb => Number(cb.value))
+                .filter(id => Number.isFinite(id) && id > 0);
+            if (ids.length === 0) return;
+
+            if (!confirm(`CẢNH BÁO: Bạn có chắc chắn muốn XÓA VĨNH VIỄN ${ids.length} tin đăng đã chọn?\nHành động này không thể hoàn tác!`)) {
+                return;
+            }
+
+            const btn = document.getElementById('btnBulkDeleteTin');
+            if (btn) btn.disabled = true;
+            try {
+                const res = await fetch('/Admin/KiemDuyetTin/DeleteBatch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids })
+                });
+                const result = await res.json();
+                alert(result.message);
+                if (result.success) {
+                    location.reload();
+                } else {
+                    updateBulkDeleteState();
+                }
+            } catch (e) {
+                console.error("Lỗi bulkDeleteTin:", e);
+                alert("Có lỗi kết nối khi xóa hàng loạt tin đăng!");
+                updateBulkDeleteState();
+            }
+        }
+
+        async function confirmDeleteAllTin() {
+            const btn = document.getElementById('btnConfirmDeleteAllTin');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang xóa...';
+            }
+            try {
+                const res = await fetch('/Admin/KiemDuyetTin/DeleteAll', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                const result = await res.json();
+                alert(result.message);
+                if (result.success) {
+                    location.reload();
+                } else if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-trash-fill me-1"></i>Xác nhận xóa tất cả';
+                }
+            } catch (e) {
+                console.error("Lỗi confirmDeleteAllTin:", e);
+                alert("Có lỗi kết nối khi xóa toàn bộ tin đăng!");
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-trash-fill me-1"></i>Xác nhận xóa tất cả';
+                }
             }
         }
 

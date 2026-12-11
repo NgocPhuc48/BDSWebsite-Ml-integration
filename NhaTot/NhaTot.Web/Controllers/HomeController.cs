@@ -63,6 +63,12 @@ public class HomeController : Controller
         var totalItems = await query.CountAsync();
         page = PaginationViewModel.NormalizePage(page, pageSize, totalItems);
         ViewBag.Pagination = new PaginationViewModel(page, pageSize, totalItems);
+        if (User.IsInRole("Admin"))
+        {
+            ViewBag.PendingCrawlCount = await _context.DuLieuThuThaps
+                .AsNoTracking()
+                .CountAsync(d => d.TrangThaiXuLy == "NEW" || d.TrangThaiXuLy == "EXTRACTED" || d.TrangThaiXuLy == "NEEDS_REVIEW");
+        }
 
         // Lấy danh sách kết quả theo trang
         viewModel.TinMoiNhat = await query
@@ -176,20 +182,37 @@ public class HomeController : Controller
         const decimal baseDefaultLat = 18.6738m;
         const decimal baseDefaultLng = 105.6925m;
 
-        // Bảng tọa độ trung tâm tham chiếu cho các Huyện/Thị xã ở Nghệ An nếu có
+        // Bảng tọa độ trung tâm tham chiếu cho các Huyện/Thị xã ở Nghệ An & Hà Tĩnh
         var quanHuyenCoords = new Dictionary<string, (decimal Lat, decimal Lng)>(StringComparer.OrdinalIgnoreCase)
         {
             { "Thành phố Vinh", (18.6738m, 105.6925m) },
-            { "Thị xã Cửa Lò", (18.8012m, 105.7130m) },
-            { "Thị xã Thái Hòa", (19.3241m, 105.4389m) },
-            { "Thị xã Hoàng Mai", (19.2483m, 105.7061m) },
-            { "Huyện Nghi Lộc", (18.7833m, 105.5833m) },
-            { "Huyện Diễn Châu", (18.9833m, 105.5833m) },
-            { "Huyện Hưng Nguyên", (18.6833m, 105.6167m) },
-            { "Huyện Nam Đàn", (18.7000m, 105.4667m) }
+            { "Vinh", (18.6738m, 105.6925m) },
+            { "Cửa Lò", (18.8012m, 105.7130m) },
+            { "Thái Hòa", (19.3241m, 105.4389m) },
+            { "Hoàng Mai", (19.2483m, 105.7061m) },
+            { "Nghi Lộc", (18.7833m, 105.5833m) },
+            { "Diễn Châu", (18.9833m, 105.5833m) },
+            { "Hưng Nguyên", (18.6833m, 105.6167m) },
+            { "Nam Đàn", (18.7000m, 105.4667m) },
+            { "Đô Lương", (18.8986m, 105.3114m) },
+            { "Quỳnh Lưu", (19.1667m, 105.6333m) },
+            { "Yên Thành", (19.0167m, 105.4500m) },
+            { "Thanh Chương", (18.7667m, 105.2333m) },
+            { "Nghĩa Đàn", (19.3500m, 105.4500m) },
+            { "TP Hà Tĩnh", (18.3428m, 105.9057m) },
+            { "Thành phố Hà Tĩnh", (18.3428m, 105.9057m) },
+            { "Kỳ Anh", (18.0833m, 106.2833m) },
+            { "Nghi Xuân", (18.6333m, 105.7667m) },
+            { "Hồng Lĩnh", (18.5333m, 105.7000m) },
+            { "Thạch Hà", (18.3500m, 105.8500m) },
+            { "Cẩm Xuyên", (18.2500m, 106.0000m) },
+            { "Can Lộc", (18.4500m, 105.7667m) },
+            { "Đức Thọ", (18.5333m, 105.5833m) }
         };
 
         var pins = new List<MapLocationDto>();
+        var clusterSlotCount = new Dictionary<string, int>(StringComparer.Ordinal);
+        const double goldenAngleRad = 2.399963229728653; // ~137.508° — phân bổ đều xoắn ốc, không bao giờ trùng góc
 
         foreach (var t in tinList)
         {
@@ -208,16 +231,22 @@ public class HomeController : Controller
             }
             else
             {
-                // Tự động gán tọa độ theo Quận/Huyện hoặc Phường/Xã nếu chưa có
-                string? tenQuan = bds.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.TenQuanHuyen;
+                // Tự động gán tọa độ theo Quận/Huyện hoặc địa chỉ mô tả nếu chưa có tọa độ chính xác
+                string locationHint = string.Join(" ", new[]
+                {
+                    bds.DiaChiMoTa,
+                    bds.MaPhuongXaNavigation?.TenPhuongXa,
+                    bds.MaPhuongXaNavigation?.MaQuanHuyenNavigation?.TenQuanHuyen
+                }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
                 decimal centerLat = baseDefaultLat;
                 decimal centerLng = baseDefaultLng;
 
-                if (!string.IsNullOrEmpty(tenQuan))
+                if (!string.IsNullOrEmpty(locationHint))
                 {
                     foreach (var kvp in quanHuyenCoords)
                     {
-                        if (tenQuan.Contains(kvp.Key, StringComparison.OrdinalIgnoreCase) || kvp.Key.Contains(tenQuan, StringComparison.OrdinalIgnoreCase))
+                        if (locationHint.Contains(kvp.Key, StringComparison.OrdinalIgnoreCase))
                         {
                             centerLat = kvp.Value.Lat;
                             centerLng = kvp.Value.Lng;
@@ -226,10 +255,13 @@ public class HomeController : Controller
                     }
                 }
 
-                // Thêm độ lệch ngẫu nhiên cực nhỏ (~0.001 - 0.004 độ) dựa trên MaTin để các ghim không bị đè khít lên nhau
-                int hash = (int)(t.MaTin % 100);
-                double angle = (hash * 36.0) * Math.PI / 180.0;
-                double radius = 0.0015 + ((hash % 5) * 0.0006);
+                // Phân bổ theo xoắn ốc góc vàng (Golden Angle) để 100% ghim tách rời, không bị xếp chồng lên nhau
+                var bucketKey = $"{centerLat:F4},{centerLng:F4}";
+                var slot = clusterSlotCount.TryGetValue(bucketKey, out var cur) ? cur : 0;
+                clusterSlotCount[bucketKey] = slot + 1;
+
+                double angle = slot * goldenAngleRad;
+                double radius = 0.0028 * Math.Sqrt(slot + 1);
 
                 viDo = Math.Round(centerLat + (decimal)(radius * Math.Cos(angle)), 6);
                 kinhDo = Math.Round(centerLng + (decimal)(radius * Math.Sin(angle)), 6);

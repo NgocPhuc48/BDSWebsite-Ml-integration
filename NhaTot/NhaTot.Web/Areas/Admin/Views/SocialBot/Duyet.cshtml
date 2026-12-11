@@ -50,10 +50,10 @@
                 </div>
             </div>
             <label asp-for="Area">Diện tích (m²) — Tùy chọn với bài nhu cầu (DEMAND)</label><input asp-for="Area" type="number" min="0.01" max="9999999999.99" step="0.01" class="form-control" />
-            <p class="small text-muted">Chỉ bài chào bán/cho thuê (OFFER) đã duyệt mới được gợi ý cho người mua. Bài nhu cầu (DEMAND) đã duyệt được lưu vào LeadKhachHangNhuCau để ghép với tin bán đang bật nhận nhu cầu.</p>
+            <p class="small text-muted">Bài chào bán/cho thuê (OFFER) khi bấm <strong>Lưu, duyệt &amp; đăng trang chủ</strong> sẽ tự động xuất bản lên Trang chủ (TinDang) và gợi ý cho người mua. Bài nhu cầu (DEMAND) đã duyệt được lưu vào LeadKhachHangNhuCau để ghép với tin bán đang bật nhận nhu cầu.</p>
             <div class="d-flex flex-wrap gap-2">
                 <button name="operation" value="NEEDS_REVIEW" class="btn btn-outline-secondary">Lưu nháp</button>
-                <button name="operation" value="APPROVED" class="btn btn-success">Lưu và duyệt</button>
+                <button name="operation" value="APPROVED" class="btn btn-success">Lưu, duyệt &amp; đăng trang chủ</button>
                 <button name="operation" value="REJECTED" class="btn btn-outline-danger">Từ chối</button>
             </div>
         </form>

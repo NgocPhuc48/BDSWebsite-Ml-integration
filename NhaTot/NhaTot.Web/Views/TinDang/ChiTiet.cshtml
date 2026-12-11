@@ -4,17 +4,78 @@
 @{
     ViewData["Title"] = Model.TinDang?.TieuDe ?? "Chi tiết tin đăng";
     
+    List<string> ParseImageList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        var trimmed = raw.Trim();
+        List<string> items;
+        if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+        {
+            try
+            {
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<List<string>>(trimmed);
+                items = parsed?.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList() ?? new List<string>();
+            }
+            catch
+            {
+                items = trimmed
+                    .Trim('[', ']')
+                    .Split(new[] { ',', ';', '|', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(x => x.Trim('"', '\'', ' '))
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .ToList();
+            }
+        }
+        else
+        {
+            items = trimmed
+                .Trim('[', ']')
+                .Split(new[] { ',', ';', '|', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(x => x.Trim('"', '\'', ' '))
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .ToList();
+        }
+
+        // Lọc trùng theo đường dẫn và kích thước/nội dung file local (tránh hiển thị 2 ảnh giống hệt nhau)
+        var unique = new List<string>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFileHashes = new HashSet<string>(StringComparer.Ordinal);
+        var env = Context.RequestServices.GetService(typeof(Microsoft.AspNetCore.Hosting.IWebHostEnvironment)) as Microsoft.AspNetCore.Hosting.IWebHostEnvironment;
+        var webRoot = env?.WebRootPath;
+
+        foreach (var path in items)
+        {
+            if (!seenPaths.Add(path)) continue;
+            if (!string.IsNullOrWhiteSpace(webRoot) && path.StartsWith("/uploads/crawled/", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var abs = System.IO.Path.Combine(webRoot, path.TrimStart('/').Replace('/', System.IO.Path.DirectorySeparatorChar));
+                    if (System.IO.File.Exists(abs))
+                    {
+                        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.IO.File.ReadAllBytes(abs)));
+                        if (!seenFileHashes.Add(hash)) continue;
+                    }
+                }
+                catch { }
+            }
+            unique.Add(path);
+        }
+        return unique;
+    }
+
     // Xử lý danh sách ảnh BĐS
-    var dsAnh = !string.IsNullOrEmpty(Model.TinDang?.DanhSachAnhDatDai)
-        ? Model.TinDang.DanhSachAnhDatDai.Split(new[] { ',', ';', '|', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-        : new List<string>();
+    var dsAnh = ParseImageList(Model.TinDang?.DanhSachAnhDatDai);
 
     // Xử lý danh sách ảnh Sổ đỏ / Sổ hồng
-    var dsAnhSoDo = !string.IsNullOrEmpty(Model.TinDang?.DanhSachAnhSoDoSoHong)
-        ? Model.TinDang.DanhSachAnhSoDoSoHong.Split(new[] { ',', ';', '|', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-        : new List<string>();
+    var dsAnhSoDo = ParseImageList(Model.TinDang?.DanhSachAnhSoDoSoHong);
 
-    var tenNguoiDang = Model.NguoiDang?.HoTen;
+    var tenNguoiDang = Model.IsCrawledListing
+        ? (Model.CrawledSellerName ?? $"Người bán từ {Model.CrawledSourceLabel ?? "Facebook"}")
+        : Model.NguoiDang?.HoTen;
+    var sdtNguoiDang = Model.IsCrawledListing
+        ? (Model.CrawledSellerPhone ?? "Xem trong bài viết gốc")
+        : (Model.NguoiDang?.SoDienThoai ?? "Chưa cập nhật SĐT");
     var chuCai = !string.IsNullOrEmpty(tenNguoiDang) ? tenNguoiDang[0].ToString().ToUpper() : "U";
 
     var bds = Model.BatDongSan;
@@ -72,14 +133,18 @@
                 @if (dsAnh.Any())
                 {
                     <img id="anhChinh" src="@dsAnh[0]" class="img-fluid rounded-4 border w-100" style="max-height: 450px; object-fit: cover;" alt="Hình ảnh bất động sản"
-                         onerror="this.onerror=null; this.src='@defaultPreviewImg';" />
+                         onerror="this.style.display='none'; document.getElementById('anhFallbackPlaceholder')?.classList.remove('d-none');" />
+                    <div id="anhFallbackPlaceholder" class="d-none bg-light border rounded-4 text-center py-5 text-muted">
+                        <i class="bi bi-images fs-2 d-block mb-2 text-secondary"></i>
+                        <span class="small">Tin đăng chưa có hình ảnh thực tế</span>
+                    </div>
                     @if (dsAnh.Count > 1)
                     {
                         <div class="d-flex gap-2 mt-2 flex-wrap">
                             @foreach (var a in dsAnh)
                             {
                                 <img src="@a" class="rounded border" style="width:80px;height:60px;object-fit:cover;cursor:pointer;"
-                                     onclick="document.getElementById('anhChinh').src=this.src"
+                                     onclick="const main=document.getElementById('anhChinh'); main.src=this.src; main.style.display=''; document.getElementById('anhFallbackPlaceholder')?.classList.add('d-none');"
                                      onerror="this.style.display='none';" alt="Ảnh thu nhỏ" />
                             }
                         </div>
@@ -146,7 +211,16 @@
             <div class="card mb-4 border shadow-sm rounded-4">
                 <div class="card-header bg-white fw-bold border-bottom">Mô tả chi tiết</div>
                 <div class="card-body">
-                    <p class="mb-0" style="white-space: pre-line;">@Model.TinDang?.MoTa</p>
+                    @{
+                        var cleanMoTa = string.IsNullOrWhiteSpace(Model.TinDang?.MoTa)
+                            ? ""
+                            : System.Text.RegularExpressions.Regex.Replace(
+                                Model.TinDang.MoTa,
+                                @"(?:\r?\n)*(?:Liên hệ \(từ bài gốc\):[^\r\n]*|Nguồn tổng hợp:[^\r\n]*|Link bài gốc:[^\r\n]*)",
+                                "",
+                                System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+                    }
+                    <p class="mb-0" style="white-space: pre-line;">@cleanMoTa</p>
                 </div>
             </div>
 
@@ -392,16 +466,34 @@
         <div class="col-lg-4">
             <div class="card mb-4 shadow-sm border-0 rounded-4" style="position: sticky; top: 90px; z-index: 10;">
                 <div class="card-body p-4">
-                    <h5 class="card-title fw-bold">Thông tin người đăng</h5>
+                    <h5 class="card-title fw-bold">@(Model.IsCrawledListing ? "Thông tin người bán" : "Thông tin người đăng")</h5>
                     <div class="d-flex align-items-center my-3">
-                        <div class="bg-primary text-white rounded-circle text-center me-3" style="width:50px; height:50px; line-height:50px; font-size:20px;">
+                        <div class="bg-primary text-white rounded-circle text-center me-3 flex-shrink-0" style="width:50px; height:50px; line-height:50px; font-size:20px;">
                             @chuCai
                         </div>
-                        <div>
-                            <h6 class="m-0 fw-bold">@(string.IsNullOrWhiteSpace(tenNguoiDang) ? "Người dùng" : tenNguoiDang)</h6>
-                            <small class="text-muted">@(Model.NguoiDang?.SoDienThoai ?? "Chưa cập nhật SĐT")</small>
+                        <div class="min-w-0">
+                            <h6 class="m-0 fw-bold text-truncate">@(string.IsNullOrWhiteSpace(tenNguoiDang) ? "Người dùng" : tenNguoiDang)</h6>
+                            <small class="text-muted d-block">@sdtNguoiDang</small>
+                            @if (Model.IsCrawledListing)
+                            {
+                                <div class="d-flex flex-wrap gap-1 mt-1">
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                                        <i class="bi @(string.Equals(Model.CrawledSourceLabel, "TikTok", StringComparison.OrdinalIgnoreCase) ? "bi-tiktok" : "bi-facebook") me-1"></i>Nguồn: @(Model.CrawledSourceLabel ?? "Facebook")
+                                    </span>
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                        <i class="bi bi-patch-check-fill me-1"></i>Admin đã duyệt
+                                    </span>
+                                </div>
+                            }
                         </div>
                     </div>
+
+                    @if (Model.IsCrawledListing && Uri.TryCreate(Model.CrawledOriginalUrl, UriKind.Absolute, out var origPostUri) && (origPostUri.Scheme == "https" || origPostUri.Scheme == "http"))
+                    {
+                        <a href="@origPostUri.AbsoluteUri" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark w-100 mb-2 py-2 fw-semibold">
+                            <i class="bi bi-box-arrow-up-right me-1"></i> Xem bài đăng gốc
+                        </a>
+                    }
 
                     <button type="button" class="btn btn-outline-primary w-100 mb-2 py-2 fw-semibold" onclick="moModalDatLich()">
                         <i class="bi bi-calendar-check me-1"></i> Hẹn xem nhà

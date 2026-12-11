@@ -28,7 +28,8 @@ public sealed record FacebookPostItem(
     decimal? Area,
     string Address,
     string? Province,
-    string Phone);
+    string Phone,
+    IReadOnlyList<string>? Images = null);
 
 public sealed class FacebookCrawlRunState
 {
@@ -57,7 +58,8 @@ internal sealed record FacebookRawCandidate(
     long CreationTime,
     long Likes,
     long CommentCount,
-    long ShareCount);
+    long ShareCount,
+    IReadOnlyList<string> Images);
 
 /// <summary>
 /// Dịch vụ cào dữ liệu Facebook chạy ẩn (Headless) bằng C# Playwright — cùng kiến trúc với TikTokPlaywrightService:
@@ -76,14 +78,34 @@ public sealed class FacebookPlaywrightService : IDisposable
         "https://www.facebook.com/groups/1487254131597952/",
         "https://www.facebook.com/groups/muabanchothuenhadatnghean/",
         "https://www.facebook.com/groups/batdongsanngheanhatinh/",
-        "https://www.facebook.com/groups/muabannhadattpvinhnghean/"
+        "https://www.facebook.com/groups/muabannhadattpvinhnghean/",
+        "https://www.facebook.com/groups/nhadatthanhphovinh/",
+        "https://www.facebook.com/groups/batdongsanvinhnghean/",
+        "https://www.facebook.com/groups/muabannhadatnghean/",
+        "https://www.facebook.com/groups/chothuenhaphongtrotpvinh/",
+        "https://www.facebook.com/groups/batdongsancualonghean/",
+        "https://www.facebook.com/groups/nhadatnghilochungnguyen/",
+        "https://www.facebook.com/groups/nhadatdienchauquynhluu/",
+        "https://www.facebook.com/groups/batdongsandoluongnghean/",
+        "https://www.facebook.com/groups/muabannhadatthanhphovinh/",
+        "https://www.facebook.com/groups/chungcutpvinh/",
+        "https://www.facebook.com/groups/datnenvinhnghean/"
     ];
 
     private static readonly string[] DefaultHaTinhGroups =
     [
         "https://www.facebook.com/groups/muabannhadathatinh/",
         "https://www.facebook.com/groups/batdongsanhatinh/",
-        "https://www.facebook.com/groups/1487254131597952/"
+        "https://www.facebook.com/groups/1487254131597952/",
+        "https://www.facebook.com/groups/batdongsanngheanhatinh/",
+        "https://www.facebook.com/groups/nhadattphatinh/",
+        "https://www.facebook.com/groups/muabannhadattphatinh/",
+        "https://www.facebook.com/groups/batdongsankyanhhatinh/",
+        "https://www.facebook.com/groups/batdongsannghixuanhatinh/",
+        "https://www.facebook.com/groups/nhadathonglinhhatinh/",
+        "https://www.facebook.com/groups/chothuenhaphongtrohatinh/",
+        "https://www.facebook.com/groups/datnenhatinh/",
+        "https://www.facebook.com/groups/batdongsancamxuyenhatinh/"
     ];
 
     private static readonly Regex GroupUrlRegex = new(
@@ -94,12 +116,20 @@ public sealed class FacebookPlaywrightService : IDisposable
         @"\b(khoi to|doi tuong|lua dao|chiem doat|bat giu|tam giam|cong an|canh sat|toa an|xet xu|bi can|bi cao|truy to|pham toi|thu doan|gian doi|huy dong von|vu an|tai nan giao thong)\b",
         RegexOptions.Compiled);
 
+    private static readonly Regex StoryWarningCommentaryPattern = new(
+        @"\b(chuyen kho tin|bai hoc canh tinh|canh tinh|canh bao|vi du bang|mot cau chuyen|1 cau chuyen|cau chuyen co that|a ban cho b|chia se kinh nghiem|kinh nghiem mua|kinh nghiem di mua|luu y khi mua|bay dat coc|mat coc|mat trang|tranh chap|boc phot|to cao|kien tung|luat dat dai|luat su tu van|nghi dinh|thong tu|quy dinh moi|sot dat|bong bong|phan tich thi truong|nhan dinh thi truong|du bao gia|ngao gia|tam su|goc canh bao|goc boc phot|goc tim nguoi|tim nguoi than|tim giay to|nhat duoc|roi giay to|mat giay to|bi mat xe|su that dang sau|su that ve|hay tinh tao|dung de bi lua|chieu tro)\b",
+        RegexOptions.Compiled);
+
     private static readonly Regex IrrelevantPattern = new(
-        @"\b(tuyen dung|tuyen nhan vien|tuyen ctv|tim viec|viec lam|vay von|cho vay|cam do|my pham|quan ao|giay dep|sim so dep|ca cuoc|lo de|cho thue xe|thue xe tu lai|thue vay|thue ao cuoi|thue loa dai|chuyen nha tron goi|chuyen tro|boc vac|may xuc|gian giao|giup viec|tap vu)\b",
+        @"\b(tuyen dung|tuyen nhan vien|tuyen ctv|tuyen sale|tuyen moi gioi|tuyen tho|tim viec|viec lam|vay von|cho vay|cam do|dao han|lai suat ngan hang|ho tro vay von|nhan lam so|dich vu lam so|dich vu sang ten|dich vu cong chung|xay nha tron goi|thiet ke thi cong|sua chua nha|chong tham|khoan gieng|lap dat camera|ban vat lieu|thanh ly|my pham|quan ao|giay dep|sim so dep|ca cuoc|lo de|cho thue xe|thue xe tu lai|thue vay|thue ao cuoi|thue loa dai|chuyen nha tron goi|chuyen tro|boc vac|may xuc|gian giao|giup viec|tap vu)\b",
         RegexOptions.Compiled);
 
     private static readonly Regex DiscussionQuestionPattern = new(
-        @"\b(cho minh hoi|cho em hoi|cho toi hoi|moi nguoi cho hoi|anh chi cho hoi|cac bac cho hoi|ai da mua|co nen mua|xin kinh nghiem|xin review|xin y kien|nho moi nguoi tu van|nho anh chi tu van|tu van giup minh|tu van giup em|dang tim hieu)\b",
+        @"\b(cho minh hoi|cho em hoi|cho toi hoi|moi nguoi cho hoi|anh chi cho hoi|cac bac cho hoi|ai da mua|co nen mua|xin kinh nghiem|xin review|xin y kien|nho moi nguoi tu van|nho anh chi tu van|tu van giup minh|tu van giup em|dang tim hieu|cho hoi o vinh|cho hoi o nghe an|cho hoi o ha tinh)\b",
+        RegexOptions.Compiled);
+
+    private static readonly Regex BuyerDemandPattern = new(
+        @"\b(can mua|tim mua|muon mua|khach can mua|khach tim mua|khach tim dat|khach tim nha|co khach tim|em can tim|minh can tim|toi can tim|can tim mua|tai chinh .{0,30}(?:can tim|tim mua|can mua))\b",
         RegexOptions.Compiled);
 
     private static readonly Regex RentActionPattern = new(
@@ -339,10 +369,45 @@ public sealed class FacebookPlaywrightService : IDisposable
             }
         }
 
-        // 3. Bổ sung danh sách Group công khai dự phòng theo tỉnh
+        // 2b. Dự phòng tìm thêm qua DuckDuckGo HTML nếu Bing RSS chưa đủ số nhóm yêu cầu
+        if (result.Count < discoveryCap)
+        {
+            var ddgTasks = queries.Take(3).Select(async query =>
+            {
+                var urls = new List<string>();
+                try
+                {
+                    var ddgUrl = $"https://html.duckduckgo.com/html/?q={Uri.EscapeDataString(query)}";
+                    var html = await DiscoveryHttp.GetStringAsync(ddgUrl, ct);
+                    foreach (Match m in Regex.Matches(html, @"https?%3A%2F%2F(?:www\.|m\.)?facebook\.com%2Fgroups%2F[^&""'\s]+|https?://(?:www\.|m\.)?facebook\.com/groups/[^""'\s<>]+", RegexOptions.IgnoreCase))
+                    {
+                        urls.Add(Uri.UnescapeDataString(m.Value));
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua nếu DuckDuckGo bị timeout
+                }
+                return urls;
+            }).ToArray();
+
+            foreach (var batch in await Task.WhenAll(ddgTasks))
+            {
+                foreach (var u in batch)
+                {
+                    if (result.Count >= discoveryCap) break;
+                    AddIfValid(u);
+                }
+            }
+        }
+
+        // 3. Bổ sung danh sách Group công khai dự phòng theo tỉnh cho đủ số lượng yêu cầu
         var defaults = state.TargetRegion == "Hà Tĩnh" ? DefaultHaTinhGroups : DefaultNgheAnGroups;
         foreach (var url in defaults)
+        {
+            if (result.Count >= discoveryCap) break;
             AddIfValid(url);
+        }
 
         return result;
     }
@@ -552,7 +617,7 @@ public sealed class FacebookPlaywrightService : IDisposable
             try
             {
                 using var doc = JsonDocument.Parse(trimmed);
-                WalkGraphQlNode(doc.RootElement, groupUrl, groupName, localCandidates, null, null, null, 0, 0, 0, 0);
+                WalkGraphQlNode(doc.RootElement, groupUrl, groupName, localCandidates, null, null, null, 0, 0, 0, 0, null);
             }
             catch
             {
@@ -585,6 +650,12 @@ public sealed class FacebookPlaywrightService : IDisposable
     private static FacebookRawCandidate MergeCandidate(FacebookRawCandidate a, FacebookRawCandidate b)
     {
         var bestUrl = PreferGroupPostUrl(a.PostUrl, b.PostUrl);
+        var mergedImages = a.Images
+            .Concat(b.Images)
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(6)
+            .ToArray();
         return new FacebookRawCandidate(
             a.Fingerprint,
             !string.IsNullOrWhiteSpace(a.PostId) ? a.PostId : b.PostId,
@@ -595,7 +666,8 @@ public sealed class FacebookPlaywrightService : IDisposable
             Math.Max(a.CreationTime, b.CreationTime),
             Math.Max(a.Likes, b.Likes),
             Math.Max(a.CommentCount, b.CommentCount),
-            Math.Max(a.ShareCount, b.ShareCount));
+            Math.Max(a.ShareCount, b.ShareCount),
+            mergedImages);
     }
 
     private static string PreferGroupPostUrl(string a, string b)
@@ -622,7 +694,8 @@ public sealed class FacebookPlaywrightService : IDisposable
         long inheritedTime,
         long inheritedLikes,
         long inheritedComments,
-        long inheritedShares)
+        long inheritedShares,
+        IReadOnlyList<string>? inheritedImages)
     {
         if (el.ValueKind == JsonValueKind.Object)
         {
@@ -633,6 +706,18 @@ public sealed class FacebookPlaywrightService : IDisposable
             var likes = inheritedLikes;
             var comments = inheritedComments;
             var shares = inheritedShares;
+            var images = inheritedImages;
+
+            if (el.TryGetProperty("attachments", out var attEl) && attEl.ValueKind == JsonValueKind.Array && attEl.GetArrayLength() > 0)
+            {
+                var found = ExtractAttachmentImages(attEl);
+                if (found.Count > 0)
+                {
+                    images = images is { Count: > 0 }
+                        ? images.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray()
+                        : found;
+                }
+            }
 
             if (el.TryGetProperty("post_id", out var pidEl) && pidEl.ValueKind == JsonValueKind.String)
             {
@@ -710,7 +795,8 @@ public sealed class FacebookPlaywrightService : IDisposable
                         time,
                         likes,
                         comments,
-                        shares);
+                        shares,
+                        images ?? []);
 
                     sink[fp] = sink.TryGetValue(fp, out var existing) ? MergeCandidate(existing, cand) : cand;
                 }
@@ -718,16 +804,84 @@ public sealed class FacebookPlaywrightService : IDisposable
 
             foreach (var prop in el.EnumerateObject())
             {
-                WalkGraphQlNode(prop.Value, groupUrl, groupName, sink, url, postId, author, time, likes, comments, shares);
+                WalkGraphQlNode(prop.Value, groupUrl, groupName, sink, url, postId, author, time, likes, comments, shares, images);
             }
         }
         else if (el.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in el.EnumerateArray())
             {
-                WalkGraphQlNode(item, groupUrl, groupName, sink, inheritedUrl, inheritedPostId, inheritedAuthor, inheritedTime, inheritedLikes, inheritedComments, inheritedShares);
+                WalkGraphQlNode(item, groupUrl, groupName, sink, inheritedUrl, inheritedPostId, inheritedAuthor, inheritedTime, inheritedLikes, inheritedComments, inheritedShares, inheritedImages);
             }
         }
+    }
+
+    private static string GetCanonicalImageKey(string uri)
+    {
+        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed))
+        {
+            var fileName = Path.GetFileName(parsed.AbsolutePath);
+            if (!string.IsNullOrWhiteSpace(fileName) && fileName.Contains('.'))
+                return fileName.ToLowerInvariant();
+            return (parsed.Host + parsed.AbsolutePath).ToLowerInvariant();
+        }
+        return uri.ToLowerInvariant();
+    }
+
+    private static List<string> ExtractAttachmentImages(JsonElement root)
+    {
+        var list = new List<string>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Collect(JsonElement node, int depth)
+        {
+            if (depth > 10 || list.Count >= 10) return;
+            if (node.ValueKind == JsonValueKind.Object)
+            {
+                // Mỗi node media chỉ lấy 1 ảnh đại diện tốt nhất (ưu tiên photo_image -> viewer_image -> image)
+                foreach (var imgKey in new[] { "photo_image", "viewer_image", "image", "flexible_height_share_image" })
+                {
+                    if (node.TryGetProperty(imgKey, out var imgObj) && imgObj.ValueKind == JsonValueKind.Object
+                        && imgObj.TryGetProperty("uri", out var uriEl) && uriEl.ValueKind == JsonValueKind.String)
+                    {
+                        var uri = (uriEl.GetString() ?? "").Trim();
+                        var width = imgObj.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out var w) ? w : 400;
+                        if (width >= 180
+                            && uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                            && (uri.Contains("fbcdn.net", StringComparison.OrdinalIgnoreCase) || uri.Contains("scontent", StringComparison.OrdinalIgnoreCase))
+                            && !uri.Contains("emoji.php", StringComparison.OrdinalIgnoreCase)
+                            && !uri.Contains("rsrc.php", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var canonicalKey = GetCanonicalImageKey(uri);
+                            if (seenKeys.Add(canonicalKey))
+                            {
+                                list.Add(uri);
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                foreach (var prop in node.EnumerateObject())
+                {
+                    if (prop.Name is "attachments" or "styles" or "attachment" or "media" or "all_subattachments" or "subattachments" or "nodes" or "target")
+                    {
+                        Collect(prop.Value, depth + 1);
+                    }
+                }
+            }
+            else if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in node.EnumerateArray())
+                {
+                    Collect(item, depth + 1);
+                    if (list.Count >= 10) return;
+                }
+            }
+        }
+
+        Collect(root, 0);
+        return list;
     }
 
     private static string StripQuery(string url)
@@ -755,6 +909,8 @@ public sealed class FacebookPlaywrightService : IDisposable
         var deobfuscated = Regex.Replace(proseOnly, @"(?<=[a-z])[._\-]+(?=[a-z])", "");
 
         if (NewsCrimePattern.IsMatch(proseOnly) || NewsCrimePattern.IsMatch(deobfuscated))
+            return null;
+        if (StoryWarningCommentaryPattern.IsMatch(proseOnly) || StoryWarningCommentaryPattern.IsMatch(deobfuscated))
             return null;
         if (IrrelevantPattern.IsMatch(proseOnly) || DiscussionQuestionPattern.IsMatch(proseOnly))
             return null;
@@ -800,6 +956,8 @@ public sealed class FacebookPlaywrightService : IDisposable
                 return null;
             if (Regex.IsMatch(proseOnly, @"\b(cho thue|can thue|tim thue)\b") && !ExplicitSalePattern.IsMatch(proseOnly))
                 return null;
+            if (BuyerDemandPattern.IsMatch(proseOnly) && !ExplicitSalePattern.IsMatch(proseOnly))
+                return null;
             if (string.IsNullOrWhiteSpace(extracted.Type))
                 return null;
 
@@ -810,9 +968,21 @@ public sealed class FacebookPlaywrightService : IDisposable
 
         var address = RealEstateTextExtractor.ExtractAddress(cleanText);
         var phone = RealEstateTextExtractor.ExtractPhonesDisplay(cleanText);
+        var hasPhone = !string.IsNullOrWhiteSpace(phone) && phone != "—";
+        var hasArea = extracted.Area.HasValue && extracted.Area.Value > 0;
         var hasSpecificAddress = address != "—" && !Regex.IsMatch(address, @"^(TP Vinh|TP Hà Tĩnh|Nghệ An|Hà Tĩnh)$", RegexOptions.IgnoreCase);
-        if (!hasPrice && !extracted.Area.HasValue && !hasSpecificAddress)
+
+        // Chặn bài kể chuyện/bàn tán chỉ có con số tiền mà không có diện tích, không có địa chỉ cụ thể và không có SĐT
+        if (!hasArea && !hasSpecificAddress && !hasPhone)
             return null;
+
+        if (!isRent)
+        {
+            var hasListingCue = ExplicitSalePattern.IsMatch(proseOnly)
+                || Regex.IsMatch(proseOnly, @"\b(so do|so hong|bia hong|chinh chu|gia chi|gia cong khai|lien he|lh\b|dien tich|mat tien|duong rong)\b");
+            if (!hasListingCue && !(hasArea && hasSpecificAddress))
+                return null;
+        }
 
         var priceDisplay = FormatPriceDisplay(exactPrice, priceMin, priceMax);
         var priceSource = hasPrice ? "Từ bài viết Facebook" : "";
@@ -839,7 +1009,8 @@ public sealed class FacebookPlaywrightService : IDisposable
             Area: extracted.Area,
             Address: address,
             Province: province,
-            Phone: phone);
+            Phone: phone,
+            Images: c.Images);
     }
 
     private static string FormatPriceDisplay(decimal? exact, decimal? min, decimal? max)

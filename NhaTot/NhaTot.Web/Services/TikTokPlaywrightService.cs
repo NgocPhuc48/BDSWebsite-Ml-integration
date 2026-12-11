@@ -30,7 +30,8 @@ public sealed record TikTokVideoItem(
     decimal? Area,
     string Address,
     string? Province,
-    string Phone);
+    string Phone,
+    string? CoverUrl = null);
 
 public sealed class TikTokCrawlRunState
 {
@@ -619,7 +620,8 @@ public sealed class TikTokPlaywrightService : IDisposable
             Area: extracted.Area,
             Address: address,
             Province: province,
-            Phone: phoneStr);
+            Phone: phoneStr,
+            CoverUrl: c.CoverUrl);
     }
 
     private static async Task<string> DownloadWebVttTranscriptAsync(string? subtitleUrl, CancellationToken ct)

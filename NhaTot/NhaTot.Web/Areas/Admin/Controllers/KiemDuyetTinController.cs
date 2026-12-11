@@ -301,6 +301,121 @@ public async Task<IActionResult> GetDetail(long id)
         }
     }
 
+    // POST: Admin/KiemDuyetTin/DeleteBatch (Xóa hàng loạt các tin đăng đã chọn)
+    [HttpPost]
+    public async Task<IActionResult> DeleteBatch([FromBody] DeleteBatchRequest? request)
+    {
+        var ids = (request?.Ids ?? [])
+            .Where(x => x > 0)
+            .Distinct()
+            .ToList();
+
+        if (ids.Count == 0)
+            return Json(new { success = false, message = "Vui lòng chọn ít nhất 1 tin đăng để xóa." });
+
+        try
+        {
+            var items = await _context.TinDangs
+                .Where(t => ids.Contains(t.MaTin))
+                .ToListAsync();
+
+            if (items.Count == 0)
+                return Json(new { success = false, message = "Không tìm thấy tin đăng nào để xóa." });
+
+            var foundIds = items.Select(t => t.MaTin).ToList();
+            var bdsIds = items.Where(t => t.MaBds.HasValue).Select(t => t.MaBds!.Value).Distinct().ToList();
+
+            var matchResults = await _context.MatchResults.Where(x => x.ListingId.HasValue && foundIds.Contains(x.ListingId.Value)).ToListAsync();
+            if (matchResults.Count > 0)
+            {
+                var matchIds = matchResults.Select(m => m.Id).ToList();
+                var outboxes = await _context.EmailOutboxes.Where(e => matchIds.Contains(e.MatchResultId)).ToListAsync();
+                if (outboxes.Count > 0) _context.EmailOutboxes.RemoveRange(outboxes);
+                _context.MatchResults.RemoveRange(matchResults);
+            }
+
+            _context.LichSuGiaTins.RemoveRange(_context.LichSuGiaTins.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+            _context.LichHens.RemoveRange(_context.LichHens.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+            _context.YeuThiches.RemoveRange(_context.YeuThiches.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+            _context.BaoCaoTinDangs.RemoveRange(_context.BaoCaoTinDangs.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+
+            _context.TinDangs.RemoveRange(items);
+            await _context.SaveChangesAsync();
+
+            foreach (var maBds in bdsIds)
+            {
+                bool conTinKhac = await _context.TinDangs.AnyAsync(t => t.MaBds == maBds);
+                if (!conTinKhac)
+                {
+                    _context.ChiTietNhas.RemoveRange(_context.ChiTietNhas.Where(c => c.MaBds == maBds));
+                    _context.ChiTietDats.RemoveRange(_context.ChiTietDats.Where(c => c.MaBds == maBds));
+                    _context.LichSuDinhGias.RemoveRange(_context.LichSuDinhGias.Where(c => c.MaBds == maBds));
+                    var bds = await _context.BatDongSans.FindAsync(maBds);
+                    if (bds != null) _context.BatDongSans.Remove(bds);
+                }
+            }
+            await _context.SaveChangesAsync();
+
+            return Json(new { success = true, deleted = items.Count, message = $"Đã xóa vĩnh viễn {items.Count} tin đăng!" });
+        }
+        catch (Exception ex)
+        {
+            return Json(new { success = false, message = "Lỗi khi xóa hàng loạt: " + ex.Message });
+        }
+    }
+
+    // POST: Admin/KiemDuyetTin/DeleteAll (Xóa vĩnh viễn toàn bộ tin đăng trong hệ thống)
+    [HttpPost]
+    public async Task<IActionResult> DeleteAll()
+    {
+        try
+        {
+            var items = await _context.TinDangs.ToListAsync();
+            if (items.Count == 0)
+                return Json(new { success = false, message = "Hiện không có tin đăng nào để xóa." });
+
+            var foundIds = items.Select(t => t.MaTin).ToList();
+            var bdsIds = items.Where(t => t.MaBds.HasValue).Select(t => t.MaBds!.Value).Distinct().ToList();
+
+            var matchResults = await _context.MatchResults.Where(x => x.ListingId.HasValue && foundIds.Contains(x.ListingId.Value)).ToListAsync();
+            if (matchResults.Count > 0)
+            {
+                var matchIds = matchResults.Select(m => m.Id).ToList();
+                var outboxes = await _context.EmailOutboxes.Where(e => matchIds.Contains(e.MatchResultId)).ToListAsync();
+                if (outboxes.Count > 0) _context.EmailOutboxes.RemoveRange(outboxes);
+                _context.MatchResults.RemoveRange(matchResults);
+            }
+
+            _context.LichSuGiaTins.RemoveRange(_context.LichSuGiaTins.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+            _context.LichHens.RemoveRange(_context.LichHens.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+            _context.YeuThiches.RemoveRange(_context.YeuThiches.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+            _context.BaoCaoTinDangs.RemoveRange(_context.BaoCaoTinDangs.Where(x => x.MaTin.HasValue && foundIds.Contains(x.MaTin.Value)));
+
+            _context.TinDangs.RemoveRange(items);
+            await _context.SaveChangesAsync();
+
+            foreach (var maBds in bdsIds)
+            {
+                bool conTinKhac = await _context.TinDangs.AnyAsync(t => t.MaBds == maBds);
+                if (!conTinKhac)
+                {
+                    _context.ChiTietNhas.RemoveRange(_context.ChiTietNhas.Where(c => c.MaBds == maBds));
+                    _context.ChiTietDats.RemoveRange(_context.ChiTietDats.Where(c => c.MaBds == maBds));
+                    _context.LichSuDinhGias.RemoveRange(_context.LichSuDinhGias.Where(c => c.MaBds == maBds));
+                    var bds = await _context.BatDongSans.FindAsync(maBds);
+                    if (bds != null) _context.BatDongSans.Remove(bds);
+                }
+            }
+            await _context.SaveChangesAsync();
+
+            return Json(new { success = true, deleted = items.Count, message = $"Đã xóa vĩnh viễn toàn bộ {items.Count} tin đăng!" });
+        }
+        catch (Exception ex)
+        {
+            return Json(new { success = false, message = "Lỗi khi xóa toàn bộ tin đăng: " + ex.Message });
+        }
+    }
+
     // POST: Admin/KiemDuyetTin/TimNguoiMuaMxh/5
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -332,5 +447,10 @@ public class RejectRequest
 {
     public long Id { get; set; }
     public string LyDo { get; set; } = string.Empty;
+}
+
+public class DeleteBatchRequest
+{
+    public List<long> Ids { get; set; } = [];
 }
 

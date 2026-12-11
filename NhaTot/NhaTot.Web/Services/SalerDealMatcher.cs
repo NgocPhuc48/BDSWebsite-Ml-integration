@@ -525,7 +525,7 @@ public static class SalerDealMatcher
             IntentScore = 88m,
             IntentReasons = "Bài đăng nhu cầu mua (DEMAND)",
             Status = "NEW",
-            CreatedAtUtc = row.NgayDangNguon ?? row.NgayThuThap ?? DateTime.UtcNow
+            CreatedAtUtc = row.NgayThuThap ?? row.NgayDangNguon ?? DateTime.UtcNow
         };
     }
 
@@ -593,7 +593,12 @@ public static class SalerDealMatcher
         {
             OfferKey = $"CRAWL_{row.MaDuLieu}",
             SourceDataId = row.MaDuLieu,
-            SourceLabel = row.MaNguonNavigation?.TenNguon ?? "Nguồn ngoài",
+            SourceLabel = row.MaNguonNavigation?.TenNguon
+                ?? (row.Urltin != null && row.Urltin.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase)
+                    ? "Tool Cào TikTok"
+                    : row.Urltin != null && row.Urltin.Contains("facebook.com", StringComparison.OrdinalIgnoreCase)
+                        ? "Tool Cào Facebook"
+                        : "Nguồn ngoài"),
             Title = cleanTitle,
             PriceVnd = price,
             PriceDisplay = priceText,
@@ -606,7 +611,7 @@ public static class SalerDealMatcher
             SellerName = "Người đăng nguồn ngoài",
             SellerPhone = ExtractPhone(rawText),
             ListingUrl = row.Urltin,
-            CreatedAtUtc = row.NgayDangNguon ?? row.NgayThuThap ?? DateTime.UtcNow
+            CreatedAtUtc = row.NgayThuThap ?? row.NgayDangNguon ?? DateTime.UtcNow
         };
     }
 

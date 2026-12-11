@@ -621,7 +621,18 @@ public static class SocialBotSchemaInitializer
         await EnsureColumnAsync("LeadKhachHangNhuCau", "CreatedByUserId", "bigint NULL", "bigint NULL");
 
         // Extend MucTieuTheoDoiGia, TinDang, NguoiDung (all opt-in flags default to 0/false)
+        await EnsureColumnAsync("MucTieuTheoDoiGia", "MaTinh", "int NULL", "int NULL");
+        await EnsureColumnAsync("MucTieuTheoDoiGia", "MaQuanHuyen", "int NULL", "int NULL");
+        await EnsureColumnAsync("MucTieuTheoDoiGia", "MaPhuongXa", "int NULL", "int NULL");
         await EnsureColumnAsync("MucTieuTheoDoiGia", "EmailNotificationsEnabled", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
+        if (isSqlServer)
+        {
+            await ExecuteAsync("UPDATE m SET m.MaTinh = q.MaTinh FROM dbo.MucTieuTheoDoiGia m INNER JOIN dbo.QuanHuyen q ON m.MaQuanHuyen = q.MaQuanHuyen WHERE m.MaTinh IS NULL AND q.MaTinh IS NOT NULL");
+        }
+        else
+        {
+            await ExecuteAsync("UPDATE MucTieuTheoDoiGia m INNER JOIN QuanHuyen q ON m.MaQuanHuyen = q.MaQuanHuyen SET m.MaTinh = q.MaTinh WHERE m.MaTinh IS NULL AND q.MaTinh IS NOT NULL");
+        }
         await EnsureColumnAsync("TinDang", "ReceiveDemandNotifications", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
         await EnsureColumnAsync("TinDang", "ClosedAtUtc", "datetime NULL", "datetime2 NULL");
         await EnsureColumnAsync("NguoiDung", "EmailNotificationsEnabled", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");

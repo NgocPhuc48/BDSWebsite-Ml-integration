@@ -37,6 +37,8 @@
     const SALE_IN_RENT_MODE_PATTERN = /\b(can ban|ban gap|ban nha|ban dat|ban can ho|ban chung cu|gia ban|sang ten so|so do chinh chu|so hong rieng|dat dau gia|phan lo ban nen|cat lo)\b/;
     const NON_HOUSING_RENT_PATTERN = /\b(cho thue xe|thue xe|xe tu lai|chuyen nha|chuyen tro|boc vac|may xuc|gian giao|loa dai|ban ghe|rap cuoi|vay cuoi|ao cuoi|trang phuc|giup viec|tap vu|khai thue|nop thue)\b/;
     const NEWS_CRIME_PATTERN = /\b(khoi to|doi tuong|lua dao|chiem doat|bat giu|tam giam|cong an|canh sat|toa an|xet xu|bi can|bi cao|truy to|pham toi|thu doan|gian doi|huy dong von|vu an)\b/;
+    const STORY_WARNING_PATTERN = /\b(chuyen kho tin|bai hoc canh tinh|canh tinh|canh bao|vi du bang|mot cau chuyen|1 cau chuyen|cau chuyen co that|a ban cho b|chia se kinh nghiem|kinh nghiem mua|luu y khi mua|bay dat coc|mat coc|mat trang|tranh chap|boc phot|to cao|kien tung|luat dat dai|luat su tu van|nghi dinh|thong tu|quy dinh moi|sot dat|bong bong|phan tich thi truong|nhan dinh thi truong|du bao gia|ngao gia|tam su|goc canh bao|goc boc phot|goc tim nguoi|tim nguoi than|tim giay to|nhat duoc|roi giay to|mat giay to|bi mat xe|chieu tro|tuyen dung|tuyen nhan vien|tuyen ctv|tuyen sale|tuyen moi gioi|nhan lam so|dich vu lam so|xay nha tron goi|sua chua nha)\b/;
+    const BUYER_DEMAND_PATTERN = /\b(can mua|tim mua|muon mua|khach can mua|khach tim mua|khach tim dat|khach tim nha|co khach tim|em can tim|minh can tim|toi can tim|can tim mua)\b/;
     const RENT_DORM_ONLY_PATTERN = /\b(phong tro|nha tro|ky tuc xa|sleepbox|o ghep|tim phong|cho thue phong|thue tro)\b/;
 
     function getSelectedRegion() {
@@ -96,6 +98,7 @@
 
         const deobfuscated = text.replace(/(?<=[a-z])[._\-]+(?=[a-z])/g, '');
         if (NEWS_CRIME_PATTERN.test(text) || NEWS_CRIME_PATTERN.test(deobfuscated)) return false;
+        if (STORY_WARNING_PATTERN.test(proseOnly) || STORY_WARNING_PATTERN.test(deobfuscated)) return false;
 
         const expectedRegion = getSelectedRegion();
         if (item?.province && item.province !== expectedRegion) return false;
@@ -108,16 +111,18 @@
             const hasExplicitSale = /\b(ban nha|ban dat|can ban|chao ban|gia ban|mua ban|ban lo|ban can|ra bia|sang ten)\b/.test(proseOnly);
             if (RENT_DORM_ONLY_PATTERN.test(proseOnly) && !/\b(ban day tro|ban nha tro)\b/.test(proseOnly)) return false;
             if (/\b(cho thue|can thue|tim thue)\b/.test(proseOnly) && !hasExplicitSale) return false;
+            if (BUYER_DEMAND_PATTERN.test(proseOnly) && !hasExplicitSale) return false;
             if (!item?.loaiBds) return false;
         }
 
         if (!matchesSelectedCategory(item, proseOnly)) return false;
 
         const hasPrice = hasExtractedPrice(item);
-        const hasArea = item?.area !== null && item?.area !== undefined;
+        const hasArea = item?.area !== null && item?.area !== undefined && Number(item.area) > 0;
+        const hasPhone = Boolean(item?.phone && item.phone !== '—');
         const addr = (item?.address || '—').trim();
         const hasSpecificAddress = addr !== '—' && !/^(TP Vinh|TP Hà Tĩnh|Nghệ An|Hà Tĩnh)$/i.test(addr);
-        if (!hasPrice && !hasArea && !hasSpecificAddress) return false;
+        if (!hasArea && !hasSpecificAddress && !hasPhone) return false;
 
         if (el('fbStrictFilter')?.checked && !hasPrice) return false;
 
@@ -297,13 +302,17 @@
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.message || 'Không lưu được vào database.');
+            lastAutoSavedCount = rows.length;
             message(`Đã lưu nóng ${result.saved} bài mới & đồng bộ cập nhật ${result.duplicate} bài sẵn có sang "Dữ liệu BĐS đã thu thập" (bỏ qua: ${result.skipped}).`);
         } catch (error) {
             message(`Lỗi lưu database: ${error.message}`);
-            if (saveBtn) saveBtn.disabled = false;
+        } finally {
+            isSavingToDb = false;
+            if (saveBtn) saveBtn.disabled = !rows.length;
         }
     }
 
+    let isSavingToDb = false;
     let lastAutoSavedCount = 0;
 
     async function poll() {
@@ -312,8 +321,8 @@
             message(result.message || `Trạng thái: ${result.status}`);
             if (Array.isArray(result.items)) {
                 render(result.items);
-                if (result.status === 'RUNNING' && rows.length - lastAutoSavedCount >= 15) {
-                    lastAutoSavedCount = rows.length;
+                if (result.status === 'RUNNING' && rows.length > lastAutoSavedCount && !isSavingToDb) {
+                    isSavingToDb = true;
                     saveRowsToDatabase(true);
                 }
             }
