@@ -1,0 +1,121 @@
+@model IEnumerable<NhaTot.Domain.Entities.ThongBao>
+@using NhaTot.Web.Services
+@{
+    ViewData["Title"] = "Thông báo của tôi";
+    string filter = (ViewBag.Filter as string) ?? "ALL";
+    int totalCount = ViewBag.TotalCount ?? 0;
+    int unreadCount = ViewBag.UnreadCount ?? 0;
+}
+
+<div class="container py-4" style="max-width: 900px;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+        <div>
+            <h3 class="fw-bold mb-1 text-dark">
+                <i class="bi bi-bell-fill text-primary me-2"></i>Thông báo của tôi
+            </h3>
+            <p class="text-muted small mb-0">Cập nhật tự động về Lịch hẹn xem nhà, Kiểm duyệt tin đăng, Ví điểm VietQR và Bẫy Giá.</p>
+        </div>
+
+        @if (unreadCount > 0)
+        {
+            <form method="post" action="/NguoiDung/DanhDauDaDocTatCa" class="m-0">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="filter" value="@filter" />
+                <button type="submit" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold shadow-sm">
+                    <i class="bi bi-check2-all me-1"></i>Đánh dấu tất cả đã đọc (@unreadCount)
+                </button>
+            </form>
+        }
+    </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-3 mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    <!-- Bộ lọc Tất cả / Chưa đọc -->
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <a href="/NguoiDung/ThongBao?filter=ALL"
+           class="btn btn-sm rounded-pill px-3 fw-semibold @(filter == "ALL" ? "btn-dark" : "btn-outline-dark")">
+            Tất cả (@totalCount)
+        </a>
+        <a href="/NguoiDung/ThongBao?filter=UNREAD"
+           class="btn btn-sm rounded-pill px-3 fw-semibold @(filter == "UNREAD" ? "btn-primary" : "btn-outline-primary")">
+            Chưa đọc (@unreadCount)
+        </a>
+    </div>
+
+    @if (!Model.Any())
+    {
+        <div class="card border-0 shadow-sm rounded-4 p-5 text-center bg-white">
+            <i class="bi bi-bell-slash fs-1 text-muted mb-3"></i>
+            <h5 class="fw-bold text-dark">
+                @(filter == "UNREAD" ? "Bạn đã đọc hết tất cả thông báo!" : "Chưa có thông báo nào")
+            </h5>
+            <p class="text-muted small mb-0">
+                @(filter == "UNREAD"
+                    ? "Chuyển sang tab Tất cả để xem lại lịch sử thông báo trước đó."
+                    : "Khi có khách hẹn xem nhà, tin đăng được duyệt hoặc Bẫy Giá khớp tin mới, thông báo sẽ xuất hiện tại đây.")
+            </p>
+        </div>
+    }
+    else
+    {
+        <div class="card border-0 shadow-sm rounded-4 overflow-hidden bg-white">
+            <div class="list-group list-group-flush">
+                @foreach (var tb in Model)
+                {
+                    bool isUnread = tb.DaDoc != true;
+                    var meta = UserNotificationHelper.GetMeta(tb.LoaiThongBao);
+                    <div class="list-group-item p-3 p-md-4 @(isUnread ? "bg-primary bg-opacity-10" : "bg-white")">
+                        <div class="d-flex align-items-start gap-3">
+                            <div class="rounded-circle d-inline-flex align-items-center justify-content-center flex-shrink-0 @(isUnread ? "bg-primary text-white" : "bg-light text-secondary border")"
+                                 style="width: 42px; height: 42px;">
+                                <i class="bi @meta.IconClass fs-5"></i>
+                            </div>
+                            <div class="flex-grow-1 min-w-0">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="badge rounded-pill @meta.BadgeClass">@meta.Label</span>
+                                        @if (isUnread)
+                                        {
+                                            <span class="badge rounded-pill bg-primary">Mới</span>
+                                        }
+                                    </div>
+                                    <span class="small text-muted" title="@(tb.NgayTao?.ToString("dd/MM/yyyy HH:mm:ss"))">
+                                        <i class="bi bi-clock me-1"></i>@UserNotificationHelper.FormatRelativeTime(tb.NgayTao)
+                                    </span>
+                                </div>
+                                <h6 class="mb-1 @(isUnread ? "fw-bold text-dark" : "fw-semibold text-secondary")">
+                                    @(string.IsNullOrWhiteSpace(tb.TieuDe) ? "Thông báo hệ thống" : tb.TieuDe)
+                                </h6>
+                                <p class="small text-muted mb-2">@tb.NoiDung</p>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <a href="/NguoiDung/MoThongBao/@tb.MaThongBao" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
+                                        Xem chi tiết <i class="bi bi-arrow-right-short"></i>
+                                    </a>
+                                    @if (isUnread)
+                                    {
+                                        <form method="post" action="/NguoiDung/DanhDauDaDoc" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@tb.MaThongBao" />
+                                            <input type="hidden" name="filter" value="@filter" />
+                                            <button type="submit" class="btn btn-sm btn-link text-decoration-none text-secondary small px-2">
+                                                <i class="bi bi-check2 me-1"></i>Đánh dấu đã đọc
+                                            </button>
+                                        </form>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @await Html.PartialAsync("_Pagination", ViewBag.Pagination as NhaTot.Web.Models.PaginationViewModel)
+    }
+</div>

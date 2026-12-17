@@ -32,7 +32,7 @@ public class DiaChinhController : Controller
         return View(quanHuyens);
     }
 
-    #region -- QUáº¬N / HUYá»†N --
+    #region -- QUẬN / HUYỆN --
 
     // POST: Admin/DiaChinh/CreateQuanHuyen
     [HttpPost]
@@ -41,16 +41,16 @@ public class DiaChinhController : Controller
     {
         if (string.IsNullOrWhiteSpace(model.TenQuanHuyen))
         {
-            TempData["ErrorMessage"] = "TÃªn Quáº­n/Huyá»‡n khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng!";
+            TempData["ErrorMessage"] = "Tên Quận/Huyện không được để trống!";
             return RedirectToAction(nameof(Index));
         }
 
-        model.MaTinh = 1; // Máº·c Ä‘á»‹nh Tá»‰nh Nghá»‡ An (ID = 1)
+        model.MaTinh = 1; // Mặc định Tỉnh Nghệ An (ID = 1)
         model.TrangThai = true;
         _context.QuanHuyens.Add(model);
         await _context.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"ThÃªm Quáº­n/Huyá»‡n '{model.TenQuanHuyen}' thÃ nh cÃ´ng!";
+        TempData["SuccessMessage"] = $"Thêm Quận/Huyện '{model.TenQuanHuyen}' thành công!";
         return RedirectToAction(nameof(Index));
     }
 
@@ -62,7 +62,7 @@ public class DiaChinhController : Controller
         var item = await _context.QuanHuyens.FindAsync(model.MaQuanHuyen);
         if (item == null)
         {
-            TempData["ErrorMessage"] = "KhÃ´ng tÃ¬m tháº¥y dá»¯ liá»‡u Quáº­n/Huyá»‡n!";
+            TempData["ErrorMessage"] = "Không tìm thấy dữ liệu Quận/Huyện!";
             return RedirectToAction(nameof(Index));
         }
 
@@ -73,11 +73,11 @@ public class DiaChinhController : Controller
         _context.Update(item);
         await _context.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"Cáº­p nháº­t Quáº­n/Huyá»‡n '{item.TenQuanHuyen}' thÃ nh cÃ´ng!";
+        TempData["SuccessMessage"] = $"Cập nhật Quận/Huyện '{item.TenQuanHuyen}' thành công!";
         return RedirectToAction(nameof(Index));
     }
 
-    // POST: Admin/DiaChinh/DeleteQuanHuyen (Popup xÃ³a trÃªn trang Index)
+    // POST: Admin/DiaChinh/DeleteQuanHuyen (Popup xóa trên trang Index)
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeleteQuanHuyen(int maQuanHuyen)
@@ -88,27 +88,27 @@ public class DiaChinhController : Controller
 
         if (item == null)
         {
-            TempData["ErrorMessage"] = "Quáº­n/Huyá»‡n khÃ´ng tá»“n táº¡i!";
+            TempData["ErrorMessage"] = "Quận/Huyện không tồn tại!";
             return RedirectToAction(nameof(Index));
         }
 
-        // Kiá»ƒm tra xem cÃ³ PhÆ°á»ng/XÃ£ phá»¥ thuá»™c khÃ´ng
+        // Kiểm tra xem có Phường/Xã phụ thuộc không
         if (item.PhuongXas != null && item.PhuongXas.Any())
         {
-            TempData["ErrorMessage"] = $"KhÃ´ng thá»ƒ xÃ³a '{item.TenQuanHuyen}' vÃ¬ váº«n cÃ²n {item.PhuongXas.Count} PhÆ°á»ng/XÃ£ trá»±c thuá»™c!";
+            TempData["ErrorMessage"] = $"Không thể xóa '{item.TenQuanHuyen}' vì vẫn còn {item.PhuongXas.Count} Phường/Xã trực thuộc!";
             return RedirectToAction(nameof(Index));
         }
 
         _context.QuanHuyens.Remove(item);
         await _context.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"ÄÃ£ xÃ³a Quáº­n/Huyá»‡n '{item.TenQuanHuyen}' thÃ nh cÃ´ng!";
+        TempData["SuccessMessage"] = $"Đã xóa Quận/Huyện '{item.TenQuanHuyen}' thành công!";
         return RedirectToAction(nameof(Index));
     }
 
     #endregion
 
-    #region -- PHÆ¯á»œNG / XÃƒ --
+    #region -- PHƯỜNG / XÃ --
 
     // POST: Admin/DiaChinh/CreatePhuongXa
     [HttpPost]
@@ -117,7 +117,7 @@ public class DiaChinhController : Controller
     {
         if (string.IsNullOrWhiteSpace(model.TenPhuongXa) || model.MaQuanHuyen <= 0)
         {
-            TempData["ErrorMessage"] = "Vui lÃ²ng Ä‘iá»n Ä‘á»§ TÃªn PhÆ°á»ng/XÃ£ vÃ  chá»n Quáº­n/Huyá»‡n trá»±c thuá»™c!";
+            TempData["ErrorMessage"] = "Vui lòng điền đủ Tên Phường/Xã và chọn Quận/Huyện trực thuộc!";
             return RedirectToAction(nameof(Index));
         }
 
@@ -125,7 +125,7 @@ public class DiaChinhController : Controller
         _context.PhuongXas.Add(model);
         await _context.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"ThÃªm PhÆ°á»ng/XÃ£ '{model.TenPhuongXa}' thÃ nh cÃ´ng!";
+        TempData["SuccessMessage"] = $"Thêm Phường/Xã '{model.TenPhuongXa}' thành công!";
         return RedirectToAction(nameof(Index));
     }
 
@@ -137,7 +137,7 @@ public class DiaChinhController : Controller
         var item = await _context.PhuongXas.FindAsync(model.MaPhuongXa);
         if (item == null)
         {
-            TempData["ErrorMessage"] = "KhÃ´ng tÃ¬m tháº¥y PhÆ°á»ng/XÃ£!";
+            TempData["ErrorMessage"] = "Không tìm thấy Phường/Xã!";
             return RedirectToAction(nameof(Index));
         }
 
@@ -149,11 +149,11 @@ public class DiaChinhController : Controller
         _context.Update(item);
         await _context.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"Cáº­p nháº­t PhÆ°á»ng/XÃ£ '{item.TenPhuongXa}' thÃ nh cÃ´ng!";
+        TempData["SuccessMessage"] = $"Cập nhật Phường/Xã '{item.TenPhuongXa}' thành công!";
         return RedirectToAction(nameof(Index));
     }
 
-    // POST: Admin/DiaChinh/DeletePhuongXa (Popup xÃ³a trÃªn trang Index)
+    // POST: Admin/DiaChinh/DeletePhuongXa (Popup xóa trên trang Index)
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeletePhuongXa(int maPhuongXa)
@@ -161,22 +161,22 @@ public class DiaChinhController : Controller
         var item = await _context.PhuongXas.FindAsync(maPhuongXa);
         if (item == null)
         {
-            TempData["ErrorMessage"] = "PhÆ°á»ng/XÃ£ khÃ´ng tá»“n táº¡i!";
+            TempData["ErrorMessage"] = "Phường/Xã không tồn tại!";
             return RedirectToAction(nameof(Index));
         }
 
-        // Kiá»ƒm tra Báº¥t Ä‘á»™ng sáº£n liÃªn káº¿t
+        // Kiểm tra Bất động sản liên kết
         bool hasBds = await _context.BatDongSans.AnyAsync(b => b.MaPhuongXa == maPhuongXa);
         if (hasBds)
         {
-            TempData["ErrorMessage"] = $"KhÃ´ng thá»ƒ xÃ³a '{item.TenPhuongXa}' vÃ¬ Ä‘Ã£ cÃ³ Báº¥t Ä‘á»™ng sáº£n thuá»™c khu vá»±c nÃ y!";
+            TempData["ErrorMessage"] = $"Không thể xóa '{item.TenPhuongXa}' vì đã có Bất động sản thuộc khu vực này!";
             return RedirectToAction(nameof(Index));
         }
 
         _context.PhuongXas.Remove(item);
         await _context.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"ÄÃ£ xÃ³a PhÆ°á»ng/XÃ£ '{item.TenPhuongXa}' thÃ nh cÃ´ng!";
+        TempData["SuccessMessage"] = $"Đã xóa Phường/Xã '{item.TenPhuongXa}' thành công!";
         return RedirectToAction(nameof(Index));
     }
 

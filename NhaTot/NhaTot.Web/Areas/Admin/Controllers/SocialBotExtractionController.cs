@@ -18,36 +18,121 @@ public partial class SocialBotController
     public async Task<IActionResult> DuLieu(
         int page = 1,
         string? status = null,
+        string? contentLabel = null,
+        bool showNoise = false,
         [FromServices] RealEstatePostClassifierService? classifier = null,
         [FromServices] CrawlPublishService? publisher = null,
         CancellationToken ct = default)
     {
         const int pageSize = 25;
         var currentStatus = (status ?? "ALL").Trim().ToUpperInvariant();
-        var query = _context.DuLieuThuThaps.AsNoTracking();
-        query = currentStatus switch
+        var currentLabel = (contentLabel ?? "ALL").Trim().ToUpperInvariant();
+        if (currentLabel is not ("ALL" or "OFFER" or "DEMAND" or "NOISE"))
+            currentLabel = "ALL";
+        if (currentLabel == "NOISE")
+            showNoise = true;
+
+        var statusQuery = _context.DuLieuThuThaps.AsNoTracking();
+        statusQuery = currentStatus switch
         {
-            "PENDING" => query.Where(x => x.TrangThaiXuLy == "NEW" || x.TrangThaiXuLy == "EXTRACTED" || x.TrangThaiXuLy == "NEEDS_REVIEW"),
-            "APPROVED" => query.Where(x => x.TrangThaiXuLy == "APPROVED"),
-            "REJECTED" => query.Where(x => x.TrangThaiXuLy == "REJECTED"),
-            _ => query
+            "PENDING" => statusQuery.Where(x => x.TrangThaiXuLy == "NEW" || x.TrangThaiXuLy == "EXTRACTED" || x.TrangThaiXuLy == "NEEDS_REVIEW"),
+            "APPROVED" => statusQuery.Where(x => x.TrangThaiXuLy == "APPROVED"),
+            "REJECTED" => statusQuery.Where(x => x.TrangThaiXuLy == "REJECTED"),
+            _ => statusQuery
         };
+
+        var noiseCount = await statusQuery.CountAsync(x => x.LoaiNoiDungDaDuyet == "NOISE", ct);
+
+        var query = statusQuery;
+        if (currentLabel is "OFFER" or "DEMAND" or "NOISE")
+        {
+            query = query.Where(x => x.LoaiNoiDungDaDuyet == currentLabel);
+        }
+        else if (!showNoise && currentStatus != "REJECTED")
+        {
+            query = query.Where(x => x.LoaiNoiDungDaDuyet == null || x.LoaiNoiDungDaDuyet != "NOISE");
+        }
 
         var totalItems = await query.CountAsync(ct);
         page = PaginationViewModel.NormalizePage(page, pageSize, totalItems);
         ViewBag.Pagination = new PaginationViewModel(page, pageSize, totalItems)
         {
-            ExtraQuery = new Dictionary<string, string> { ["status"] = currentStatus }
+            ExtraQuery = new Dictionary<string, string>
+            {
+                ["status"] = currentStatus,
+                ["contentLabel"] = currentLabel,
+                ["showNoise"] = showNoise ? "true" : "false"
+            }
         };
         ViewBag.CurrentStatus = currentStatus;
+        ViewBag.CurrentLabel = currentLabel;
+        ViewBag.ShowNoise = showNoise;
+        ViewBag.NoiseCount = noiseCount;
 
-        var items = await query.Include(x => x.MaNguonNavigation)
+        // Phase 1 (ID-first pagination): sort only lightweight scalar columns so SQL Server never spills NVARCHAR(MAX) LOBs (DuLieuGocJson/NoiDungGoc) into tempdb
+        var pageIds = await query
             .OrderByDescending(x => x.NgayDangNguon ?? x.NgayThuThap)
             .ThenByDescending(x => x.NgayThuThap)
             .ThenByDescending(x => x.MaDuLieu)
+            .Select(x => x.MaDuLieu)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
+
+        var items = new List<DuLieuThuThap>(pageIds.Count);
+        if (pageIds.Count > 0)
+        {
+            System.Linq.Expressions.ParameterExpression param = System.Linq.Expressions.Expression.Parameter(typeof(DuLieuThuThap), "d");
+            System.Linq.Expressions.MemberExpression prop = System.Linq.Expressions.Expression.Property(param, nameof(DuLieuThuThap.MaDuLieu));
+            System.Linq.Expressions.Expression? orBody = null;
+            foreach (var pid in pageIds)
+            {
+                var eq = System.Linq.Expressions.Expression.Equal(prop, System.Linq.Expressions.Expression.Constant(pid, typeof(long)));
+                orBody = orBody == null ? eq : System.Linq.Expressions.Expression.OrElse(orBody, eq);
+            }
+            var idPredicate = System.Linq.Expressions.Expression.Lambda<Func<DuLieuThuThap, bool>>(orBody!, param);
+
+            var fetchedRows = await _context.DuLieuThuThaps
+                .AsNoTracking()
+                .Where(idPredicate)
+                .Select(x => new DuLieuThuThap
+                {
+                    MaDuLieu = x.MaDuLieu,
+                    MaNguon = x.MaNguon,
+                    MaTinNguon = x.MaTinNguon,
+                    Urltin = x.Urltin,
+                    TieuDe = x.TieuDe,
+                    NoiDungGoc = x.NoiDungGoc,
+                    MaLoaiBdsDaDuyet = x.MaLoaiBdsDaDuyet,
+                    MaPhuongXaDaDuyet = x.MaPhuongXaDaDuyet,
+                    LoaiGiaoDichDaDuyet = x.LoaiGiaoDichDaDuyet,
+                    LoaiNoiDungDaDuyet = x.LoaiNoiDungDaDuyet,
+                    LoaiBdsnguon = x.LoaiBdsnguon,
+                    TinhNguon = x.TinhNguon,
+                    PhuongXaNguon = x.PhuongXaNguon,
+                    GiaRaoVnd = x.GiaRaoVnd,
+                    GiaMinVnd = x.GiaMinVnd,
+                    GiaMaxVnd = x.GiaMaxVnd,
+                    DienTich = x.DienTich,
+                    NgayDangNguon = x.NgayDangNguon,
+                    NgayThuThap = x.NgayThuThap,
+                    TrangThaiXuLy = x.TrangThaiXuLy,
+                    MaNguonNavigation = x.MaNguonNavigation == null ? null : new NguonDuLieu
+                    {
+                        MaNguon = x.MaNguonNavigation.MaNguon,
+                        TenNguon = x.MaNguonNavigation.TenNguon,
+                        SourceType = x.MaNguonNavigation.SourceType
+                    }
+                })
+                .ToListAsync(ct);
+
+            var byId = fetchedRows.ToDictionary(x => x.MaDuLieu);
+            foreach (var pid in pageIds)
+            {
+                if (byId.TryGetValue(pid, out var row))
+                    items.Add(row);
+            }
+        }
 
         if (classifier != null && items.Count > 0)
         {
@@ -97,6 +182,7 @@ public partial class SocialBotController
             var cls = nlpModel.Predict(item.TieuDe, item.NoiDungGoc);
             if (cls.Label == PostIntentLabel.Noise && cls.NoiseProb >= 0.65)
             {
+                item.LoaiNoiDungDaDuyet = "NOISE";
                 item.TrangThaiXuLy = "REJECTED";
                 item.LichSuXuLyDuLieus.Add(new LichSuXuLyDuLieu
                 {

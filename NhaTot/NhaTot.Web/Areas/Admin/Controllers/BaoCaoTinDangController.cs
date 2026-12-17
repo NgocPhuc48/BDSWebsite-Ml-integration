@@ -41,7 +41,7 @@ public class BaoCaoTinDangController : Controller
         return View(list);
     }
 
-    // POST: Admin/BaoCaoTinDang/Process (Xá»­ lÃ½ bÃ¡o cÃ¡o: KhÃ³a tin vi pháº¡m hoáº·c Bá» qua bÃ¡o cÃ¡o)
+    // POST: Admin/BaoCaoTinDang/Process (Xử lý báo cáo: Khóa tin vi phạm hoặc Bỏ qua báo cáo)
     [HttpPost]
     public async Task<IActionResult> Process([FromBody] ProcessReportRequest model)
     {
@@ -49,7 +49,7 @@ public class BaoCaoTinDangController : Controller
         {
             var report = await _context.BaoCaoTinDangs.FindAsync(model.MaBaoCao);
             if (report == null)
-                return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y bÃ¡o cÃ¡o!" });
+                return Json(new { success = false, message = "Không tìm thấy báo cáo!" });
 
             var adminIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             long adminId = long.TryParse(adminIdClaim, out var parsedId) ? parsedId : 1;
@@ -61,28 +61,66 @@ public class BaoCaoTinDangController : Controller
             {
                 report.TrangThai = "RESOLVED";
 
-                // KhÃ³a/Háº¡ tin Ä‘Äƒng bá»‹ bÃ¡o cÃ¡o vi pháº¡m
+                // Khóa/Hạ tin đăng bị báo cáo vi phạm
                 var tinDang = await _context.TinDangs.FindAsync(report.MaTin);
                 if (tinDang != null)
                 {
                     tinDang.TrangThai = "REJECTED";
-                    tinDang.LyDoTuChoi = "Bá»‹ khÃ³a do vi pháº¡m bÃ¡o cÃ¡o: " + report.LyDo;
+                    tinDang.LyDoTuChoi = "Bị khóa do vi phạm báo cáo: " + report.LyDo;
                     _context.TinDangs.Update(tinDang);
+
+                    if (tinDang.MaNguoiDang.HasValue)
+                    {
+                        _context.ThongBaos.Add(new ThongBao
+                        {
+                            MaNguoiDung = tinDang.MaNguoiDang.Value,
+                            TieuDe = $"Tin đăng #{tinDang.MaTin} bị khóa do báo cáo vi phạm",
+                            NoiDung = $"Tin \"{tinDang.TieuDe}\" đã bị tạm hạ. Lý do: {report.LyDo}. Vui lòng kiểm tra và chỉnh sửa lại tin.",
+                            LoaiThongBao = "TIN_DANG",
+                            DaDoc = false,
+                            NgayTao = DateTime.Now
+                        });
+                    }
+                }
+
+                if (report.MaNguoiBaoCao.HasValue)
+                {
+                    _context.ThongBaos.Add(new ThongBao
+                    {
+                        MaNguoiDung = report.MaNguoiBaoCao.Value,
+                        TieuDe = "Báo cáo vi phạm của bạn đã được xử lý",
+                        NoiDung = $"Cảm ơn bạn đã phản hồi. Quản trị viên đã kiểm tra và khóa tin đăng #{report.MaTin} theo báo cáo \"{report.LyDo}\".",
+                        LoaiThongBao = "BAO_CAO",
+                        DaDoc = false,
+                        NgayTao = DateTime.Now
+                    });
                 }
             }
             else if (model.HanhDong == "BO_QUA")
             {
-                report.TrangThai = "DISMISSED"; // Bá» qua bÃ¡o cÃ¡o rÃ¡c
+                report.TrangThai = "DISMISSED";
+                if (report.MaNguoiBaoCao.HasValue)
+                {
+                    _context.ThongBaos.Add(new ThongBao
+                    {
+                        MaNguoiDung = report.MaNguoiBaoCao.Value,
+                        TieuDe = "Kết quả rà soát báo cáo tin đăng",
+                        NoiDung = $"Quản trị viên đã kiểm tra báo cáo của bạn đối với tin #{report.MaTin} và chưa phát hiện vi phạm quy chuẩn.",
+                        LoaiThongBao = "BAO_CAO",
+                        DaDoc = false,
+                        NgayTao = DateTime.Now
+                    });
+                }
             }
 
             _context.BaoCaoTinDangs.Update(report);
             await _context.SaveChangesAsync();
 
-            return Json(new { success = true, message = "Xá»­ lÃ½ bÃ¡o cÃ¡o thÃ nh cÃ´ng!" });
+            return Json(new { success = true, message = "Xử lý báo cáo thành công!" });
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i khi xá»­ lÃ½: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi khi xử lý: " + ex.Message });
         }
     }
 }
@@ -90,5 +128,5 @@ public class BaoCaoTinDangController : Controller
 public class ProcessReportRequest
 {
     public long MaBaoCao { get; set; }
-    public string HanhDong { get; set; } = string.Empty; // "KHOA_TIN" hoáº·c "BO_QUA"
+    public string HanhDong { get; set; } = string.Empty; // "KHOA_TIN" hoặc "BO_QUA"
 }

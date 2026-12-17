@@ -29,9 +29,16 @@
                 <p class="text-muted small mb-3">Tự động tải phụ đề giọng nói (WebVTT/ASR) qua Playwright, kết hợp OpenCV &amp; Windows OCR để đọc chữ trên khung hình video và ảnh bìa.</p>
                 @Html.AntiForgeryToken()
 
-                <div class="form-check form-switch mb-3">
+                <div class="form-check form-switch mb-2">
                     <input id="ttStrictFilter" class="form-check-input" type="checkbox" checked>
                     <label for="ttStrictFilter" class="form-check-label fw-semibold">Chỉ giữ video bóc tách được Giá</label>
+                </div>
+
+                <div class="form-check form-switch mb-3">
+                    <input id="ttShowNoise" class="form-check-input" type="checkbox">
+                    <label for="ttShowNoise" class="form-check-label fw-semibold">
+                        Hiện nhiễu / nhãn khác <span id="ttNoiseCountBadge" class="badge bg-warning-subtle text-dark border ms-1">0 nhiễu</span>
+                    </label>
                 </div>
 
                 <div class="row g-2 mb-3">

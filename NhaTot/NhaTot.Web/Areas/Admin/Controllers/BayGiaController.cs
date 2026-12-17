@@ -203,6 +203,17 @@ namespace NhaTot.Web.Areas.Admin.Controllers
             var now = DateTime.Now;
             decimal? nguongGia = maxGia.HasValue && maxGia.Value > 0 ? maxGia.Value : null;
 
+            int[] equivTypeIds = Array.Empty<int>();
+            if (maLoaiBds.HasValue && maLoaiBds > 0)
+            {
+                var allTypes = await _context.LoaiBds.AsNoTracking()
+                    .Where(l => l.TrangThai == true)
+                    .Select(l => new { l.MaLoaiBds, l.TenLoaiBds })
+                    .ToListAsync();
+                equivTypeIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(
+                    allTypes, maLoaiBds, null, x => x.MaLoaiBds, x => x.TenLoaiBds);
+            }
+
             // 1. TinDang đã duyệt, chưa đóng, còn hạn
             var tinDangQuery = _context.TinDangs
                 .AsNoTracking()
@@ -216,8 +227,11 @@ namespace NhaTot.Web.Areas.Admin.Controllers
             if (!string.IsNullOrEmpty(loaiGiaoDich))
                 tinDangQuery = tinDangQuery.Where(t => t.LoaiGiaoDich == loaiGiaoDich);
 
-            if (maLoaiBds.HasValue && maLoaiBds > 0)
-                tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaLoaiBds == maLoaiBds);
+            if (equivTypeIds.Length > 0)
+            {
+                tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null);
+                tinDangQuery = BayGiaRecommendationEngine.WhereTypeIdIn(tinDangQuery, t => t.MaBdsNavigation!.MaLoaiBds, equivTypeIds);
+            }
 
             if (maPhuongXa.HasValue && maPhuongXa > 0)
                 tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaPhuongXa == maPhuongXa);
@@ -245,6 +259,7 @@ namespace NhaTot.Web.Areas.Admin.Controllers
                              join w in _context.PhuongXas on post.MaPhuongXaDaDuyet equals w.MaPhuongXa into wardGroup
                              from ward in wardGroup.DefaultIfEmpty()
                              where post.TrangThaiXuLy == "APPROVED" && post.LoaiNoiDungDaDuyet == "OFFER"
+                                 && (post.MaNguonNavigation == null || post.MaNguonNavigation.TenNguon == null || !post.MaNguonNavigation.TenNguon.Contains("HuggingFace"))
                              select new
                              {
                                  post.GiaRaoVnd,
@@ -262,8 +277,8 @@ namespace NhaTot.Web.Areas.Admin.Controllers
             if (!string.IsNullOrEmpty(loaiGiaoDich))
                 crawlQuery = crawlQuery.Where(x => x.LoaiGiaoDichDaDuyet == loaiGiaoDich);
 
-            if (maLoaiBds.HasValue && maLoaiBds > 0)
-                crawlQuery = crawlQuery.Where(x => x.MaLoaiBdsDaDuyet == maLoaiBds);
+            if (equivTypeIds.Length > 0)
+                crawlQuery = BayGiaRecommendationEngine.WhereTypeIdIn(crawlQuery, x => x.MaLoaiBdsDaDuyet, equivTypeIds);
 
             if (maPhuongXa.HasValue && maPhuongXa > 0)
                 crawlQuery = crawlQuery.Where(x => x.MaPhuongXaDaDuyet == maPhuongXa);

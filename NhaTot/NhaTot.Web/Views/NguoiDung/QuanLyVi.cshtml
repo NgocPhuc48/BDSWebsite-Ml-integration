@@ -1,20 +1,15 @@
 @model NhaTot.Domain.Entities.ViTaiKhoan
+@using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Ví tài khoản";
     var lichSu = ViewBag.LichSu as List<NhaTot.Domain.Entities.LichSuGiaoDich> ?? new List<NhaTot.Domain.Entities.LichSuGiaoDich>();
-    string TxLabel(string? code) => (code ?? "").Trim().ToUpperInvariant() switch
-    {
-        "NAP_TIEN_QR" => "Nạp ví VietQR",
-        "NAP_TIEN" or "TOPUP" => "Nạp tiền vào ví",
-        "TRU_COC_BAY_GIA" or "COC_BAY_GIA" => "Tạm giữ cọc Bẫy giá",
-        "HOAN_COC_BAY_GIA" => "Hoàn cọc Bẫy giá",
-        "NANG_CAP_PRO" => "Nâng cấp Gói Pro",
-        "GIA_HAN_PRO" => "Gia hạn Gói Pro",
-        _ => string.IsNullOrWhiteSpace(code) ? "Giao dịch ví" : code.Replace('_', ' ')
-    };
+    var selectedLoai = (ViewBag.SelectedLoai as string ?? "ALL").ToUpperInvariant();
+    bool autoApproveDemo = ViewBag.AutoApproveDemo as bool? ?? false;
+    int pendingCount = ViewBag.PendingTopupCount as int? ?? 0;
 }
 
 <div class="container py-4">
+    <form id="walletCsrfForm" style="display:none;">@Html.AntiForgeryToken()</form>
     <div class="row g-4 mb-4">
         <div class="col-md-5">
             <div class="card border-0 shadow-sm rounded-4 p-4 bg-primary text-white h-100 position-relative overflow-hidden">
@@ -60,8 +55,20 @@
     </div>
 
     <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
-        <div class="card-header bg-white py-3 border-bottom">
-            <h5 class="fw-bold mb-0">Lịch sử giao dịch ví</h5>
+        <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <h5 class="fw-bold mb-0">Lịch sử giao dịch ví</h5>
+                @if (pendingCount > 0)
+                {
+                    <small class="text-warning-emphasis"><i class="bi bi-hourglass-split me-1"></i>Bạn có <strong>@pendingCount</strong> yêu cầu nạp VietQR đang chờ Admin xác nhận.</small>
+                }
+            </div>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Lọc giao dịch ví">
+                <a href="/NguoiDung/QuanLyVi?loai=ALL" class="btn @(selectedLoai == "ALL" ? "btn-primary" : "btn-outline-secondary")">Tất cả</a>
+                <a href="/NguoiDung/QuanLyVi?loai=NAP" class="btn @(selectedLoai == "NAP" ? "btn-success" : "btn-outline-secondary")">Nạp / Hoàn tiền</a>
+                <a href="/NguoiDung/QuanLyVi?loai=TRU" class="btn @(selectedLoai == "TRU" ? "btn-danger" : "btn-outline-secondary")">Chi tiêu / Mở kèo</a>
+                <a href="/NguoiDung/QuanLyVi?loai=CHO_DUYET" class="btn @(selectedLoai == "CHO_DUYET" ? "btn-warning text-dark" : "btn-outline-secondary")">Chờ duyệt @(pendingCount > 0 ? $"({pendingCount})" : "")</a>
+            </div>
         </div>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
@@ -86,15 +93,35 @@
                     {
                         @foreach (var gd in lichSu)
                         {
-                            var amt = gd.SoDiem ?? 0m;
-                            var isPositive = amt >= 0;
+                            var amtAbs = Math.Abs(gd.SoDiem ?? 0m);
+                            var signKind = WalletTransactionHelper.GetSignKind(gd.LoaiGiaoDich, gd.SoDiem);
+                            var badgeClass = signKind switch
+                            {
+                                "PLUS" => "bg-success-subtle text-success border border-success-subtle",
+                                "MINUS" => "bg-danger-subtle text-danger border border-danger-subtle",
+                                "PENDING" => "bg-warning-subtle text-warning-emphasis border border-warning-subtle",
+                                _ => "bg-secondary-subtle text-secondary border"
+                            };
                             <tr>
                                 <td class="ps-4 fw-semibold">#@gd.MaGiaoDich</td>
                                 <td>
-                                    <span class="badge bg-light text-dark border">@TxLabel(gd.LoaiGiaoDich)</span>
+                                    <span class="badge @badgeClass">@WalletTransactionHelper.GetLabel(gd.LoaiGiaoDich)</span>
                                 </td>
-                                <td class="fw-bold @(isPositive ? "text-success" : "text-danger")">
-                                    @(isPositive ? $"+{amt:N0} đ" : $"-{Math.Abs(amt):N0} đ")
+                                <td>
+                                    @if (signKind == "PENDING")
+                                    {
+                                        <span class="fw-bold text-warning-emphasis">+@amtAbs.ToString("N0") đ <small class="fw-normal">(chờ duyệt)</small></span>
+                                    }
+                                    else if (signKind == "REJECTED")
+                                    {
+                                        <span class="text-muted text-decoration-line-through">@amtAbs.ToString("N0") đ</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="fw-bold @(signKind == "PLUS" ? "text-success" : "text-danger")">
+                                            @(signKind == "PLUS" ? $"+{amtAbs:N0} đ" : $"-{amtAbs:N0} đ")
+                                        </span>
+                                    }
                                 </td>
                                 <td>@((gd.SoDuSauGiaoDich ?? 0).ToString("N0")) đ</td>
                                 <td class="small">@(gd.MoTa ?? "")</td>
@@ -106,6 +133,8 @@
             </table>
         </div>
     </div>
+
+    @await Html.PartialAsync("_Pagination", ViewBag.Pagination as NhaTot.Web.Models.PaginationViewModel)
 </div>
 
 <!-- Modal Nạp Tiền Bằng Mã QR -->
@@ -119,16 +148,23 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
-                <div class="alert alert-info py-2 small mb-3">
+                <div class="alert @(autoApproveDemo ? "alert-success" : "alert-info") py-2 small mb-3">
                     <i class="bi bi-info-circle-fill me-1"></i>
-                    Nhập số tiền cần nạp để hệ thống tạo mã VietQR tự động, sau khi chuyển khoản hãy bấm <strong>"Xác nhận đã chuyển tiền"</strong> để cập nhật số dư ví.
+                    @if (autoApproveDemo)
+                    {
+                        <span><strong>Chế độ Demo nhanh đang bật:</strong> sau khi bấm <strong>"Xác nhận đã chuyển tiền"</strong>, số dư sẽ được cộng ngay để trải nghiệm.</span>
+                    }
+                    else
+                    {
+                        <span>Quét mã VietQR và chuyển đúng nội dung bên dưới, sau đó bấm <strong>"Gửi xác nhận chuyển khoản"</strong> để Admin đối soát và cộng điểm vào ví.</span>
+                    }
                 </div>
 
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Số tiền muốn nạp (VNĐ) <span class="text-danger">*</span></label>
                     <div class="input-group">
                         <input type="number" id="txtSoTienNap" class="form-control form-control-lg fw-bold text-success" 
-                               value="50000" min="1000" step="1000" placeholder="Ví dụ: 50000" oninput="capNhatMaQr()" />
+                               value="50000" min="10000" max="50000000" step="1000" placeholder="Ví dụ: 50000" oninput="capNhatMaQr()" />
                         <span class="input-group-text fw-bold">VNĐ</span>
                     </div>
                     <div class="d-flex gap-2 mt-2">
@@ -191,13 +227,14 @@
         async function xacNhanNapTien() {
             const amountInput = document.getElementById('txtSoTienNap');
             const soTien = parseFloat(amountInput.value);
-            if (isNaN(soTien) || soTien <= 0) {
-                alert('Vui lòng nhập số tiền nạp hợp lệ lớn hơn 0!');
+            if (isNaN(soTien) || soTien < 10000 || soTien > 50000000) {
+                alert('Số tiền nạp phải từ 10.000 đ đến 50.000.000 đ!');
                 amountInput.focus();
                 return;
             }
 
             const ghiChu = document.getElementById('txtGhiChuNap').value;
+            const csrfToken = document.querySelector('#walletCsrfForm input[name="__RequestVerificationToken"]')?.value || '';
             const btn = document.getElementById('btnXacNhanNap');
             btn.disabled = true;
             btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang xử lý...';
@@ -206,7 +243,8 @@
                 const response = await fetch('/NguoiDung/NapTienTest', {
                     method: 'POST',
                     headers: {
-                        'Content-Type': 'application/json'
+                        'Content-Type': 'application/json',
+                        'RequestVerificationToken': csrfToken
                     },
                     body: JSON.stringify({
                         soDiem: soTien,

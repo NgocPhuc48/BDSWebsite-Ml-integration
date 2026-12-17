@@ -61,7 +61,7 @@ public class KiemDuyetTinController : Controller
         ViewBag.GbtModel = gbtModel;
         ViewBag.ModerationMap = moderationMap;
 
-        // Thá»‘ng kÃª sá»‘ lÆ°á»£ng cho cÃ¡c tháº» Tab
+        // Thống kê số lượng cho các thẻ Tab
         ViewBag.CountPending = await _context.TinDangs.CountAsync(t => t.TrangThai == "PENDING");
         ViewBag.CountApproved = await _context.TinDangs.CountAsync(t => t.TrangThai == "APPROVED");
         ViewBag.CountRejected = await _context.TinDangs.CountAsync(t => t.TrangThai == "REJECTED");
@@ -69,7 +69,7 @@ public class KiemDuyetTinController : Controller
         return View(list);
     }
 
-    // GET: Admin/KiemDuyetTin/GetDetail/5 (Xem chi tiáº¿t tin Ä‘Äƒng trÃªn Modal)
+    // GET: Admin/KiemDuyetTin/GetDetail/5 (Xem chi tiết tin đăng trên Modal)
     [HttpGet]
 public async Task<IActionResult> GetDetail(long id)
 {
@@ -171,11 +171,11 @@ public async Task<IActionResult> GetDetail(long id)
     }
     catch (Exception ex)
     {
-        return Json(new { success = false, message = "Lá»—i Server: " + ex.Message });
+        return Json(new { success = false, message = "Lỗi Server: " + ex.Message });
     }
 }
 
-    // POST: Admin/KiemDuyetTin/Approve/5 (Duyá»‡t tin)
+    // POST: Admin/KiemDuyetTin/Approve/5 (Duyệt tin)
     [HttpPost]
     public async Task<IActionResult> Approve(long id)
     {
@@ -183,7 +183,7 @@ public async Task<IActionResult> GetDetail(long id)
         {
             var item = await _context.TinDangs.FindAsync(id);
             if (item == null)
-                return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y tin Ä‘Äƒng!" });
+                return Json(new { success = false, message = "Không tìm thấy tin đăng!" });
 
             var adminIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             long adminId = long.TryParse(adminIdClaim, out var parsedId) ? parsedId : 1;
@@ -194,32 +194,44 @@ public async Task<IActionResult> GetDetail(long id)
             item.LyDoTuChoi = null;
 
             _context.TinDangs.Update(item);
+            if (item.MaNguoiDang.HasValue)
+            {
+                _context.ThongBaos.Add(new ThongBao
+                {
+                    MaNguoiDung = item.MaNguoiDang.Value,
+                    TieuDe = $"Tin đăng #{item.MaTin} đã được duyệt hiển thị",
+                    NoiDung = $"Tin \"{item.TieuDe}\" đã được Quản trị viên duyệt công khai trên hệ thống.",
+                    LoaiThongBao = "TIN_DANG",
+                    DaDoc = false,
+                    NgayTao = DateTime.Now
+                });
+            }
             await _context.SaveChangesAsync();
 
             await _matching.OnListingApprovedOrOptedInAsync(item.MaTin, HttpContext.RequestAborted);
 
-            return Json(new { success = true, message = "ÄÃ£ duyá»‡t tin Ä‘Äƒng thÃ nh cÃ´ng!" });
+            return Json(new { success = true, message = "Đã duyệt tin đăng thành công!" });
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i khi duyá»‡t tin: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi khi duyệt tin: " + ex.Message });
         }
     }
 
-    // POST: Admin/KiemDuyetTin/Reject (Tá»« chá»‘i tin kÃ¨m lÃ½ do)
+    // POST: Admin/KiemDuyetTin/Reject (Từ chối tin kèm lý do)
     [HttpPost]
     public async Task<IActionResult> Reject([FromBody] RejectRequest model)
     {
         if (model.Id <= 0 || string.IsNullOrWhiteSpace(model.LyDo))
         {
-            return Json(new { success = false, message = "Vui lÃ²ng nháº­p Ä‘áº§y Ä‘á»§ lÃ½ do tá»« chá»‘i!" });
+            return Json(new { success = false, message = "Vui lòng nhập đầy đủ lý do từ chối!" });
         }
 
         try
         {
             var item = await _context.TinDangs.FindAsync(model.Id);
             if (item == null)
-                return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y tin Ä‘Äƒng!" });
+                return Json(new { success = false, message = "Không tìm thấy tin đăng!" });
 
             var adminIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             long adminId = long.TryParse(adminIdClaim, out var parsedId) ? parsedId : 1;
@@ -230,13 +242,25 @@ public async Task<IActionResult> GetDetail(long id)
             item.LyDoTuChoi = model.LyDo.Trim();
 
             _context.TinDangs.Update(item);
+            if (item.MaNguoiDang.HasValue)
+            {
+                _context.ThongBaos.Add(new ThongBao
+                {
+                    MaNguoiDung = item.MaNguoiDang.Value,
+                    TieuDe = $"Tin đăng #{item.MaTin} bị từ chối kiểm duyệt",
+                    NoiDung = $"Tin \"{item.TieuDe}\" cần chỉnh sửa lại. Lý do: {item.LyDoTuChoi}",
+                    LoaiThongBao = "TIN_DANG",
+                    DaDoc = false,
+                    NgayTao = DateTime.Now
+                });
+            }
             await _context.SaveChangesAsync();
 
-            return Json(new { success = true, message = "ÄÃ£ tá»« chá»‘i tin Ä‘Äƒng!" });
+            return Json(new { success = true, message = "Đã từ chối tin đăng!" });
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i há»‡ thá»‘ng: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi hệ thống: " + ex.Message });
         }
     }
 

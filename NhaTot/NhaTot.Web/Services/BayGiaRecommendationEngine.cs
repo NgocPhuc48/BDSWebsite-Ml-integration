@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Text;
 
 namespace NhaTot.Web.Services;
@@ -51,8 +52,113 @@ public static class BayGiaRecommendationEngine
         if (n.Contains("dat")) return "DAT";
         if (n.Contains("can ho") || n.Contains("chung cu")) return "CAN_HO";
         if (n.Contains("biet thu")) return "BIET_THU";
-        if (n.Contains("nha") || n.Contains("shophouse") || n.Contains("mat bang")) return "NHA";
+        if (n.Contains("mat bang") || n.Contains("cua hang") || n.Contains("kiot") || n.Contains("van phong")) return "MAT_BANG";
+        if (n.Contains("nha") || n.Contains("shophouse")) return "NHA";
         return n.ToUpperInvariant();
+    }
+
+    public static bool AreEquivalentTypes(int? typeIdA, string? typeNameA, int? typeIdB, string? typeNameB)
+    {
+        if (typeIdA is > 0 && typeIdB is > 0 && typeIdA.Value == typeIdB.Value)
+            return true;
+
+        var gA = NormalizeTypeGroup(typeNameA);
+        var gB = NormalizeTypeGroup(typeNameB);
+        return !string.IsNullOrEmpty(gA) && gA == gB;
+    }
+
+    public static IQueryable<T> WhereTypeIdIn<T>(
+        IQueryable<T> query,
+        Expression<Func<T, int?>> selector,
+        IReadOnlyList<int> ids)
+    {
+        if (ids.Count == 0)
+            return query.Where(_ => false);
+
+        Expression? body = null;
+        foreach (var id in ids)
+        {
+            var eq = Expression.Equal(selector.Body, Expression.Constant((int?)id, typeof(int?)));
+            body = body == null ? eq : Expression.OrElse(body, eq);
+        }
+
+        var predicate = Expression.Lambda<Func<T, bool>>(body!, selector.Parameters);
+        return query.Where(predicate);
+    }
+
+    public static int[] ResolveEquivalentTypeIds<T>(
+        IEnumerable<T> allTypes,
+        int? selectedTypeId,
+        string? selectedTypeName,
+        Func<T, int> getId,
+        Func<T, string?> getName)
+    {
+        var list = allTypes.ToList();
+        var effectiveName = selectedTypeName;
+        if (string.IsNullOrWhiteSpace(effectiveName) && selectedTypeId is > 0)
+        {
+            var found = list.FirstOrDefault(x => getId(x) == selectedTypeId.Value);
+            if (found != null) effectiveName = getName(found);
+        }
+
+        var group = NormalizeTypeGroup(effectiveName);
+        var ids = new HashSet<int>();
+        if (selectedTypeId is > 0) ids.Add(selectedTypeId.Value);
+
+        if (!string.IsNullOrEmpty(group))
+        {
+            foreach (var item in list)
+            {
+                if (NormalizeTypeGroup(getName(item)) == group)
+                    ids.Add(getId(item));
+            }
+        }
+
+        return ids.ToArray();
+    }
+
+    public static List<T> SelectCanonicalPropertyTypes<T>(
+        IEnumerable<T> allTypes,
+        Func<T, int> getId,
+        Func<T, string?> getName)
+    {
+        var list = allTypes.ToList();
+        if (list.Count == 0) return list;
+
+        static int GroupOrder(string group) => group switch
+        {
+            "DAT" => 1,
+            "NHA" => 2,
+            "CAN_HO" => 3,
+            "BIET_THU" => 4,
+            "MAT_BANG" => 5,
+            _ => 99
+        };
+
+        static bool IsPreferredCanonicalLabel(string? rawName)
+        {
+            var n = (rawName ?? "").Trim();
+            return n.Equals("Đất nền", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("Nhà", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("Căn hộ", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("Biệt thự", StringComparison.OrdinalIgnoreCase)
+                || n.Contains("Mặt bằng", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return list
+            .GroupBy(x =>
+            {
+                var g = NormalizeTypeGroup(getName(x));
+                return string.IsNullOrEmpty(g) ? $"ID_{getId(x)}" : g;
+            })
+            .OrderBy(g => GroupOrder(g.Key))
+            .ThenBy(g => g.Min(getId))
+            .Select(g => g
+                .OrderByDescending(x => IsPreferredCanonicalLabel(getName(x)))
+                .ThenBy(x => (getName(x) ?? "").Length)
+                .ThenByDescending(getId)
+                .First())
+            .ToList();
     }
 
     public static string NormalizeText(string? input)

@@ -23,40 +23,40 @@ public class TinhThanhController : Controller
         return View(list);
     }
 
-    // GET: Admin/TinhThanh/GetById/5 (Láº¥y dá»¯ liá»‡u Ä‘á»• vÃ o Popup Sá»­a)
+    // GET: Admin/TinhThanh/GetById/5 (Lấy dữ liệu đổ vào Popup Sửa)
     [HttpGet]
     public async Task<IActionResult> GetById(int id)
     {
         var item = await _context.TinhThanhs.FindAsync(id);
         if (item == null)
-            return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y dá»¯ liá»‡u!" });
+            return Json(new { success = false, message = "Không tìm thấy dữ liệu!" });
 
         return Json(new { success = true, data = item });
     }
 
-    // POST: Admin/TinhThanh/Save (LÆ°u dá»¯ liá»‡u ThÃªm má»›i / Cáº­p nháº­t qua AJAX)
+    // POST: Admin/TinhThanh/Save (Lưu dữ liệu Thêm mới / Cập nhật qua AJAX)
     [HttpPost]
     public async Task<IActionResult> Save([FromBody] TinhThanh model)
     {
         if (string.IsNullOrWhiteSpace(model.TenTinh))
         {
-            return Json(new { success = false, message = "TÃªn tá»‰nh/thÃ nh khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng!" });
+            return Json(new { success = false, message = "Tên tỉnh/thành không được để trống!" });
         }
 
         try
         {
-            if (model.MaTinh == 0) // ThÃªm má»›i
+            if (model.MaTinh == 0) // Thêm mới
             {
                 model.TrangThai = model.TrangThai ?? true;
                 _context.TinhThanhs.Add(model);
                 await _context.SaveChangesAsync();
-                return Json(new { success = true, message = "ThÃªm má»›i tá»‰nh/thÃ nh thÃ nh cÃ´ng!" });
+                return Json(new { success = true, message = "Thêm mới tỉnh/thành thành công!" });
             }
-            else // Cáº­p nháº­t
+            else // Cập nhật
             {
                 var existing = await _context.TinhThanhs.FindAsync(model.MaTinh);
                 if (existing == null)
-                    return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y báº£n ghi Ä‘á»ƒ cáº­p nháº­t!" });
+                    return Json(new { success = false, message = "Không tìm thấy bản ghi để cập nhật!" });
 
                 existing.TenTinh = model.TenTinh;
                 existing.MaHanhChinh = model.MaHanhChinh;
@@ -64,16 +64,16 @@ public class TinhThanhController : Controller
 
                 _context.TinhThanhs.Update(existing);
                 await _context.SaveChangesAsync();
-                return Json(new { success = true, message = "Cáº­p nháº­t tá»‰nh/thÃ nh thÃ nh cÃ´ng!" });
+                return Json(new { success = true, message = "Cập nhật tỉnh/thành thành công!" });
             }
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i há»‡ thá»‘ng: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi hệ thống: " + ex.Message });
         }
     }
 
-    // POST: Admin/TinhThanh/Delete/5 (XÃ³a qua AJAX)
+    // POST: Admin/TinhThanh/Delete/5 (Xóa qua AJAX)
     [HttpPost]
     public async Task<IActionResult> Delete(int id)
     {
@@ -81,22 +81,22 @@ public class TinhThanhController : Controller
         {
             var item = await _context.TinhThanhs.FindAsync(id);
             if (item == null)
-                return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y tá»‰nh/thÃ nh cáº§n xÃ³a!" });
+                return Json(new { success = false, message = "Không tìm thấy tỉnh/thành cần xóa!" });
 
-            // Kiá»ƒm tra rÃ ng buá»™c dá»¯ liá»‡u: Náº¿u cÃ³ Quáº­n/Huyá»‡n thuá»™c Tá»‰nh nÃ y thÃ¬ khÃ´ng cho xÃ³a
+            // Kiểm tra ràng buộc dữ liệu: Nếu có Quận/Huyện thuộc Tỉnh này thì không cho xóa
             bool hasQuanHuyen = await _context.QuanHuyens.AnyAsync(q => q.MaTinh == id);
             if (hasQuanHuyen)
             {
-                return Json(new { success = false, message = "KhÃ´ng thá»ƒ xÃ³a tá»‰nh/thÃ nh nÃ y vÃ¬ Ä‘ang chá»©a dá»¯ liá»‡u Quáº­n/Huyá»‡n!" });
+                return Json(new { success = false, message = "Không thể xóa tỉnh/thành này vì đang chứa dữ liệu Quận/Huyện!" });
             }
 
             _context.TinhThanhs.Remove(item);
             await _context.SaveChangesAsync();
-            return Json(new { success = true, message = "XÃ³a tá»‰nh/thÃ nh thÃ nh cÃ´ng!" });
+            return Json(new { success = true, message = "Xóa tỉnh/thành thành công!" });
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i khi xÃ³a: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi khi xóa: " + ex.Message });
         }
     }
 }

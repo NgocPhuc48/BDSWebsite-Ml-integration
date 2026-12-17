@@ -1,15 +1,38 @@
 @inject NhaTot.Domain.Entities.NhaTotDbContext DbContext
+@using Microsoft.EntityFrameworkCore
+@using NhaTot.Web.Services
 @{
     decimal layoutSoDuVi = 0;
+    int layoutUnreadNotifCount = 0;
+    List<NhaTot.Domain.Entities.ThongBao> layoutRecentNotifs = new();
     if (User.Identity != null && User.Identity.IsAuthenticated)
     {
         var uidClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         if (long.TryParse(uidClaim, out var uId))
         {
-            var viTk = DbContext.ViTaiKhoans.FirstOrDefault(v => v.MaNguoiDung == uId);
-            if (viTk != null)
+            try
             {
-                layoutSoDuVi = viTk.SoDuDiem ?? 0;
+                var viTk = DbContext.ViTaiKhoans.AsNoTracking().FirstOrDefault(v => v.MaNguoiDung == uId);
+                if (viTk != null)
+                {
+                    layoutSoDuVi = viTk.SoDuDiem ?? 0;
+                }
+
+                layoutUnreadNotifCount = DbContext.ThongBaos
+                    .AsNoTracking()
+                    .Count(t => t.MaNguoiDung == uId && t.DaDoc != true);
+
+                layoutRecentNotifs = DbContext.ThongBaos
+                    .AsNoTracking()
+                    .Where(t => t.MaNguoiDung == uId)
+                    .OrderByDescending(t => t.NgayTao)
+                    .ThenByDescending(t => t.MaThongBao)
+                    .Take(6)
+                    .ToList();
+            }
+            catch
+            {
+                // An toàn tuyệt đối: không bao giờ để lỗi kết nối thoáng qua làm gãy Layout
             }
         }
     }
@@ -112,6 +135,63 @@
             background: #f8fafc;
             border-color: #cbd5e1;
         }
+        .btn-notif-bell {
+            position: relative;
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border-radius: 50%;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+            color: #334155;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+            flex-shrink: 0;
+        }
+        .btn-notif-bell:hover {
+            background: #f8fafc;
+            border-color: #cbd5e1;
+            color: #0d6efd;
+        }
+        .notif-count-badge {
+            position: absolute;
+            top: -4px;
+            right: -4px;
+            min-width: 18px;
+            height: 18px;
+            padding: 0 4px;
+            border-radius: 999px;
+            background: #ef4444;
+            color: #ffffff;
+            font-size: 0.65rem;
+            font-weight: 700;
+            line-height: 18px;
+            text-align: center;
+            box-shadow: 0 2px 6px rgba(239, 68, 68, 0.35);
+        }
+        .notif-dropdown-menu {
+            width: 340px;
+            max-width: 92vw;
+            border-radius: 14px;
+            overflow: hidden;
+        }
+        .notif-item-link {
+            display: block;
+            padding: 10px 14px;
+            text-decoration: none;
+            color: inherit;
+            border-bottom: 1px solid #f1f5f9;
+            transition: background-color 0.15s ease;
+        }
+        .notif-item-link:hover {
+            background-color: #f8fafc;
+            color: inherit;
+        }
+        .notif-item-unread {
+            background-color: #eff6ff;
+        }
         .btn-post-property {
             background: linear-gradient(135deg, #ff6b6b 0%, #ee5253 100%);
             color: white;
@@ -209,6 +289,77 @@
                                 <span class="small fw-bold">@string.Format("{0:N0} điểm", layoutSoDuVi)</span>
                             </a>
 
+                            <!-- 1b. Chuông thông báo thời gian thực -->
+                            <div class="dropdown">
+                                <button class="btn btn-notif-bell shadow-sm" type="button" id="headerNotifBellBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Thông báo">
+                                    <i class="bi @(layoutUnreadNotifCount > 0 ? "bi-bell-fill text-primary" : "bi-bell")"></i>
+                                    @if (layoutUnreadNotifCount > 0)
+                                    {
+                                        <span class="notif-count-badge" id="headerNotifBadge">@(layoutUnreadNotifCount > 99 ? "99+" : layoutUnreadNotifCount.ToString())</span>
+                                    }
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end border-0 shadow-lg mt-2 p-0 notif-dropdown-menu" aria-labelledby="headerNotifBellBtn">
+                                    <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom bg-white">
+                                        <span class="fw-bold small text-dark">
+                                            Thông báo
+                                            @if (layoutUnreadNotifCount > 0)
+                                            {
+                                                <span class="badge rounded-pill bg-danger ms-1" id="headerNotifSubBadge">@layoutUnreadNotifCount mới</span>
+                                            }
+                                        </span>
+                                        @if (layoutUnreadNotifCount > 0)
+                                        {
+                                            <form method="post" action="/NguoiDung/DanhDauDaDocTatCa" id="headerMarkAllReadForm" class="m-0">
+                                                @Html.AntiForgeryToken()
+                                                <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none small fw-semibold">
+                                                    Đọc hết
+                                                </button>
+                                            </form>
+                                        }
+                                    </div>
+                                    <div style="max-height: 340px; overflow-y: auto;" id="headerNotifList">
+                                        @if (!layoutRecentNotifs.Any())
+                                        {
+                                            <div class="py-4 px-3 text-center text-muted small">
+                                                <i class="bi bi-bell-slash fs-4 d-block mb-1"></i>
+                                                Chưa có thông báo mới.
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var nb in layoutRecentNotifs)
+                                            {
+                                                bool nbUnread = nb.DaDoc != true;
+                                                var nbMeta = UserNotificationHelper.GetMeta(nb.LoaiThongBao);
+                                                <a href="/NguoiDung/MoThongBao/@nb.MaThongBao" class="notif-item-link @(nbUnread ? "notif-item-unread" : "")">
+                                                    <div class="d-flex align-items-start gap-2">
+                                                        <i class="bi @nbMeta.IconClass @(nbUnread ? "text-primary" : "text-secondary") mt-1"></i>
+                                                        <div class="flex-grow-1 min-w-0">
+                                                            <div class="d-flex justify-content-between align-items-center gap-1">
+                                                                <span class="small @(nbUnread ? "fw-bold text-dark" : "fw-semibold text-secondary") text-truncate">
+                                                                    @(nb.TieuDe ?? nbMeta.Label)
+                                                                </span>
+                                                                @if (nbUnread)
+                                                                {
+                                                                    <span class="rounded-circle bg-primary flex-shrink-0" style="width: 7px; height: 7px;"></span>
+                                                                }
+                                                            </div>
+                                                            <div class="text-muted text-truncate" style="font-size: 0.76rem;">@nb.NoiDung</div>
+                                                            <div class="text-secondary" style="font-size: 0.7rem;">@UserNotificationHelper.FormatRelativeTime(nb.NgayTao)</div>
+                                                        </div>
+                                                    </div>
+                                                </a>
+                                            }
+                                        }
+                                    </div>
+                                    <div class="text-center border-top bg-light py-2">
+                                        <a href="/NguoiDung/ThongBao" class="small fw-semibold text-decoration-none text-primary">
+                                            Xem tất cả thông báo <i class="bi bi-arrow-right-short"></i>
+                                        </a>
+                                    </div>
+                                </div>
+                            </div>
+
                             <!-- 2. Menu thả xuống cho User đã đăng nhập -->
                             <div class="dropdown">
                                 <button class="btn btn-account-pill px-2 d-inline-flex align-items-center gap-1 shadow-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -218,8 +369,18 @@
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end border-0 shadow-lg mt-2">
                                     <li><h6 class="dropdown-header">Xin chào, <strong>@User.Identity.Name</strong></h6></li>
+                                    <li><a class="dropdown-item" href="/NguoiDung/HoSo"><i class="bi bi-person-vcard me-2 text-primary"></i>Hồ sơ &amp; Bảo mật</a></li>
                                     <li><a class="dropdown-item" href="/NguoiDung/QuanLyTin"><i class="bi bi-journal-text me-2"></i>Quản lý tin đăng</a></li>
                                     <li><a class="dropdown-item" href="/NguoiDung/LichHen"><i class="bi bi-calendar-check me-2 text-primary"></i>Lịch hẹn của tôi</a></li>
+                                    <li>
+                                        <a class="dropdown-item d-flex justify-content-between align-items-center" href="/NguoiDung/ThongBao">
+                                            <span><i class="bi bi-bell me-2 text-primary"></i>Thông báo</span>
+                                            @if (layoutUnreadNotifCount > 0)
+                                            {
+                                                <span class="badge rounded-pill bg-danger ms-2">@layoutUnreadNotifCount</span>
+                                            }
+                                        </a>
+                                    </li>
                                     <li><a class="dropdown-item" href="/BayGia"><i class="bi bi-crosshair me-2 text-danger"></i>Mục tiêu Bẫy giá</a></li>
                                     @if (User.IsInRole("Broker") || User.IsInRole("Consultant") || User.IsInRole("Admin"))
                                     {
@@ -294,17 +455,17 @@
                 <div class="col-6 col-md-2">
                     <h6 class="fw-bold text-white mb-3">Về NhaTot</h6>
                     <ul class="list-unstyled small">
-                        <li class="mb-2"><a href="#" class="text-reset text-decoration-none">Giới thiệu</a></li>
-                        <li class="mb-2"><a href="#" class="text-reset text-decoration-none">Quy định sử dụng</a></li>
-                        <li class="mb-2"><a href="#" class="text-reset text-decoration-none">Chính sách bảo mật</a></li>
+                        <li class="mb-2"><a href="/" class="text-reset text-decoration-none">Giới thiệu</a></li>
+                        <li class="mb-2"><a href="/GoiDichVu" class="text-reset text-decoration-none">Bảng giá dịch vụ</a></li>
+                        <li class="mb-2"><a href="/Home/Privacy" class="text-reset text-decoration-none">Chính sách bảo mật</a></li>
                     </ul>
                 </div>
                 <div class="col-6 col-md-3">
                     <h6 class="fw-bold text-white mb-3">Khu vực trọng điểm</h6>
                     <ul class="list-unstyled small">
-                        <li class="mb-2"><a href="#" class="text-reset text-decoration-none">Bất động sản TP Vinh</a></li>
-                        <li class="mb-2"><a href="#" class="text-reset text-decoration-none">Đất nền Thị xã Cửa Lò</a></li>
-                        <li class="mb-2"><a href="#" class="text-reset text-decoration-none">Nhà đất Huyện Nghi Lộc</a></li>
+                        <li class="mb-2"><a href="/?TuKhoa=Vinh" class="text-reset text-decoration-none">Bất động sản TP Vinh</a></li>
+                        <li class="mb-2"><a href="/?TuKhoa=C%E1%BB%ADa%20L%C3%B2" class="text-reset text-decoration-none">Đất nền Cửa Lò</a></li>
+                        <li class="mb-2"><a href="/?TuKhoa=Nghi%20L%E1%BB%99c" class="text-reset text-decoration-none">Nhà đất Nghi Lộc</a></li>
                     </ul>
                 </div>
                 <div class="col-12 col-md-3">
@@ -324,7 +485,32 @@
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    
+    <script>
+        (function () {
+            const markForm = document.getElementById('headerMarkAllReadForm');
+            if (!markForm) return;
+            markForm.addEventListener('submit', async function (e) {
+                e.preventDefault();
+                try {
+                    const fd = new FormData(markForm);
+                    const res = await fetch(markForm.action, {
+                        method: 'POST',
+                        headers: { 'Accept': 'application/json' },
+                        body: fd
+                    });
+                    if (res.ok) {
+                        document.getElementById('headerNotifBadge')?.remove();
+                        document.getElementById('headerNotifSubBadge')?.remove();
+                        markForm.remove();
+                        document.querySelectorAll('#headerNotifList .notif-item-unread').forEach(function (el) {
+                            el.classList.remove('notif-item-unread');
+                        });
+                    }
+                } catch { }
+            });
+        })();
+    </script>
+
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

@@ -1,25 +1,38 @@
 @model IEnumerable<NhaTot.Domain.Entities.LichHen>
+@using NhaTot.Web.Services
 @{
-    ViewData["Title"] = "Lịch hẹn của tôi - Xem nhà";
-    long currentUserId = ViewBag.CurrentUserId ?? 0;
+    ViewData["Title"] = "Lịch hẹn xem nhà";
+    long currentUserId = ViewBag.CurrentUserId ?? 0L;
+    string scope = (ViewBag.Scope as string) ?? "ALL";
+    string status = (ViewBag.Status as string) ?? "ALL";
+
+    int countAll = ViewBag.CountAll ?? 0;
+    int countBooked = ViewBag.CountBooked ?? 0;
+    int countHosted = ViewBag.CountHosted ?? 0;
+
+    int countChoXacNhan = ViewBag.CountChoXacNhan ?? 0;
+    int countDaXacNhan = ViewBag.CountDaXacNhan ?? 0;
+    int countDaXem = ViewBag.CountDaXem ?? 0;
+    int countDaHuy = ViewBag.CountDaHuy ?? 0;
+    int countScopedTotal = countChoXacNhan + countDaXacNhan + countDaXem + countDaHuy;
 }
 
 <div class="container py-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-3">
         <div>
             <h3 class="fw-bold mb-1 text-dark">
-                <i class="bi bi-calendar-check text-primary me-2"></i>Lịch hẹn của tôi
+                <i class="bi bi-calendar-check text-primary me-2"></i>Quản lý lịch hẹn xem nhà
             </h3>
-            <p class="text-muted small mb-0">Theo dõi các cuộc hẹn xem nhà bạn đã đăng ký với chuyên viên tư vấn và chủ nhà.</p>
+            <p class="text-muted small mb-0">Theo dõi lịch hẹn bạn đã đặt đi xem thực tế và các lịch khách hàng hẹn xem tin đăng của bạn.</p>
         </div>
-        <a href="/" class="btn btn-outline-primary fw-semibold rounded-pill px-4 shadow-sm">
+        <a href="/" class="btn btn-outline-primary btn-sm fw-semibold rounded-pill px-3 shadow-sm">
             <i class="bi bi-search me-1"></i>Tìm thêm BĐS
         </a>
     </div>
 
     @if (TempData["SuccessMessage"] != null)
     {
-        <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-3 mb-4" role="alert">
+        <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-3 mb-3" role="alert">
             <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
@@ -27,9 +40,53 @@
 
     @if (TempData["ErrorMessage"] != null)
     {
-        <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-3 mb-4" role="alert">
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-3 mb-3" role="alert">
             <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    <!-- Tabs Vai trò: Tất cả / Tôi đặt xem nhà / Khách hẹn xem tin của tôi -->
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <a href="/NguoiDung/LichHen?scope=ALL&amp;status=ALL"
+           class="btn btn-sm rounded-pill px-3 fw-semibold @(scope == "ALL" ? "btn-dark" : "btn-outline-dark")">
+            Tất cả (@countAll)
+        </a>
+        <a href="/NguoiDung/LichHen?scope=BOOKED&amp;status=ALL"
+           class="btn btn-sm rounded-pill px-3 fw-semibold @(scope == "BOOKED" ? "btn-primary" : "btn-outline-primary")">
+            <i class="bi bi-person-walking me-1"></i>Tôi đặt xem nhà (@countBooked)
+        </a>
+        <a href="/NguoiDung/LichHen?scope=HOSTED&amp;status=ALL"
+           class="btn btn-sm rounded-pill px-3 fw-semibold @(scope == "HOSTED" ? "btn-success" : "btn-outline-success")">
+            <i class="bi bi-house-check me-1"></i>Khách hẹn xem tin của tôi (@countHosted)
+        </a>
+    </div>
+
+    <!-- Bộ lọc trạng thái -->
+    @if (countAll > 0)
+    {
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <span class="small text-muted me-1">Lọc trạng thái:</span>
+            <a href="/NguoiDung/LichHen?scope=@scope&amp;status=ALL"
+               class="badge rounded-pill text-decoration-none px-3 py-2 @(status == "ALL" ? "bg-secondary text-white" : "bg-white text-secondary border")">
+                Tất cả (@countScopedTotal)
+            </a>
+            <a href="/NguoiDung/LichHen?scope=@scope&amp;status=CHO_XAC_NHAN"
+               class="badge rounded-pill text-decoration-none px-3 py-2 @(status == "CHO_XAC_NHAN" ? "bg-info text-dark" : "bg-white text-dark border")">
+                Chờ xác nhận (@countChoXacNhan)
+            </a>
+            <a href="/NguoiDung/LichHen?scope=@scope&amp;status=DA_XAC_NHAN"
+               class="badge rounded-pill text-decoration-none px-3 py-2 @(status == "DA_XAC_NHAN" ? "bg-primary text-white" : "bg-white text-primary border")">
+                Đã xác nhận (@countDaXacNhan)
+            </a>
+            <a href="/NguoiDung/LichHen?scope=@scope&amp;status=DA_XEM_NHA"
+               class="badge rounded-pill text-decoration-none px-3 py-2 @(status == "DA_XEM_NHA" ? "bg-success text-white" : "bg-white text-success border")">
+                Đã xem nhà (@countDaXem)
+            </a>
+            <a href="/NguoiDung/LichHen?scope=@scope&amp;status=DA_HUY"
+               class="badge rounded-pill text-decoration-none px-3 py-2 @(status == "DA_HUY" ? "bg-danger text-white" : "bg-white text-danger border")">
+                Đã hủy (@countDaHuy)
+            </a>
         </div>
     }
 
@@ -37,10 +94,14 @@
     {
         <div class="card border-0 shadow-sm rounded-4 p-5 text-center bg-white">
             <i class="bi bi-calendar-x fs-1 text-muted mb-3"></i>
-            <h5 class="fw-bold text-dark">Chưa có lịch hẹn nào</h5>
-            <p class="text-muted">Khi bạn bấm nút "Hẹn xem nhà" tại trang chi tiết tin đăng, các cuộc hẹn sẽ hiển thị đầy đủ tại đây.</p>
+            <h5 class="fw-bold text-dark">Chưa có lịch hẹn nào trong mục này</h5>
+            <p class="text-muted small mb-3">
+                @(scope == "HOSTED"
+                    ? "Khi có khách bấm \"Hẹn xem nhà\" trên tin đăng của bạn, lịch hẹn sẽ xuất hiện tại đây để bạn xác nhận."
+                    : "Khi bạn bấm nút \"Hẹn xem nhà\" tại trang chi tiết bất động sản, các cuộc hẹn sẽ hiển thị đầy đủ tại đây.")
+            </p>
             <div>
-                <a href="/" class="btn btn-primary rounded-pill px-4 shadow-sm">
+                <a href="/" class="btn btn-primary btn-sm rounded-pill px-4 shadow-sm">
                     <i class="bi bi-house me-1"></i>Khám phá tin đăng
                 </a>
             </div>
@@ -49,18 +110,14 @@
     else
     {
         <div class="card border-0 shadow-sm rounded-4 overflow-hidden bg-white">
-            <div class="card-header bg-white py-3 px-4 border-bottom d-flex justify-content-between align-items-center">
-                <h6 class="fw-bold mb-0 text-dark">Danh sách cuộc hẹn (@Model.Count())</h6>
-                <span class="small text-muted">Cập nhật theo thời gian thực</span>
-            </div>
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
-                            <th scope="col" class="ps-4">Mã LH</th>
+                            <th scope="col" class="ps-4">Mã</th>
                             <th scope="col">Bất động sản</th>
-                            <th scope="col">Thời gian hẹn</th>
-                            <th scope="col">Địa điểm gặp</th>
+                            <th scope="col">Đối tác liên hệ</th>
+                            <th scope="col">Thời gian &amp; Địa điểm</th>
                             <th scope="col">Trạng thái</th>
                             <th scope="col">Ghi chú</th>
                             <th scope="col" class="text-end pe-4">Thao tác</th>
@@ -69,15 +126,33 @@
                     <tbody>
                         @foreach (var lh in Model)
                         {
-                            bool laNguoiDat = (lh.MaNguoiTao == currentUserId);
-                            bool coTheHuy = (lh.TrangThai == "CHO_XAC_NHAN" || lh.TrangThai == "DA_XAC_NHAN" || lh.TrangThai == "SAP_DIEN_RA" || lh.TrangThai == "SCHEDULED" || lh.TrangThai == "CONFIRMED");
+                            long? ownerId = lh.MaTinNavigation?.MaNguoiDang;
+                            long? buyerId = lh.MaNguoiTao ?? lh.MaYeuCauNavigation?.MaNguoiGui;
+                            bool isHostView = ownerId == currentUserId && lh.MaNguoiTao != currentUserId;
+                            bool isAdmin = User.IsInRole("Admin");
+
+                            bool canConfirm = UserNotificationHelper.CanOwnerConfirmAppointment(currentUserId, ownerId, lh.TrangThai, isAdmin);
+                            bool canComplete = UserNotificationHelper.CanOwnerCompleteAppointment(currentUserId, ownerId, lh.TrangThai, isAdmin);
+                            bool canCancel = UserNotificationHelper.CanUserCancelAppointment(currentUserId, lh.MaNguoiTao, lh.MaYeuCauNavigation?.MaNguoiGui, ownerId, lh.TrangThai, isAdmin);
+
+                            var guestUser = lh.MaNguoiTaoNavigation ?? lh.MaYeuCauNavigation?.MaNguoiGuiNavigation;
+                            var ownerUser = lh.MaTinNavigation?.MaNguoiDangNavigation;
+                            string partnerRole = isHostView ? "Khách đặt hẹn" : "Chủ tin đăng";
+                            string partnerBadge = isHostView ? "bg-success-subtle text-success border border-success-subtle" : "bg-primary-subtle text-primary border border-primary-subtle";
+                            string partnerName = isHostView
+                                ? (guestUser?.HoTen ?? "Khách hàng")
+                                : (ownerUser?.HoTen ?? "Chủ bất động sản");
+                            string partnerPhone = isHostView
+                                ? (guestUser?.SoDienThoai ?? "")
+                                : (ownerUser?.SoDienThoai ?? "");
+
                             <tr>
                                 <td class="ps-4 fw-bold text-secondary">#@lh.MaLichHen</td>
-                                <td>
+                                <td style="max-width: 240px;">
                                     @if (lh.MaTin.HasValue)
                                     {
-                                        <div class="fw-bold text-dark text-truncate" style="max-width: 260px;">
-                                            <a href="/TinDang/ChiTiet/@lh.MaTin" target="_blank" class="text-decoration-none text-dark hover-primary">
+                                        <div class="fw-bold text-dark text-truncate">
+                                            <a href="/TinDang/ChiTiet/@lh.MaTin" class="text-decoration-none text-dark">
                                                 @(lh.MaTinNavigation?.TieuDe ?? "BĐS #" + lh.MaTin)
                                             </a>
                                         </div>
@@ -86,35 +161,49 @@
                                     {
                                         <div class="fw-bold text-dark">Gặp tư vấn trực tiếp</div>
                                     }
-                                    <small class="text-muted d-block text-truncate" style="max-width: 260px;">
+                                    <small class="text-muted d-block text-truncate">
                                         @(lh.MaTinNavigation?.MaBdsNavigation?.DiaChiMoTa ?? "")
                                     </small>
                                 </td>
                                 <td>
-                                    <span class="fw-bold text-primary">
-                                        <i class="bi bi-clock me-1"></i>
-                                        @(lh.ThoiGianHen?.ToString("HH:mm - dd/MM/yyyy") ?? "--")
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="small text-dark fw-semibold">
-                                        <i class="bi bi-geo-alt text-danger me-1"></i>@(string.IsNullOrEmpty(lh.DiaDiem) ? "Tại BĐS" : lh.DiaDiem)
-                                    </span>
-                                </td>
-                                <td>
-                                    @if (lh.TrangThai == "DA_XAC_NHAN")
+                                    <span class="badge @partnerBadge mb-1">@partnerRole</span>
+                                    <div class="fw-semibold small text-dark">@partnerName</div>
+                                    @if (!string.IsNullOrWhiteSpace(partnerPhone))
                                     {
-                                        <span class="badge bg-primary text-white px-2 py-1"><i class="bi bi-check-circle me-1"></i>Đã xác nhận</span>
+                                        if (UserNotificationHelper.IsCancelled(lh.TrangThai))
+                                        {
+                                            <span class="small text-muted"><i class="bi bi-telephone me-1"></i>@SalerDealMatcher.MaskPhone(partnerPhone)</span>
+                                        }
+                                        else
+                                        {
+                                            <a href="tel:@partnerPhone" class="small text-decoration-none fw-semibold text-primary">
+                                                <i class="bi bi-telephone-fill me-1"></i>@partnerPhone
+                                            </a>
+                                        }
                                     }
-                                    else if (lh.TrangThai == "DA_XEM_NHA" || lh.TrangThai == "COMPLETED")
+                                </td>
+                                <td style="max-width: 220px;">
+                                    <div class="fw-bold text-primary small">
+                                        <i class="bi bi-clock me-1"></i>@(lh.ThoiGianHen?.ToString("HH:mm - dd/MM/yyyy") ?? "--")
+                                    </div>
+                                    <div class="small text-muted text-truncate" title="@lh.DiaDiem">
+                                        <i class="bi bi-geo-alt text-danger me-1"></i>@(string.IsNullOrEmpty(lh.DiaDiem) ? "Tại BĐS" : lh.DiaDiem)
+                                    </div>
+                                </td>
+                                <td>
+                                    @if (UserNotificationHelper.IsCompleted(lh.TrangThai))
                                     {
                                         <span class="badge bg-success text-white px-2 py-1"><i class="bi bi-check2-all me-1"></i>Đã xem nhà</span>
                                     }
-                                    else if (lh.TrangThai == "DA_HUY" || lh.TrangThai == "CANCELLED" || lh.TrangThai == "HUY")
+                                    else if (UserNotificationHelper.IsCancelled(lh.TrangThai))
                                     {
                                         <span class="badge bg-danger text-white px-2 py-1"><i class="bi bi-x-circle me-1"></i>Đã hủy</span>
                                     }
-                                    else if (lh.TrangThai == "SAP_DIEN_RA" || lh.TrangThai == "SCHEDULED" || lh.TrangThai == "CONFIRMED")
+                                    else if (lh.TrangThai == "DA_XAC_NHAN")
+                                    {
+                                        <span class="badge bg-primary text-white px-2 py-1"><i class="bi bi-check-circle me-1"></i>Đã xác nhận</span>
+                                    }
+                                    else if (UserNotificationHelper.IsConfirmedOrUpcoming(lh.TrangThai))
                                     {
                                         <span class="badge bg-warning text-dark px-2 py-1"><i class="bi bi-hourglass-split me-1"></i>Sắp diễn ra</span>
                                     }
@@ -123,27 +212,51 @@
                                         <span class="badge bg-info text-dark px-2 py-1"><i class="bi bi-bell-fill me-1"></i>Chờ xác nhận</span>
                                     }
                                 </td>
-                                <td>
-                                    <small class="text-secondary fst-italic">@(string.IsNullOrWhiteSpace(lh.GhiChu) ? "—" : lh.GhiChu)</small>
+                                <td style="max-width: 200px;">
+                                    <small class="text-secondary d-block text-break">@(string.IsNullOrWhiteSpace(lh.GhiChu) ? "—" : lh.GhiChu)</small>
                                 </td>
                                 <td class="text-end pe-4">
-                                    <div class="d-flex justify-content-end align-items-center gap-2">
+                                    <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                                         @if (lh.MaTin.HasValue)
                                         {
-                                            <a href="/TinDang/ChiTiet/@lh.MaTin" target="_blank" class="btn btn-sm btn-outline-primary rounded-pill px-3" title="Xem chi tiết tin">
-                                                <i class="bi bi-eye"></i> Xem tin
+                                            <a href="/TinDang/ChiTiet/@lh.MaTin" class="btn btn-sm btn-outline-secondary rounded-pill px-2" title="Xem tin đăng">
+                                                Xem tin
                                             </a>
                                         }
 
-                                        @if (coTheHuy)
+                                        @if (canConfirm)
                                         {
-                                            <form method="post" action="/NguoiDung/HuyLichHen" class="d-inline" onsubmit="return confirm('Bạn có chắc chắn muốn hủy lịch hẹn xem nhà này?');">
+                                            <form method="post" action="/NguoiDung/XacNhanLichHen" class="d-inline">
                                                 @Html.AntiForgeryToken()
                                                 <input type="hidden" name="maLichHen" value="@lh.MaLichHen" />
-                                                <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3" title="Hủy lịch hẹn này">
-                                                    <i class="bi bi-x-circle me-1"></i>Hủy lịch
+                                                <input type="hidden" name="scope" value="@scope" />
+                                                <button type="submit" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold">
+                                                    <i class="bi bi-check-lg me-1"></i>Xác nhận
                                                 </button>
                                             </form>
+                                        }
+
+                                        @if (canComplete)
+                                        {
+                                            <form method="post" action="/NguoiDung/HoanThanhLichHen" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="maLichHen" value="@lh.MaLichHen" />
+                                                <input type="hidden" name="scope" value="@scope" />
+                                                <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3 fw-semibold">
+                                                    <i class="bi bi-check2-all me-1"></i>Đã xem xong
+                                                </button>
+                                            </form>
+                                        }
+
+                                        @if (canCancel)
+                                        {
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-danger rounded-pill px-2 btn-open-cancel-modal"
+                                                    data-id="@lh.MaLichHen"
+                                                    data-title="@(lh.MaTinNavigation?.TieuDe ?? ("Lịch hẹn #" + lh.MaLichHen))"
+                                                    data-time="@(lh.ThoiGianHen?.ToString("HH:mm dd/MM/yyyy") ?? "--")">
+                                                Hủy lịch
+                                            </button>
                                         }
                                     </div>
                                 </td>
@@ -156,3 +269,60 @@
     }
 </div>
 
+<!-- Modal Hủy lịch hẹn kèm lý do -->
+<div class="modal fade" id="cancelApptModal" tabindex="-1" aria-labelledby="cancelApptModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <form method="post" action="/NguoiDung/HuyLichHen" id="cancelApptForm">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="maLichHen" id="cancelApptId" value="0" />
+                <input type="hidden" name="scope" value="@scope" />
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold text-danger" id="cancelApptModalLabel">
+                        <i class="bi bi-calendar-x-fill me-2"></i>Xác nhận hủy lịch hẹn
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="p-3 rounded-3 bg-light border small mb-3">
+                        <div class="fw-bold text-dark" id="cancelApptSummaryTitle">-</div>
+                        <div class="text-muted mt-1"><i class="bi bi-clock me-1"></i>Thời gian: <span id="cancelApptSummaryTime">-</span></div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="cancelApptReason" class="form-label small fw-semibold">Lý do hủy / Lời nhắn cho đối tác (tùy chọn)</label>
+                        <input type="text" id="cancelApptReason" name="lyDoHuy" maxlength="200" class="form-control" placeholder="VD: Bận đột xuất, mong muốn dời sang cuối tuần..." />
+                        <div class="form-text small">Hệ thống sẽ gửi thông báo ngay cho đối tác để tránh mất thời gian chờ đợi.</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Giữ lịch</button>
+                    <button type="submit" class="btn btn-sm btn-danger rounded-pill px-4 fw-semibold">Xác nhận hủy lịch</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const modalEl = document.getElementById('cancelApptModal');
+            const idInput = document.getElementById('cancelApptId');
+            const titleEl = document.getElementById('cancelApptSummaryTitle');
+            const timeEl = document.getElementById('cancelApptSummaryTime');
+            const reasonInput = document.getElementById('cancelApptReason');
+
+            document.querySelectorAll('.btn-open-cancel-modal').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    idInput.value = btn.getAttribute('data-id') || '0';
+                    titleEl.textContent = btn.getAttribute('data-title') || '';
+                    timeEl.textContent = btn.getAttribute('data-time') || '';
+                    if (reasonInput) reasonInput.value = '';
+                    if (modalEl && window.bootstrap && bootstrap.Modal) {
+                        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                    }
+                });
+            });
+        })();
+    </script>
+}

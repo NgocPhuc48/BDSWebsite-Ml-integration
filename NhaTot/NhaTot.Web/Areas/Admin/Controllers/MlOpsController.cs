@@ -25,7 +25,7 @@ public class MlOpsController : Controller
         _context = context;
     }
 
-    // GET: Admin/MlOps (Danh sÃ¡ch cÃ¡c phiÃªn báº£n Model AI + ÄÃ¡nh giÃ¡)
+    // GET: Admin/MlOps (Danh sách các phiên bản Model AI + Đánh giá)
     public async Task<IActionResult> Index([FromServices] NhaTot.Web.Services.ValuationTrainingService training)
     {
         var modelList = await _context.PhienBanMoHinhs
@@ -111,7 +111,7 @@ public class MlOpsController : Controller
         return RedirectToAction(nameof(Index));
     }
 
-    // GET: Admin/MlOps/GetEvaluationMetrics/5 (Láº¥y cÃ¡c chá»‰ sá»‘ MAE, RMSE, R2 qua AJAX)
+    // GET: Admin/MlOps/GetEvaluationMetrics/5 (Lấy các chỉ số MAE, RMSE, R2 qua AJAX)
     [HttpGet]
     public async Task<IActionResult> GetEvaluationMetrics(int id)
     {
@@ -120,7 +120,7 @@ public class MlOpsController : Controller
             .FirstOrDefaultAsync(m => m.MaPhienBan == id);
 
         if (modelInfo == null)
-            return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y thÃ´ng tin mÃ´ hÃ¬nh!" });
+            return Json(new { success = false, message = "Không tìm thấy thông tin mô hình!" });
 
         var metrics = modelInfo.KetQuaDanhGiaMoHinhs.Select(k => new
         {
@@ -133,15 +133,16 @@ public class MlOpsController : Controller
             NgayDanhGia = k.NgayDanhGia?.ToString("dd/MM/yyyy HH:mm")
         });
 
-        return Json(new { 
-            success = true, 
-            modelName = modelInfo.TenMoHinh, 
-            version = modelInfo.PhienBan, 
-            metrics = metrics 
+        return Json(new
+        {
+            success = true,
+            modelName = modelInfo.TenMoHinh,
+            version = modelInfo.PhienBan,
+            metrics = metrics
         });
     }
 
-    // POST: Admin/MlOps/SetActiveModel/5 (KÃ­ch hoáº¡t phiÃªn báº£n lÃ m Production Model)
+    // POST: Admin/MlOps/SetActiveModel/5 (Kích hoạt phiên bản làm Production Model)
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> SetActiveModel(int id, [FromServices] NhaTot.Web.Services.ValuationTrainingService training)
     {
@@ -153,9 +154,9 @@ public class MlOpsController : Controller
         {
             var selectedModel = await _context.PhienBanMoHinhs.FindAsync(id);
             if (selectedModel == null)
-                return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y phiÃªn báº£n mÃ´ hÃ¬nh!" });
+                return Json(new { success = false, message = "Không tìm thấy phiên bản mô hình!" });
 
-            // 1. Chuyá»ƒn táº¥t cáº£ cÃ¡c model cÅ© vá» tráº¡ng thÃ¡i DEPRECATED
+            // 1. Chuyển tất cả các model cũ về trạng thái DEPRECATED
             var activeModels = await _context.PhienBanMoHinhs
                 .Where(m => m.TrangThai == "ACTIVE")
                 .ToListAsync();
@@ -165,7 +166,7 @@ public class MlOpsController : Controller
                 m.TrangThai = "DEPRECATED";
             }
 
-            // 2. KÃ­ch hoáº¡t model má»›i Ä‘Æ°á»£c chá»n
+            // 2. Kích hoạt model mới được chọn
             selectedModel.TrangThai = "ACTIVE";
 
             _context.PhienBanMoHinhs.UpdateRange(activeModels);
@@ -174,15 +175,16 @@ public class MlOpsController : Controller
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            return Json(new { 
-                success = true, 
-                message = $"ÄÃ£ kÃ­ch hoáº¡t phiÃªn báº£n v{selectedModel.PhienBan} lÃ m Production Model chÃ­nh!" 
+            return Json(new
+            {
+                success = true,
+                message = $"Đã kích hoạt phiên bản v{selectedModel.PhienBan} làm Production Model chính!"
             });
         }
         catch (Exception ex)
         {
             await transaction.RollbackAsync();
-            return Json(new { success = false, message = "Lá»—i khi kÃ­ch hoáº¡t Model: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi khi kích hoạt Model: " + ex.Message });
         }
     }
 }

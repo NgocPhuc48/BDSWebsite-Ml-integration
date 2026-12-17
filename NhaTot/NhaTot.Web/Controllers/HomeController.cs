@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
+using NhaTot.Web.Services;
 
 namespace NhaTot.Web.Controllers;
 
@@ -17,10 +18,32 @@ public class HomeController : Controller
     // GET: / (Trang chủ & Tìm kiếm)
     public async Task<IActionResult> Index([FromQuery] SearchFilterModel filter, int page = 1)
     {
+        var allActiveTypes = await _context.LoaiBds.AsNoTracking().Where(l => l.TrangThai == true).ToListAsync();
+        var canonicalTypes = BayGiaRecommendationEngine.SelectCanonicalPropertyTypes(
+            allActiveTypes,
+            l => l.MaLoaiBds,
+            l => l.TenLoaiBds);
+
+        int[] equivTypeIds = Array.Empty<int>();
+        if (filter.MaLoaiBds.HasValue && filter.MaLoaiBds > 0)
+        {
+            equivTypeIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(
+                allActiveTypes,
+                filter.MaLoaiBds,
+                null,
+                l => l.MaLoaiBds,
+                l => l.TenLoaiBds);
+            var matchedCanonical = canonicalTypes.FirstOrDefault(c => equivTypeIds.Contains(c.MaLoaiBds));
+            if (matchedCanonical != null)
+            {
+                filter.MaLoaiBds = matchedCanonical.MaLoaiBds;
+            }
+        }
+
         var viewModel = new HomeViewModel
         {
             Filter = filter,
-            DanhSachLoaiBds = await _context.LoaiBds.AsNoTracking().Where(l => l.TrangThai == true).ToListAsync(),
+            DanhSachLoaiBds = canonicalTypes,
             DanhSachTinhThanh = await _context.TinhThanhs.AsNoTracking().Where(t => t.TrangThai == true).ToListAsync()
         };
 
@@ -34,8 +57,11 @@ public class HomeController : Controller
         if (!string.IsNullOrEmpty(filter.LoaiGiaoDich))
             query = query.Where(t => t.LoaiGiaoDich == filter.LoaiGiaoDich);
 
-        if (filter.MaLoaiBds.HasValue && filter.MaLoaiBds > 0)
-            query = query.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaLoaiBds == filter.MaLoaiBds);
+        if (equivTypeIds.Length > 0)
+        {
+            query = query.Where(t => t.MaBdsNavigation != null);
+            query = BayGiaRecommendationEngine.WhereTypeIdIn(query, t => t.MaBdsNavigation!.MaLoaiBds, equivTypeIds);
+        }
 
         if (filter.MaPhuongXa.HasValue && filter.MaPhuongXa > 0)
             query = query.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaPhuongXa == filter.MaPhuongXa);
@@ -96,6 +122,19 @@ public class HomeController : Controller
 
         viewModel.TinNoiBat = viewModel.TinMoiNhat.Take(4).ToList();
 
+        var savedTinIds = new HashSet<long>();
+        var uidClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (User.Identity?.IsAuthenticated == true && long.TryParse(uidClaim, out var currentUserId) && currentUserId > 0)
+        {
+            var savedList = await _context.YeuThiches
+                .AsNoTracking()
+                .Where(y => y.MaNguoiDung == currentUserId && y.MaTin.HasValue)
+                .Select(y => y.MaTin!.Value)
+                .ToListAsync();
+            savedTinIds = savedList.ToHashSet();
+        }
+        ViewBag.SavedTinIds = savedTinIds;
+
         return View(viewModel);
     }
 
@@ -147,7 +186,23 @@ public class HomeController : Controller
             .AsQueryable();
 
         if (!string.IsNullOrEmpty(loaiGiaoDich)) query = query.Where(t => t.LoaiGiaoDich == loaiGiaoDich);
-        if (maLoaiBds.HasValue && maLoaiBds > 0) query = query.Where(t => t.MaBdsNavigation!.MaLoaiBds == maLoaiBds);
+        if (maLoaiBds.HasValue && maLoaiBds > 0)
+        {
+            var allActiveTypes = await _context.LoaiBds.AsNoTracking()
+                .Where(l => l.TrangThai == true)
+                .Select(l => new { l.MaLoaiBds, l.TenLoaiBds })
+                .ToListAsync();
+            var equivIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(
+                allActiveTypes,
+                maLoaiBds,
+                null,
+                l => l.MaLoaiBds,
+                l => l.TenLoaiBds);
+            if (equivIds.Length > 0)
+            {
+                query = BayGiaRecommendationEngine.WhereTypeIdIn(query, t => t.MaBdsNavigation!.MaLoaiBds, equivIds);
+            }
+        }
         if (giaTu.HasValue) query = query.Where(t => t.GiaRaoVnd >= giaTu);
         if (giaDen.HasValue) query = query.Where(t => t.GiaRaoVnd <= giaDen);
 

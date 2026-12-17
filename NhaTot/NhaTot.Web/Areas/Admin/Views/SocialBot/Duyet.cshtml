@@ -33,8 +33,12 @@
             <select asp-for="WardId" asp-items="Model.Wards" class="form-select">
                 <option value="">Chọn phường / xã (tùy chọn)</option>
             </select>
-            <label asp-for="ContentType">Nội dung bài</label>
-            <select asp-for="ContentType" class="form-select"><option value="OFFER">Chào bán / Cho thuê</option><option value="DEMAND">Nhu cầu cần mua / cần thuê</option></select>
+            <label asp-for="ContentType">Nội dung bài (có thể gán lại nếu tự động phân loại nhầm)</label>
+            <select asp-for="ContentType" class="form-select">
+                <option value="OFFER">Chào bán / Cho thuê (OFFER)</option>
+                <option value="DEMAND">Nhu cầu cần mua / cần thuê (DEMAND)</option>
+                <option value="NOISE">Tin nhiễu / Quảng cáo / Hỏi đáp (NOISE)</option>
+            </select>
             <label asp-for="TransactionType">Loại giao dịch</label>
             <select asp-for="TransactionType" class="form-select"><option value="BAN">Mua bán</option><option value="CHO_THUE">Cho thuê</option></select>
             <label asp-for="ExactPrice">Giá cụ thể - GiaRaoVND (VD: 2500000000, 2 tỷ xxx, Giá cả liên hệ; để trống nếu dùng khoảng giá)</label>

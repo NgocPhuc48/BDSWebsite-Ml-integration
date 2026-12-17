@@ -347,13 +347,16 @@ public sealed class MultiSourcePlaywrightCrawler(
             };
 
             discovered = candidates.Count;
-            var newEntities = new List<(DuLieuThuThap Entity, PostClassificationResult Cls)>();
+            var newEntities = new List<(DuLieuThuThap Entity, PostClassificationResult Cls, bool IsNoiseItem)>();
             var batchContentHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var batchCanonicalHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var batchExtIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var ingestBaseUtc = DateTime.UtcNow;
+            var freshnessCutoffUtc = ingestBaseUtc.AddDays(-180);
+            var noiseSaved = 0;
+            var maxNoiseToSave = request.TrainingOnly ? 0 : Math.Clamp(effectiveMax, 5, 25);
 
-            foreach (var item in candidates.OrderByDescending(c => c.PostedAtUtc ?? DateTime.MinValue).Take(Math.Max(effectiveMax * 3, 250)))
+            foreach (var item in candidates.OrderByDescending(c => c.PostedAtUtc ?? DateTime.MinValue).Take(Math.Max(effectiveMax * 4, 250)))
             {
                 if (ct.IsCancellationRequested) break;
                 if (inserted >= effectiveMax) break;
@@ -363,27 +366,45 @@ public sealed class MultiSourcePlaywrightCrawler(
                     filteredOut++;
                     continue;
                 }
+                if (!request.TrainingOnly && item.PostedAtUtc.HasValue && item.PostedAtUtc.Value < freshnessCutoffUtc)
+                {
+                    filteredOut++;
+                    continue;
+                }
                 if (!IsRelevantRealEstateCandidate(item, request.Province))
                 {
                     filteredOut++;
                     continue;
                 }
-                if (request.DemandOnly && !IsLikelyBuyerDemandCandidate(item))
-                {
-                    filteredOut++;
-                    continue;
-                }
 
+                var isBuyerDemandText = IsLikelyBuyerDemandCandidate(item);
                 var cls = nlpModel.Predict(item.Title, item.Content);
+                var isNoiseItem = false;
+                string? forcedContentLabel = null;
+
                 if (def.Key is "facebook" or "tiktok")
                 {
                     var noiseThreshold = request.DemandOnly ? 0.55 : 0.65;
                     if (cls.Label == PostIntentLabel.Noise && cls.NoiseProb >= noiseThreshold)
                     {
-                        filteredOut++;
-                        continue;
+                        isNoiseItem = true;
+                        forcedContentLabel = "NOISE";
                     }
-                    if (request.DemandOnly && cls.Label == PostIntentLabel.Offer && cls.OfferProb >= 0.78)
+                    else if (request.DemandOnly && (!isBuyerDemandText || (cls.Label == PostIntentLabel.Offer && cls.OfferProb >= 0.78 && !isBuyerDemandText)))
+                    {
+                        isNoiseItem = true;
+                        forcedContentLabel = cls.Label == PostIntentLabel.Noise ? "NOISE" : "OFFER";
+                    }
+                }
+                else if (request.DemandOnly && !isBuyerDemandText)
+                {
+                    isNoiseItem = true;
+                    forcedContentLabel = "OFFER";
+                }
+
+                if (isNoiseItem)
+                {
+                    if (request.TrainingOnly || noiseSaved >= maxNoiseToSave)
                     {
                         filteredOut++;
                         continue;
@@ -437,9 +458,9 @@ public sealed class MultiSourcePlaywrightCrawler(
                     DienTich = item.AreaHint,
                     HashNoiDung = contentHash,
                     NgayDangNguon = item.PostedAtUtc,
-                    NgayThuThap = ingestBaseUtc.AddMilliseconds(-inserted),
+                    NgayThuThap = ingestBaseUtc.AddMilliseconds(-(inserted + noiseSaved)),
                     CrawlRunId = run.Id,
-                    TrangThaiXuLy = "NEW"
+                    TrangThaiXuLy = isNoiseItem ? "NEEDS_REVIEW" : "NEW"
                 };
 
                 CrawlExtractionService.Apply(entity, catalog);
@@ -449,7 +470,17 @@ public sealed class MultiSourcePlaywrightCrawler(
                         ?? (request.PropertyTypeId.HasValue && request.PropertyTypeId.Value > 0 ? request.PropertyTypeId.Value : null);
                 }
 
-                if (string.IsNullOrWhiteSpace(entity.LoaiNoiDungDaDuyet) && cls.Label != PostIntentLabel.Noise && cls.Confidence >= 0.72)
+                if (!string.IsNullOrWhiteSpace(forcedContentLabel))
+                {
+                    entity.LoaiNoiDungDaDuyet = forcedContentLabel;
+                    if (isNoiseItem)
+                        entity.TrangThaiXuLy = "NEEDS_REVIEW";
+                }
+                else if (isBuyerDemandText)
+                {
+                    entity.LoaiNoiDungDaDuyet = "DEMAND";
+                }
+                else if (string.IsNullOrWhiteSpace(entity.LoaiNoiDungDaDuyet) && cls.Label != PostIntentLabel.Noise && cls.Confidence >= 0.68)
                 {
                     entity.LoaiNoiDungDaDuyet = cls.Label == PostIntentLabel.Demand ? "DEMAND" : "OFFER";
                 }
@@ -457,9 +488,16 @@ public sealed class MultiSourcePlaywrightCrawler(
                 if (request.DemandOnly)
                 {
                     if (string.IsNullOrWhiteSpace(entity.LoaiNoiDungDaDuyet))
-                        entity.LoaiNoiDungDaDuyet = "DEMAND";
+                        entity.LoaiNoiDungDaDuyet = isNoiseItem ? "NOISE" : "DEMAND";
                     if (string.IsNullOrWhiteSpace(entity.LoaiGiaoDichDaDuyet))
                         entity.LoaiGiaoDichDaDuyet = string.IsNullOrWhiteSpace(request.TransactionType) ? "BAN" : request.TransactionType;
+                    if (string.IsNullOrWhiteSpace(entity.TinhNguon))
+                        entity.TinhNguon = request.Province;
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(entity.LoaiNoiDungDaDuyet))
+                        entity.LoaiNoiDungDaDuyet = isNoiseItem ? "NOISE" : "OFFER";
                     if (string.IsNullOrWhiteSpace(entity.TinhNguon))
                         entity.TinhNguon = request.Province;
                 }
@@ -467,12 +505,16 @@ public sealed class MultiSourcePlaywrightCrawler(
                 var lastExtractLog = entity.LichSuXuLyDuLieus.LastOrDefault();
                 if (lastExtractLog != null)
                 {
-                    lastExtractLog.ChiTiet = Truncate($"{lastExtractLog.ChiTiet} [NLP: {cls.Label} {cls.Confidence:P0}]", 500);
+                    var noiseTag = isNoiseItem ? $" [Lưu dự phòng {entity.LoaiNoiDungDaDuyet}]" : "";
+                    lastExtractLog.ChiTiet = Truncate($"{lastExtractLog.ChiTiet} [NLP: {cls.Label} {cls.Confidence:P0}]{noiseTag}", 500);
                 }
 
                 db.DuLieuThuThaps.Add(entity);
-                newEntities.Add((entity, cls));
-                inserted++;
+                newEntities.Add((entity, cls, isNoiseItem));
+                if (isNoiseItem)
+                    noiseSaved++;
+                else
+                    inserted++;
             }
 
             if (newEntities.Count > 0)
@@ -484,9 +526,9 @@ public sealed class MultiSourcePlaywrightCrawler(
             {
                 if (request.TrainingOnly)
                 {
-                    foreach (var (entity, _) in newEntities)
+                    foreach (var (entity, _, isNoiseItem) in newEntities)
                     {
-                        if (!CanAutoApproveForTraining(entity))
+                        if (isNoiseItem || !CanAutoApproveForTraining(entity))
                             continue;
 
                         entity.TrangThaiXuLy = "APPROVED";
@@ -507,8 +549,11 @@ public sealed class MultiSourcePlaywrightCrawler(
                 }
                 else
                 {
-                    foreach (var (entity, cls) in newEntities)
+                    foreach (var (entity, cls, isNoiseItem) in newEntities)
                     {
+                        if (isNoiseItem || string.Equals(entity.LoaiNoiDungDaDuyet, "NOISE", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
                         var highConfidenceOrPortal = cls.Label != PostIntentLabel.Noise
                             && (cls.Confidence >= 0.72 || def.Key is "nhatot" or "batdongsan");
                         var approvedCheck = highConfidenceOrPortal
@@ -596,138 +641,160 @@ public sealed class MultiSourcePlaywrightCrawler(
         var page = await context.NewPageAsync();
         await AttachResourceBlockerAsync(page);
 
-        var maxPages = Math.Clamp(request.MaxPages, 1, 10);
-        for (var pageNo = 1; pageNo <= maxPages; pageNo++)
+        var autoPages = Math.Clamp((int)Math.Ceiling(request.MaxItemsPerSource / 18.0) + 1, 1, 10);
+        var maxPages = Math.Max(Math.Clamp(request.MaxPages, 1, 10), autoPages);
+        var keywordPasses = string.IsNullOrWhiteSpace(request.Keyword)
+            ? new string?[] { null }
+            : new string?[] { request.Keyword, null };
+        var freshnessCutoffUtc = DateTime.UtcNow.AddDays(-180);
+
+        foreach (var kwPass in keywordPasses)
         {
             if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
                 break;
 
-            var pageUrl = BuildNhaTotSearchUrl(txSlug, provinceSlug, request.Keyword, pageNo);
-
-            await page.GotoAsync(pageUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
-            await page.WaitForTimeoutAsync(pageNo == 1 ? 2000 : 1200);
-            if (pageNo == 1)
+            for (var pageNo = 1; pageNo <= maxPages; pageNo++)
             {
-                await TrySelectNewestNhaTotSortAsync(page, ct);
-            }
+                if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
+                    break;
 
-            var html = await page.ContentAsync();
-            var title = await page.TitleAsync();
-            var blockReason = await DetectAuthOrCaptchaAsync(page, html, title, page.Url);
-            if (blockReason != null)
-                return (blockReason.Value.Status, blockReason.Value.Message, items);
+                var pageUrl = BuildNhaTotSearchUrl(txSlug, provinceSlug, kwPass, pageNo);
 
-            var addedOnPage = 0;
-            var nextDataJson = await page.EvaluateAsync<string?>(@"() => document.getElementById('__NEXT_DATA__')?.textContent || null");
-            if (!string.IsNullOrWhiteSpace(nextDataJson))
-            {
-                try
+                await page.GotoAsync(pageUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
+                await page.WaitForTimeoutAsync(pageNo == 1 ? 2000 : 1200);
+                if (pageNo == 1)
                 {
-                    using var doc = JsonDocument.Parse(nextDataJson);
-                    var ads = FindJsonArrayByProperty(doc.RootElement, "ads", "list_id");
-                    if (ads.HasValue)
+                    await TrySelectNewestNhaTotSortAsync(page, ct);
+                }
+
+                var html = await page.ContentAsync();
+                var title = await page.TitleAsync();
+                var blockReason = await DetectAuthOrCaptchaAsync(page, html, title, page.Url);
+                if (blockReason != null)
+                    return (blockReason.Value.Status, blockReason.Value.Message, items);
+
+                var addedOnPage = 0;
+                var nextDataJson = await page.EvaluateAsync<string?>(@"() => document.getElementById('__NEXT_DATA__')?.textContent || null");
+                if (!string.IsNullOrWhiteSpace(nextDataJson))
+                {
+                    try
                     {
-                        foreach (var ad in ads.Value.EnumerateArray())
+                        using var doc = JsonDocument.Parse(nextDataJson);
+                        var ads = FindJsonArrayByProperty(doc.RootElement, "ads", "list_id");
+                        if (ads.HasValue)
                         {
-                            var listId = ReadJsonString(ad, "list_id");
-                            var subject = ReadJsonString(ad, "subject");
-                            var body = ReadJsonString(ad, "body");
-                            var priceText = ReadJsonString(ad, "price_string");
-                            var priceNum = ReadJsonDecimal(ad, "price");
-                            var area = ReadJsonDecimal(ad, "size");
-                            var ward = ReadJsonString(ad, "ward_name");
-                            var district = ReadJsonString(ad, "area_name");
-                            var region = ReadJsonString(ad, "region_name");
-                            var category = ReadJsonString(ad, "category_name");
-                            var listTime = ReadJsonLong(ad, "list_time");
+                            foreach (var ad in ads.Value.EnumerateArray())
+                            {
+                                var listId = ReadJsonString(ad, "list_id");
+                                var subject = ReadJsonString(ad, "subject");
+                                var body = ReadJsonString(ad, "body");
+                                var priceText = ReadJsonString(ad, "price_string");
+                                var priceNum = ReadJsonDecimal(ad, "price");
+                                var area = ReadJsonDecimal(ad, "size");
+                                var ward = ReadJsonString(ad, "ward_name");
+                                var district = ReadJsonString(ad, "area_name");
+                                var region = ReadJsonString(ad, "region_name");
+                                var category = ReadJsonString(ad, "category_name");
+                                var listTime = ReadJsonLong(ad, "list_time");
 
-                            if (string.IsNullOrWhiteSpace(listId) && string.IsNullOrWhiteSpace(subject))
-                                continue;
-                            if (!string.IsNullOrWhiteSpace(listId) && !seenListIds.Add(listId))
-                                continue;
-                            if (!IsNhaTotRealEstateCategory(category) || !IsTargetProvince(region, request.Province))
-                                continue;
+                                if (string.IsNullOrWhiteSpace(listId) && string.IsNullOrWhiteSpace(subject))
+                                    continue;
+                                if (!string.IsNullOrWhiteSpace(listId) && !seenListIds.Add(listId))
+                                    continue;
+                                if (!IsNhaTotRealEstateCategory(category) || !IsTargetProvince(region, request.Province))
+                                    continue;
 
-                            var postUrl = !string.IsNullOrWhiteSpace(listId)
-                                ? $"https://www.nhatot.com/mua-ban-bat-dong-san/{listId}.htm"
-                                : pageUrl;
-                            var fullText = string.Join(" — ", new[] { subject, priceText, area.HasValue ? $"{area} m2" : null, ward, district, region, body }
-                                .Where(x => !string.IsNullOrWhiteSpace(x)));
+                                var parsedListUtc = ParseUnixTimestampUtc(listTime);
+                                if (!request.TrainingOnly && parsedListUtc.HasValue && parsedListUtc.Value < freshnessCutoffUtc)
+                                    continue;
 
-                            items.Add(new CrawledItemCandidate(
-                                ExternalId: listId,
-                                Url: postUrl,
-                                Title: subject ?? "Tin Nhà Tốt",
-                                Content: fullText,
-                                AuthorName: ReadJsonString(ad, "account_name"),
-                                PropertyTypeHint: category,
-                                ProvinceHint: region ?? request.Province,
-                                WardHint: ward,
-                                PriceTextHint: priceText,
-                                ExactPriceHint: priceNum,
-                                AreaHint: area,
-                                PhoneHint: null,
-                                RawJson: ad.GetRawText(),
-                                PostedAtUtc: ParseUnixTimestampUtc(listTime) ?? DateTime.UtcNow));
+                                var postUrl = !string.IsNullOrWhiteSpace(listId)
+                                    ? $"https://www.nhatot.com/mua-ban-bat-dong-san/{listId}.htm"
+                                    : pageUrl;
+                                var fullText = string.Join(" — ", new[] { subject, priceText, area.HasValue ? $"{area} m2" : null, ward, district, region, body }
+                                    .Where(x => !string.IsNullOrWhiteSpace(x)));
 
-                            addedOnPage++;
-                            if (items.Count >= request.MaxItemsPerSource) break;
+                                items.Add(new CrawledItemCandidate(
+                                    ExternalId: listId,
+                                    Url: postUrl,
+                                    Title: subject ?? "Tin Nhà Tốt",
+                                    Content: fullText,
+                                    AuthorName: ReadJsonString(ad, "account_name"),
+                                    PropertyTypeHint: category,
+                                    ProvinceHint: region ?? request.Province,
+                                    WardHint: ward,
+                                    PriceTextHint: priceText,
+                                    ExactPriceHint: priceNum,
+                                    AreaHint: area,
+                                    PhoneHint: null,
+                                    RawJson: ad.GetRawText(),
+                                    PostedAtUtc: parsedListUtc ?? DateTime.UtcNow));
+
+                                addedOnPage++;
+                                if (items.Count >= request.MaxItemsPerSource) break;
+                            }
                         }
                     }
+                    catch (JsonException) { }
                 }
-                catch (JsonException) { }
-            }
 
-            if (pageNo == 1 && items.Count == 0)
-            {
-                var domRows = await page.EvaluateAsync<JsonElement>(@"() => {
-                    const links = Array.from(document.querySelectorAll('a[href*="".htm""]'));
-                    const out = [];
-                    const seen = new Set();
-                    for (const a of links) {
-                        const href = a.href || '';
-                        if (!href.includes('nhatot.com') || seen.has(href)) continue;
-                        const text = (a.innerText || '').trim();
-                        if (text.length < 15) continue;
-                        seen.add(href);
-                        out.push({ href, text: text.slice(0, 1500) });
-                        if (out.length >= 25) break;
-                    }
-                    return out;
-                }");
-
-                var fallbackBaseUtc = DateTime.UtcNow;
-                var domIdx = 0;
-                foreach (var row in domRows.EnumerateArray())
+                if (pageNo == 1 && items.Count == 0)
                 {
-                    var href = ReadJsonString(row, "href");
-                    var text = ReadJsonString(row, "text");
-                    if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
-                    var idMatch = Regex.Match(href, @"(\d+)\.htm");
-                    items.Add(new CrawledItemCandidate(
-                        ExternalId: idMatch.Success ? idMatch.Groups[1].Value : null,
-                        Url: href,
-                        Title: text.Split('\n')[0],
-                        Content: text,
-                        AuthorName: null,
-                        PropertyTypeHint: null,
-                        ProvinceHint: null,
-                        WardHint: null,
-                        PriceTextHint: null,
-                        ExactPriceHint: null,
-                        AreaHint: null,
-                        PhoneHint: null,
-                        RawJson: row.GetRawText(),
-                        PostedAtUtc: fallbackBaseUtc.AddMilliseconds(-domIdx++)));
-                    addedOnPage++;
-                }
-            }
+                    var domRows = await page.EvaluateAsync<JsonElement>(@"() => {
+                        const links = Array.from(document.querySelectorAll('a[href*="".htm""]'));
+                        const out = [];
+                        const seen = new Set();
+                        for (const a of links) {
+                            const href = a.href || '';
+                            if (!href.includes('nhatot.com') || seen.has(href)) continue;
+                            const text = (a.innerText || '').trim();
+                            if (text.length < 15) continue;
+                            seen.add(href);
+                            out.push({ href, text: text.slice(0, 1500) });
+                            if (out.length >= 25) break;
+                        }
+                        return out;
+                    }");
 
-            if (addedOnPage == 0)
-                break;
+                    var fallbackBaseUtc = DateTime.UtcNow;
+                    var domIdx = 0;
+                    foreach (var row in domRows.EnumerateArray())
+                    {
+                        if (items.Count >= request.MaxItemsPerSource) break;
+                        var href = ReadJsonString(row, "href");
+                        var text = ReadJsonString(row, "text");
+                        if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
+                        var idMatch = Regex.Match(href, @"(\d+)\.htm");
+                        var lid = idMatch.Success ? idMatch.Groups[1].Value : null;
+                        if (lid != null && !seenListIds.Add(lid)) continue;
+                        items.Add(new CrawledItemCandidate(
+                            ExternalId: lid,
+                            Url: href,
+                            Title: text.Split('\n')[0],
+                            Content: text,
+                            AuthorName: null,
+                            PropertyTypeHint: null,
+                            ProvinceHint: null,
+                            WardHint: null,
+                            PriceTextHint: null,
+                            ExactPriceHint: null,
+                            AreaHint: null,
+                            PhoneHint: null,
+                            RawJson: row.GetRawText(),
+                            PostedAtUtc: fallbackBaseUtc.AddMilliseconds(-domIdx++)));
+                        addedOnPage++;
+                    }
+                }
+
+                if (addedOnPage == 0)
+                    break;
+            }
         }
 
-        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
+        items = items
+            .OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue)
+            .Take(request.MaxItemsPerSource)
+            .ToList();
         return ("COMPLETED", items.Count == 0 ? "Đã truy cập NhaTot.com nhưng không bóc được tin phù hợp." : null, items);
     }
 
@@ -746,105 +813,123 @@ public sealed class MultiSourcePlaywrightCrawler(
         var page = await context.NewPageAsync();
         await AttachResourceBlockerAsync(page);
 
-        var maxPages = Math.Clamp(request.MaxPages, 1, 10);
+        var autoPages = Math.Clamp((int)Math.Ceiling(request.MaxItemsPerSource / 18.0) + 1, 1, 10);
+        var maxPages = Math.Max(Math.Clamp(request.MaxPages, 1, 10), autoPages);
         var bdsFallbackBaseUtc = DateTime.UtcNow;
+        var freshnessCutoffUtc = bdsFallbackBaseUtc.AddDays(-180);
         var bdsDomIdx = 0;
-        for (var pageNo = 1; pageNo <= maxPages; pageNo++)
+        var keywordPasses = string.IsNullOrWhiteSpace(request.Keyword)
+            ? new string?[] { null }
+            : new string?[] { request.Keyword, null };
+
+        foreach (var kwPass in keywordPasses)
         {
             if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
                 break;
 
-            var pageUrl = BuildBatdongsanSearchUrl(txSlug, provinceSlug, request.Keyword, pageNo);
-
-            await page.GotoAsync(pageUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
-            await page.WaitForTimeoutAsync(pageNo == 1 ? 2500 : 1800);
-
-            var html = await page.ContentAsync();
-            var title = await page.TitleAsync();
-            var blockReason = await DetectAuthOrCaptchaAsync(page, html, title, page.Url);
-            if (blockReason != null)
-                return (blockReason.Value.Status, blockReason.Value.Message, items);
-
-            var domCards = await page.EvaluateAsync<JsonElement>(@"() => {
-                const cards = Array.from(document.querySelectorAll('.js__card, .re__card-full, a.js__product-link-for-product-id'));
-                const out = [];
-                const seen = new Set();
-                for (const c of cards) {
-                    const a = c.tagName === 'A' ? c : c.querySelector('a.js__product-link-for-product-id, a[href]');
-                    if (!a || !a.href || seen.has(a.href)) continue;
-                    seen.add(a.href);
-                    const t = (c.querySelector('.re__card-title, h3')?.innerText || a.getAttribute('title') || a.innerText || '').trim();
-                    const price = (c.querySelector('.re__card-config-price')?.innerText || '').trim();
-                    const area = (c.querySelector('.re__card-config-area')?.innerText || '').trim();
-                    const loc = (c.querySelector('.re__card-location')?.innerText || '').trim();
-                    const desc = (c.querySelector('.re__card-description')?.innerText || '').trim();
-                    const published = (c.querySelector('.re__card-published-info-published-at')?.getAttribute('aria-label')
-                        || c.querySelector('.re__card-published-info-published-at')?.innerText || '').trim();
-                    const prid = c.getAttribute('prid') || a.getAttribute('data-product-id') || '';
-                    const text = [t, price, area, loc, desc].filter(Boolean).join(' — ');
-                    if (text.length < 15) continue;
-                    out.push({ href: a.href, prid, title: t, text: text.slice(0, 2000), loc, price, area, published });
-                    if (out.length >= 25) break;
-                }
-                return out;
-            }");
-
-            var addedOnPage = 0;
-            foreach (var row in domCards.EnumerateArray())
+            for (var pageNo = 1; pageNo <= maxPages; pageNo++)
             {
-                var href = ReadJsonString(row, "href");
-                var text = ReadJsonString(row, "text");
-                if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
+                if (ct.IsCancellationRequested || items.Count >= request.MaxItemsPerSource)
+                    break;
 
-                var locText = ReadJsonString(row, "loc") ?? "";
-                var targetProvNorm = RealEstateTextExtractor.Normalize(request.Province);
-                var locNorm = RealEstateTextExtractor.Normalize(locText);
-                if (!string.IsNullOrWhiteSpace(locNorm) && !locNorm.Contains(targetProvNorm, StringComparison.Ordinal))
+                var pageUrl = BuildBatdongsanSearchUrl(txSlug, provinceSlug, kwPass, pageNo);
+
+                await page.GotoAsync(pageUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
+                await page.WaitForTimeoutAsync(pageNo == 1 ? 2500 : 1800);
+
+                var html = await page.ContentAsync();
+                var title = await page.TitleAsync();
+                var blockReason = await DetectAuthOrCaptchaAsync(page, html, title, page.Url);
+                if (blockReason != null)
+                    return (blockReason.Value.Status, blockReason.Value.Message, items);
+
+                var domCards = await page.EvaluateAsync<JsonElement>(@"() => {
+                    const cards = Array.from(document.querySelectorAll('.js__card, .re__card-full, a.js__product-link-for-product-id'));
+                    const out = [];
+                    const seen = new Set();
+                    for (const c of cards) {
+                        const a = c.tagName === 'A' ? c : c.querySelector('a.js__product-link-for-product-id, a[href]');
+                        if (!a || !a.href || seen.has(a.href)) continue;
+                        seen.add(a.href);
+                        const t = (c.querySelector('.re__card-title, h3')?.innerText || a.getAttribute('title') || a.innerText || '').trim();
+                        const price = (c.querySelector('.re__card-config-price')?.innerText || '').trim();
+                        const area = (c.querySelector('.re__card-config-area')?.innerText || '').trim();
+                        const loc = (c.querySelector('.re__card-location')?.innerText || '').trim();
+                        const desc = (c.querySelector('.re__card-description')?.innerText || '').trim();
+                        const published = (c.querySelector('.re__card-published-info-published-at')?.getAttribute('aria-label')
+                            || c.querySelector('.re__card-published-info-published-at')?.innerText || '').trim();
+                        const prid = c.getAttribute('prid') || a.getAttribute('data-product-id') || '';
+                        const text = [t, price, area, loc, desc].filter(Boolean).join(' — ');
+                        if (text.length < 15) continue;
+                        out.push({ href: a.href, prid, title: t, text: text.slice(0, 2000), loc, price, area, published });
+                        if (out.length >= 30) break;
+                    }
+                    return out;
+                }");
+
+                var addedOnPage = 0;
+                foreach (var row in domCards.EnumerateArray())
                 {
-                    // Bỏ qua tin tài trợ/ngoài tỉnh nếu Batdongsan chèn tin tỉnh khác vào trang kết quả.
-                    continue;
+                    var href = ReadJsonString(row, "href");
+                    var text = ReadJsonString(row, "text");
+                    if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
+
+                    var locText = ReadJsonString(row, "loc") ?? "";
+                    var targetProvNorm = RealEstateTextExtractor.Normalize(request.Province);
+                    var locNorm = RealEstateTextExtractor.Normalize(locText);
+                    if (!string.IsNullOrWhiteSpace(locNorm) && !locNorm.Contains(targetProvNorm, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var publishedText = ReadJsonString(row, "published");
+                    var parsedPublishedUtc = ParseVietnamesePublishedDateUtc(publishedText);
+                    if (!request.TrainingOnly && parsedPublishedUtc.HasValue && parsedPublishedUtc.Value < freshnessCutoffUtc)
+                        continue;
+
+                    var prid = ReadJsonString(row, "prid");
+                    if (string.IsNullOrWhiteSpace(prid))
+                    {
+                        var m = Regex.Match(href, @"-pr(\d+)");
+                        if (m.Success) prid = m.Groups[1].Value;
+                    }
+
+                    var dedupKey = !string.IsNullOrWhiteSpace(prid) ? $"pr:{prid}" : CrawlImportService.CanonicalUrl(href);
+                    if (!seenKeys.Add(dedupKey))
+                        continue;
+
+                    var priceText = ReadJsonString(row, "price");
+                    var wardHint = ExtractWardHintFromLocation(locText);
+
+                    items.Add(new CrawledItemCandidate(
+                        ExternalId: prid,
+                        Url: href,
+                        Title: ReadJsonString(row, "title") ?? text,
+                        Content: text,
+                        AuthorName: null,
+                        PropertyTypeHint: null,
+                        ProvinceHint: string.IsNullOrWhiteSpace(locNorm) ? null : request.Province,
+                        WardHint: wardHint,
+                        PriceTextHint: string.IsNullOrWhiteSpace(priceText) ? null : priceText,
+                        ExactPriceHint: null,
+                        AreaHint: null,
+                        PhoneHint: null,
+                        RawJson: row.GetRawText(),
+                        PostedAtUtc: parsedPublishedUtc ?? bdsFallbackBaseUtc.AddMilliseconds(-bdsDomIdx++)));
+
+                    addedOnPage++;
+                    if (items.Count >= request.MaxItemsPerSource) break;
                 }
 
-                var prid = ReadJsonString(row, "prid");
-                if (string.IsNullOrWhiteSpace(prid))
-                {
-                    var m = Regex.Match(href, @"-pr(\d+)");
-                    if (m.Success) prid = m.Groups[1].Value;
-                }
-
-                var dedupKey = !string.IsNullOrWhiteSpace(prid) ? $"pr:{prid}" : CrawlImportService.CanonicalUrl(href);
-                if (!seenKeys.Add(dedupKey))
-                    continue;
-
-                var priceText = ReadJsonString(row, "price");
-                var publishedText = ReadJsonString(row, "published");
-                var wardHint = ExtractWardHintFromLocation(locText);
-
-                items.Add(new CrawledItemCandidate(
-                    ExternalId: prid,
-                    Url: href,
-                    Title: ReadJsonString(row, "title") ?? text,
-                    Content: text,
-                    AuthorName: null,
-                    PropertyTypeHint: null,
-                    ProvinceHint: string.IsNullOrWhiteSpace(locNorm) ? null : request.Province,
-                    WardHint: wardHint,
-                    PriceTextHint: string.IsNullOrWhiteSpace(priceText) ? null : priceText,
-                    ExactPriceHint: null,
-                    AreaHint: null,
-                    PhoneHint: null,
-                    RawJson: row.GetRawText(),
-                    PostedAtUtc: ParseVietnamesePublishedDateUtc(publishedText) ?? bdsFallbackBaseUtc.AddMilliseconds(-bdsDomIdx++)));
-
-                addedOnPage++;
-                if (items.Count >= request.MaxItemsPerSource) break;
+                if (addedOnPage == 0)
+                    break;
             }
-
-            if (addedOnPage == 0)
-                break;
         }
 
-        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
+        items = items
+            .OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue)
+            .Take(request.MaxItemsPerSource)
+            .ToList();
         return ("COMPLETED", items.Count == 0 ? "Đã truy cập Batdongsan.com.vn nhưng không bóc được tin phù hợp." : null, items);
     }
 
@@ -853,10 +938,16 @@ public sealed class MultiSourcePlaywrightCrawler(
     {
         var items = new List<CrawledItemCandidate>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var searchQuery = request.Keyword.Contains(request.Province, StringComparison.OrdinalIgnoreCase)
-            ? request.Keyword
-            : $"{request.Keyword} {request.Province}";
-        var url = BuildTikTokSearchUrl(searchQuery);
+        var itemsLock = new object();
+        var freshnessCutoffUtc = DateTime.UtcNow.AddDays(-180);
+
+        int CountRelevantItems()
+        {
+            lock (itemsLock)
+            {
+                return items.Count(x => IsRelevantRealEstateCandidate(x, request.Province));
+            }
+        }
 
         await using var browser = await LaunchBrowserAsync(playwright, headless);
         await using var context = await NewContextAsync(browser);
@@ -874,7 +965,10 @@ public sealed class MultiSourcePlaywrightCrawler(
                     || resp.Status != 200)
                     return;
                 var jsonText = await resp.TextAsync();
-                ExtractTikTokItemsFromJson(jsonText, request.Province, items, seenIds);
+                lock (itemsLock)
+                {
+                    ExtractTikTokItemsFromJson(jsonText, request.Province, items, seenIds);
+                }
             }
             catch { }
         };
@@ -887,47 +981,63 @@ public sealed class MultiSourcePlaywrightCrawler(
         }
         catch { }
 
-        var broadQuery = BuildBroadKeyword(request);
-        var queriesToTry = new List<string> { url };
-        if (!string.Equals(broadQuery, searchQuery, StringComparison.OrdinalIgnoreCase))
-        {
-            queriesToTry.Add(BuildTikTokSearchUrl(broadQuery));
-        }
+        var queriesToTry = BuildExpandedTikTokQueries(request)
+            .Select(BuildTikTokSearchUrl)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
-        foreach (var targetSearchUrl in queriesToTry)
+        var maxSubQueries = Math.Clamp((request.MaxItemsPerSource / 4) + 3, 4, 14);
+        var scrollsPerSubQuery = Math.Clamp((request.MaxItemsPerSource / 8) + 3, 3, 6);
+
+        for (var qIdx = 0; qIdx < queriesToTry.Count && qIdx < maxSubQueries; qIdx++)
         {
-            if (ct.IsCancellationRequested || items.Count >= 3)
+            if (ct.IsCancellationRequested || CountRelevantItems() >= request.MaxItemsPerSource)
                 break;
 
-            await page.GotoAsync(targetSearchUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
-            await page.WaitForTimeoutAsync(3000);
-            await TrySelectNewestTikTokFilterAsync(page, ct);
+            var targetSearchUrl = queriesToTry[qIdx];
+            var beforeQueryCount = CountRelevantItems();
 
-            for (var i = 0; i < 3 && items.Count < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
-            {
-                await page.EvaluateAsync("window.scrollBy(0, 900)");
-                await page.WaitForTimeoutAsync(1500);
-            }
+            await page.GotoAsync(targetSearchUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 40_000 });
+            await page.WaitForTimeoutAsync(2800);
+            await TrySelectNewestTikTokFilterAsync(page, ct);
 
             var html = await page.ContentAsync();
             var title = await page.TitleAsync();
             var blockReason = await DetectAuthOrCaptchaAsync(page, html, title, page.Url);
-            if (blockReason != null && items.Count == 0)
-                return (blockReason.Value.Status, blockReason.Value.Message, items);
+            if (blockReason != null)
+            {
+                if (CountRelevantItems() == 0)
+                    return (blockReason.Value.Status, blockReason.Value.Message, items);
+                break;
+            }
 
-            if (items.Count == 0)
+            if (CountRelevantItems() == beforeQueryCount)
             {
                 var rehydration = await page.EvaluateAsync<string?>(@"() => document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent || null");
                 if (!string.IsNullOrWhiteSpace(rehydration))
                 {
-                    ExtractTikTokItemsFromJson(rehydration, request.Province, items, seenIds);
+                    lock (itemsLock)
+                    {
+                        ExtractTikTokItemsFromJson(rehydration, request.Province, items, seenIds);
+                    }
                 }
+            }
+
+            for (var i = 0; i < scrollsPerSubQuery && CountRelevantItems() < request.MaxItemsPerSource && !ct.IsCancellationRequested; i++)
+            {
+                await page.EvaluateAsync("window.scrollBy(0, 1200)");
+                await page.WaitForTimeoutAsync(1600);
+
+                var stepHtml = await page.ContentAsync();
+                var stepTitle = await page.TitleAsync();
+                if (await DetectAuthOrCaptchaAsync(page, stepHtml, stepTitle, page.Url) != null)
+                    break;
             }
         }
 
-        if (items.Count == 0)
+        if (CountRelevantItems() == 0)
         {
-            var domLinks = await page.EvaluateAsync<JsonElement>(@"() => {
+            var domLinks = await page.EvaluateAsync<JsonElement>(@"(cap) => {
                 const links = Array.from(document.querySelectorAll('a[href*=""/video/""]'));
                 const out = [];
                 const seen = new Set();
@@ -939,10 +1049,10 @@ public sealed class MultiSourcePlaywrightCrawler(
                     const text = (card?.innerText || a.innerText || '').trim();
                     if (text.length < 10) continue;
                     out.push({ href, text: text.slice(0, 1500) });
-                    if (out.length >= 20) break;
+                    if (out.length >= cap) break;
                 }
                 return out;
-            }");
+            }", Math.Max(request.MaxItemsPerSource * 2, 25));
 
             var tiktokFallbackBaseUtc = DateTime.UtcNow;
             var tiktokDomIdx = 0;
@@ -953,27 +1063,43 @@ public sealed class MultiSourcePlaywrightCrawler(
                 if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
                 var m = Regex.Match(href, @"/video/(\d+)");
                 var vid = m.Success ? m.Groups[1].Value : null;
-                if (vid != null && !seenIds.Add(vid)) continue;
-                items.Add(new CrawledItemCandidate(
-                    ExternalId: vid,
-                    Url: href,
-                    Title: text.Split('\n')[0],
-                    Content: text,
-                    AuthorName: null,
-                    PropertyTypeHint: null,
-                    ProvinceHint: null,
-                    WardHint: null,
-                    PriceTextHint: null,
-                    ExactPriceHint: null,
-                    AreaHint: null,
-                    PhoneHint: null,
-                    RawJson: row.GetRawText(),
-                    PostedAtUtc: tiktokFallbackBaseUtc.AddMilliseconds(-tiktokDomIdx++)));
+                var trueUtc = FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(vid)
+                    ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(href);
+                if (trueUtc.HasValue && trueUtc.Value < freshnessCutoffUtc)
+                    continue;
+                lock (itemsLock)
+                {
+                    if (vid != null && !seenIds.Add(vid)) continue;
+                    items.Add(new CrawledItemCandidate(
+                        ExternalId: vid,
+                        Url: href,
+                        Title: text.Split('\n')[0],
+                        Content: text,
+                        AuthorName: null,
+                        PropertyTypeHint: null,
+                        ProvinceHint: null,
+                        WardHint: null,
+                        PriceTextHint: null,
+                        ExactPriceHint: null,
+                        AreaHint: null,
+                        PhoneHint: null,
+                        RawJson: row.GetRawText(),
+                        PostedAtUtc: trueUtc ?? tiktokFallbackBaseUtc.AddMilliseconds(-tiktokDomIdx++)));
+                }
             }
         }
 
-        items = items.OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue).ToList();
-        return ("COMPLETED", items.Count == 0 ? "Không đọc được video TikTok phù hợp (hoặc bị giới hạn tìm kiếm)." : null, items);
+        List<CrawledItemCandidate> finalItems;
+        lock (itemsLock)
+        {
+            finalItems = items
+                .Where(x => (!x.PostedAtUtc.HasValue || x.PostedAtUtc.Value >= freshnessCutoffUtc)
+                    && IsRelevantRealEstateCandidate(x, request.Province))
+                .OrderByDescending(x => x.PostedAtUtc ?? DateTime.MinValue)
+                .Take(request.DemandOnly ? request.MaxItemsPerSource * 2 : request.MaxItemsPerSource)
+                .ToList();
+        }
+        return ("COMPLETED", finalItems.Count == 0 ? "Không đọc được video TikTok mới phù hợp (hoặc bị giới hạn tìm kiếm)." : null, finalItems);
     }
 
     private async Task<(string Status, string? StopReason, List<CrawledItemCandidate> Items)> CrawlFacebookAsync(
@@ -1192,6 +1318,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                     }", domLimit);
 
                     var fbFallbackBaseUtc = DateTime.UtcNow;
+                    var fbFreshnessCutoffUtc = fbFallbackBaseUtc.AddDays(-180);
                     var fbDomIdx = 0;
                     foreach (var row in domRows.EnumerateArray())
                     {
@@ -1199,6 +1326,9 @@ public sealed class MultiSourcePlaywrightCrawler(
                         var text = ReadJsonString(row, "text");
                         var timeText = ReadJsonString(row, "timeText");
                         if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(text)) continue;
+                        var parsedFbUtc = FacebookCommentScannerService.ParseSocialTimestampUtc(timeText, fbFallbackBaseUtc);
+                        if (parsedFbUtc.HasValue && parsedFbUtc.Value < fbFreshnessCutoffUtc)
+                            continue;
                         var canonical = CrawlImportService.CanonicalUrl(href);
                         if (!seenUrls.Add(canonical)) continue;
                         items.Add(new CrawledItemCandidate(
@@ -1215,7 +1345,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                             AreaHint: null,
                             PhoneHint: ExtractFirstPhone(text),
                             RawJson: row.GetRawText(),
-                            PostedAtUtc: FacebookCommentScannerService.ParseSocialTimestampUtc(timeText, fbFallbackBaseUtc) ?? fbFallbackBaseUtc.AddMilliseconds(-fbDomIdx++)));
+                            PostedAtUtc: parsedFbUtc ?? fbFallbackBaseUtc.AddMilliseconds(-fbDomIdx++)));
                     }
                 }
             }
@@ -1997,6 +2127,13 @@ public sealed class MultiSourcePlaywrightCrawler(
                         : $"https://www.tiktok.com/@{authorUnique}/video/{id}";
 
                     var createTime = ReadJsonLong(node, "createTime");
+                    var resolvedPostedUtc = ParseUnixTimestampUtc(createTime)
+                        ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(id);
+                    if (resolvedPostedUtc.HasValue && resolvedPostedUtc.Value < DateTime.UtcNow.AddDays(-180))
+                    {
+                        return;
+                    }
+
                     items.Add(new CrawledItemCandidate(
                         ExternalId: id,
                         Url: videoUrl,
@@ -2011,7 +2148,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                         AreaHint: null,
                         PhoneHint: null,
                         RawJson: node.GetRawText(),
-                        PostedAtUtc: ParseUnixTimestampUtc(createTime) ?? DateTime.UtcNow));
+                        PostedAtUtc: resolvedPostedUtc ?? DateTime.UtcNow));
                 }
             }
 
@@ -2068,6 +2205,11 @@ public sealed class MultiSourcePlaywrightCrawler(
                     {
                         creationTs = ReadJsonLong(stProp, "creation_time") ?? ReadJsonLong(stProp, "publish_time");
                     }
+                    var parsedCreationUtc = ParseUnixTimestampUtc(creationTs);
+                    if (parsedCreationUtc.HasValue && parsedCreationUtc.Value < DateTime.UtcNow.AddDays(-180))
+                    {
+                        return;
+                    }
                     items.Add(new CrawledItemCandidate(
                         ExternalId: postId ?? ExtractFacebookPostId(canonical),
                         Url: canonical,
@@ -2082,7 +2224,7 @@ public sealed class MultiSourcePlaywrightCrawler(
                         AreaHint: null,
                         PhoneHint: ExtractFirstPhone(message),
                         RawJson: node.GetRawText(),
-                        PostedAtUtc: ParseUnixTimestampUtc(creationTs) ?? DateTime.UtcNow));
+                        PostedAtUtc: parsedCreationUtc ?? DateTime.UtcNow));
                 }
             }
 
@@ -2198,6 +2340,67 @@ public sealed class MultiSourcePlaywrightCrawler(
     {
         if (string.IsNullOrWhiteSpace(provinceName)) return null;
         return Regex.Replace(provinceName.Trim(), @"^(?:Tỉnh|Thành phố|TP\.?)\s+", "", RegexOptions.IgnoreCase).Trim();
+    }
+
+    private static readonly string[] TikTokNgheAnAreas =
+    [
+        "TP Vinh Nghệ An", "Cửa Lò Nghệ An", "Nghi Lộc Nghệ An", "Hưng Nguyên Nghệ An",
+        "Diễn Châu Nghệ An", "Quỳnh Lưu Nghệ An", "Hoàng Mai Nghệ An", "Đô Lương Nghệ An",
+        "Nam Đàn Nghệ An", "Thái Hòa Nghệ An", "Yên Thành Nghệ An"
+    ];
+
+    private static readonly string[] TikTokHaTinhAreas =
+    [
+        "TP Hà Tĩnh", "Kỳ Anh Hà Tĩnh", "Nghi Xuân Hà Tĩnh", "Thạch Hà Hà Tĩnh",
+        "Hồng Lĩnh Hà Tĩnh", "Cẩm Xuyên Hà Tĩnh", "Can Lộc Hà Tĩnh", "Đức Thọ Hà Tĩnh"
+    ];
+
+    private static List<string> BuildExpandedTikTokQueries(MultiSourceCrawlRequest request)
+    {
+        var prov = StripProvincePrefix(request.Province) ?? "Nghệ An";
+        var primary = request.Keyword.Contains(prov, StringComparison.OrdinalIgnoreCase)
+            ? request.Keyword.Trim()
+            : $"{request.Keyword.Trim()} {prov}".Trim();
+
+        var queries = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddQuery(string q)
+        {
+            if (!string.IsNullOrWhiteSpace(q) && seen.Add(q.Trim()))
+                queries.Add(q.Trim());
+        }
+
+        AddQuery(primary);
+        AddQuery(BuildBroadKeyword(request));
+
+        var kwNorm = RealEstateTextExtractor.Normalize(request.Keyword);
+        var isRent = string.Equals(request.TransactionType, "CHO_THUE", StringComparison.OrdinalIgnoreCase) || kwNorm.Contains("thue", StringComparison.Ordinal);
+        string[] prefixes = request.DemandOnly
+            ? (isRent ? ["cần thuê nhà đất", "tìm thuê nhà"] : ["cần mua đất", "cần mua nhà", "tìm mua đất"])
+            : isRent
+                ? ["cho thuê nhà", "cho thuê mặt bằng"]
+                : kwNorm.Contains("dat", StringComparison.Ordinal)
+                    ? ["bán đất", "bán đất nền"]
+                    : kwNorm.Contains("chung cu", StringComparison.Ordinal) || kwNorm.Contains("can ho", StringComparison.Ordinal)
+                        ? ["bán chung cư", "bán căn hộ"]
+                        : kwNorm.Contains("nha", StringComparison.Ordinal) && !kwNorm.Contains("nha dat", StringComparison.Ordinal)
+                            ? ["bán nhà", "nhà đẹp cần bán"]
+                            : ["bán đất", "bán nhà", "bất động sản"];
+
+        var areas = RealEstateTextExtractor.Normalize(prov).Contains("ha tinh", StringComparison.Ordinal)
+            ? TikTokHaTinhAreas
+            : TikTokNgheAnAreas;
+
+        foreach (var area in areas)
+        {
+            foreach (var p in prefixes)
+            {
+                AddQuery($"{p} {area}");
+            }
+        }
+
+        return queries;
     }
 
     private static string BuildBroadKeyword(MultiSourceCrawlRequest request)

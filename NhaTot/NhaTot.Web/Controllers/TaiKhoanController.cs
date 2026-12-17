@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
+using NhaTot.Web.Services.Email;
 
 namespace NhaTot.Web.Controllers
 {
@@ -16,11 +17,18 @@ namespace NhaTot.Web.Controllers
     {
         private readonly NhaTotDbContext _context;
         private readonly PasswordHasher<string> _passwordHasher;
+        private readonly PasswordResetOtpService _otpService;
+        private readonly ITransactionalEmailService _transactionalEmail;
 
-        public TaiKhoanController(NhaTotDbContext context)
+        public TaiKhoanController(
+            NhaTotDbContext context,
+            PasswordResetOtpService otpService,
+            ITransactionalEmailService transactionalEmail)
         {
             _context = context;
             _passwordHasher = new PasswordHasher<string>();
+            _otpService = otpService;
+            _transactionalEmail = transactionalEmail;
         }
 
         // GET: /TaiKhoan/DangKy
@@ -210,6 +218,115 @@ namespace NhaTot.Web.Controllers
         {
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return RedirectToAction("Index", "Home");
+        }
+
+        // GET: /TaiKhoan/QuenMatKhau
+        [HttpGet]
+        public IActionResult QuenMatKhau()
+        {
+            return View(new QuenMatKhauViewModel());
+        }
+
+        // POST: /TaiKhoan/QuenMatKhau (Gửi mã OTP 6 chữ số qua Gmail SMTP)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> QuenMatKhau(QuenMatKhauViewModel model)
+        {
+            if (!ModelState.IsValid)
+                return View(model);
+
+            var cleanEmail = model.Email.Trim();
+            var user = await _context.NguoiDungs
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Email == cleanEmail);
+
+            if (user == null)
+            {
+                ModelState.AddModelError("", "Không tìm thấy tài khoản nào đăng ký với địa chỉ Email này.");
+                return View(model);
+            }
+
+            if (string.Equals(user.TrangThai, "LOCKED", StringComparison.OrdinalIgnoreCase))
+            {
+                ModelState.AddModelError("", "Tài khoản này đã bị khóa. Vui lòng liên hệ quản trị viên.");
+                return View(model);
+            }
+
+            var (allowed, otpCode, cooldownSec) = _otpService.IssueOtp(cleanEmail);
+            if (!allowed || string.IsNullOrEmpty(otpCode))
+            {
+                ModelState.AddModelError("", $"Bạn vừa yêu cầu gửi mã gần đây. Vui lòng chờ {cooldownSec} giây trước khi gửi lại.");
+                return View(model);
+            }
+
+            var html = TransactionalEmailService.BuildPasswordResetOtpHtml(user.HoTen, otpCode, PasswordResetOtpService.DefaultValidMinutes);
+            var (sent, sendMsg) = await _transactionalEmail.SendImmediateEmailAsync(
+                toEmail: user.Email,
+                toName: user.HoTen,
+                subject: "[Nhà Tốt] Mã xác thực OTP đặt lại mật khẩu",
+                bodyHtml: html,
+                allowWhenGlobalOptOut: true,
+                ct: HttpContext.RequestAborted);
+
+            if (!sent)
+            {
+                ModelState.AddModelError("", sendMsg);
+                return View(model);
+            }
+
+            TempData["SuccessMessage"] = $"Đã gửi mã xác thực OTP 6 số tới {user.Email}. Vui lòng kiểm tra hộp thư đến Gmail (hoặc thư mục Spam).";
+            return RedirectToAction(nameof(DatLaiMatKhau), new { email = user.Email });
+        }
+
+        // GET: /TaiKhoan/DatLaiMatKhau
+        [HttpGet]
+        public IActionResult DatLaiMatKhau(string? email = null)
+        {
+            return View(new DatLaiMatKhauViewModel { Email = (email ?? string.Empty).Trim() });
+        }
+
+        // POST: /TaiKhoan/DatLaiMatKhau
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DatLaiMatKhau(DatLaiMatKhauViewModel model)
+        {
+            if (!ModelState.IsValid)
+                return View(model);
+
+            var cleanEmail = model.Email.Trim();
+            var user = await _context.NguoiDungs
+                .FirstOrDefaultAsync(u => u.Email == cleanEmail);
+
+            if (user == null || string.Equals(user.TrangThai, "LOCKED", StringComparison.OrdinalIgnoreCase))
+            {
+                ModelState.AddModelError("", "Tài khoản không hợp lệ hoặc đã bị khóa.");
+                return View(model);
+            }
+
+            var (valid, err) = _otpService.VerifyAndConsume(cleanEmail, model.MaOtp);
+            if (!valid)
+            {
+                ModelState.AddModelError(nameof(model.MaOtp), err);
+                return View(model);
+            }
+
+            user.HashMatKhau = _passwordHasher.HashPassword(user.Email ?? cleanEmail, model.MatKhauMoi);
+            user.NgayCapNhat = DateTime.Now;
+
+            _context.ThongBaos.Add(new ThongBao
+            {
+                MaNguoiDung = user.MaNguoiDung,
+                TieuDe = "Đặt lại mật khẩu qua Gmail OTP thành công",
+                NoiDung = $"Mật khẩu tài khoản của bạn vừa được cập nhật mới lúc {DateTime.Now:HH:mm dd/MM/yyyy} thông qua mã xác thực Email.",
+                LoaiThongBao = "HE_THONG",
+                DaDoc = false,
+                NgayTao = DateTime.Now
+            });
+
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = "Đặt lại mật khẩu thành công! Vui lòng đăng nhập bằng mật khẩu mới.";
+            return RedirectToAction(nameof(DangNhap));
         }
     }
 }

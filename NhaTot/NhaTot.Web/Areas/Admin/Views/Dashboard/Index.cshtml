@@ -71,20 +71,24 @@
         </div>
     </div>
 
-    <!-- Card 4: AI & Social Lead -->
+    <!-- Card 4: Tổng Doanh thu Dịch vụ Nền tảng -->
     <div class="col-12 col-sm-6 col-xl-3">
-        <div class="card border-0 shadow-sm h-100">
-            <div class="card-body d-flex align-items-center justify-content-between">
-                <div>
-                    <span class="text-muted fw-semibold d-block mb-1">Loại Bất động sản</span>
-                    <h3 class="fw-bold text-info mb-0">@ViewBag.TongLoaiBds</h3>
-                    <small class="text-muted"><i class="bi bi-cpu me-1"></i>@ViewBag.TongLuotDinhGia lượt định giá</small>
-                </div>
-                <div class="p-3 bg-info-subtle text-info rounded-3">
-                    <i class="bi bi-tags-fill fs-3"></i>
+        <a asp-area="Admin" asp-controller="QuanLyVi" asp-action="Index" class="text-decoration-none">
+            <div class="card border-0 shadow-sm h-100 border-start border-4 border-primary">
+                <div class="card-body d-flex align-items-center justify-content-between">
+                    <div>
+                        <span class="text-muted fw-semibold d-block mb-1">Doanh thu Phí Dịch vụ</span>
+                        <h3 class="fw-bold text-primary mb-0">@string.Format("{0:N0}", ViewBag.TongDoanhThuDichVu ?? 0m)</h3>
+                        <small class="text-muted d-block">
+                            Match: @string.Format("{0:N0}", ViewBag.TongDoanhThuMoKhoaMatch ?? 0m) · Tìm mua: @string.Format("{0:N0}", ViewBag.TongDoanhThuTimNguoiMua ?? 0m) · Pro: @string.Format("{0:N0}", ViewBag.TongDoanhThuGoiPro ?? 0m)
+                        </small>
+                    </div>
+                    <div class="p-3 bg-info-subtle text-info rounded-3">
+                        <i class="bi bi-cash-coin fs-3"></i>
+                    </div>
                 </div>
             </div>
-        </div>
+        </a>
     </div>
 </div>
 
@@ -176,7 +180,7 @@
                                     <small class="text-muted">@user.SoDienThoai - @user.Email</small>
                                 </div>
                                 <span class="badge bg-secondary-subtle text-secondary">
-                                    @(user.VaiTro == 2 ? "Môi giới" : "Khách")
+                                    @(user.VaiTro switch { 4 => "Quản trị viên", 3 => "Tư vấn viên", 2 => "Môi giới", _ => "Khách" })
                                 </span>
                             </li>
                         }

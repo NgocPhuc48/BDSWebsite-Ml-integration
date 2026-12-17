@@ -16,11 +16,17 @@ public sealed class SaleRadarIndexViewModel
     public string FilterStatus { get; set; } = "ALL";
     public bool OnlyWithPhone { get; set; }
     public string? SearchQuery { get; set; }
+    public string ProvinceFilter { get; set; } = "ALL";
     public string OfferSourceFilter { get; set; } = "ALL";
     public bool ShowNoise { get; set; }
     public bool OnlyBargain { get; set; }
     public string SellerRoleFilter { get; set; } = "ALL";
     public bool HideDuplicates { get; set; } = true;
+    public string CrawlMode { get; set; } = "offer";
+    public long? ActiveScanLogId { get; set; }
+    public SaleRadarScanLog? ActiveScanLog { get; set; }
+    public string? ActiveScanCriteriaLabel { get; set; }
+    public Dictionary<long, int> ChannelLeadCounts { get; set; } = new();
 
     public int TotalBuyerDemandsCount { get; set; }
     public int TotalSellerOffersCount { get; set; }
@@ -44,6 +50,11 @@ public sealed class SaleRadarIndexViewModel
     public List<SalerBuyerDemandDto> BuyerDemands { get; set; } = new();
     public List<SalerSellerOfferDto> SellerOffers { get; set; } = new();
     public Dictionary<string, int> LeadMatchCountByKey { get; set; } = new(StringComparer.Ordinal);
+
+    public decimal MatchUnlockFeePoints { get; set; } = SaleDealUnlockService.DefaultMatchUnlockFeePoints;
+    public decimal WalletBalancePoints { get; set; }
+    public int UnlockedDealsCount { get; set; }
+    public List<SaleDealReferral> UnlockedDeals { get; set; } = new();
 
     public PaginationViewModel Pagination { get; set; } = new(1, 15, 0);
 }

@@ -14,10 +14,29 @@ public static class SocialBotSchemaInitializer
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NhaTotDbContext>();
 
-        await db.Database.OpenConnectionAsync();
-        await using var transaction = await db.Database.BeginTransactionAsync();
-
         var isSqlServer = (db.Database.ProviderName ?? "").Contains("SqlServer", StringComparison.OrdinalIgnoreCase);
+
+        await db.Database.OpenConnectionAsync();
+        if (isSqlServer)
+        {
+            try
+            {
+                await using var rcsiCmd = db.Database.GetDbConnection().CreateCommand();
+                rcsiCmd.CommandText = @"
+                    IF EXISTS (SELECT 1 FROM sys.databases WHERE name = DB_NAME() AND is_read_committed_snapshot_on = 0)
+                    BEGIN
+                        DECLARE @dbName sysname = DB_NAME();
+                        DECLARE @sql nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(@dbName) + N' SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT';
+                        EXEC(@sql);
+                    END";
+                await rcsiCmd.ExecuteNonQueryAsync();
+            }
+            catch
+            {
+                // If active sessions temporarily block ALTER DATABASE WITH NO_WAIT, continue startup gracefully.
+            }
+        }
+        await using var transaction = await db.Database.BeginTransactionAsync();
 
         async Task ExecuteAsync(string sql)
         {
@@ -573,6 +592,27 @@ public static class SocialBotSchemaInitializer
                     IF NOT EXISTS (SELECT MaNguon, CanonicalUrlHash FROM dbo.DuLieuThuThap WHERE MaNguon IS NOT NULL AND CanonicalUrlHash IS NOT NULL GROUP BY MaNguon, CanonicalUrlHash HAVING COUNT(*) > 1)
                         CREATE UNIQUE INDEX UX_DuLieuThuThap_SourceUrlHash ON dbo.DuLieuThuThap(MaNguon, CanonicalUrlHash) WHERE MaNguon IS NOT NULL AND CanonicalUrlHash IS NOT NULL");
             }
+            if (!await IndexExistsAsync("DuLieuThuThap", "IX_DuLieuThuThap_Status_Content_Tx"))
+            {
+                await ExecuteAsync(@"
+                    CREATE INDEX IX_DuLieuThuThap_Status_Content_Tx
+                    ON dbo.DuLieuThuThap(TrangThaiXuLy, LoaiNoiDungDaDuyet, LoaiGiaoDichDaDuyet, MaLoaiBdsDaDuyet)
+                    INCLUDE (MaNguon, MaPhuongXaDaDuyet, NgayDangNguon, NgayThuThap)");
+            }
+            if (!await IndexExistsAsync("DuLieuThuThap", "IX_DuLieuThuThap_Admin_Sort"))
+            {
+                await ExecuteAsync(@"
+                    CREATE INDEX IX_DuLieuThuThap_Admin_Sort
+                    ON dbo.DuLieuThuThap(NgayThuThap DESC, NgayDangNguon DESC, MaDuLieu DESC)
+                    INCLUDE (TrangThaiXuLy)");
+            }
+            if (!await IndexExistsAsync("TinDang", "IX_TinDang_Status_Open_Newest"))
+            {
+                await ExecuteAsync(@"
+                    CREATE INDEX IX_TinDang_Status_Open_Newest
+                    ON dbo.TinDang(TrangThai, ClosedAtUtc, NgayDang DESC, MaTin DESC)
+                    INCLUDE (MaBDS, LoaiGiaoDich, GiaRaoVND, MaNguoiDang, NgayHetHan)");
+            }
         }
         else
         {
@@ -635,6 +675,9 @@ public static class SocialBotSchemaInitializer
         }
         await EnsureColumnAsync("TinDang", "ReceiveDemandNotifications", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
         await EnsureColumnAsync("TinDang", "ClosedAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("TinDang", "BuyerSearchUnlockedAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("TinDang", "BuyerSearchLastScannedAtUtc", "datetime NULL", "datetime2 NULL");
+        await EnsureColumnAsync("TinDang", "BuyerSearchScansToday", "int NOT NULL DEFAULT 0", "int NOT NULL DEFAULT 0");
         await EnsureColumnAsync("NguoiDung", "EmailNotificationsEnabled", "boolean NOT NULL DEFAULT FALSE", "bit NOT NULL DEFAULT 0");
 
         // Đảm bảo loại trừ lẫn nhau trên bài chưa duyệt: nếu GiaMinVND == GiaMaxVND thì chuyển sang GiaRaoVND và để trống khoảng giá;
@@ -739,11 +782,71 @@ public static class SocialBotSchemaInitializer
                 END");
 
             await ExecuteAsync(@"
+                IF OBJECT_ID(N'dbo.SaleDealReferral', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.SaleDealReferral (
+                        Id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        DealCode varchar(24) NOT NULL,
+                        BrokerUserId bigint NOT NULL,
+                        PairDedupeKey varchar(160) NOT NULL,
+                        UnlockFeePoints decimal(18, 2) NOT NULL DEFAULT 0,
+                        WalletTransactionId bigint NULL,
+                        DemandKey varchar(80) NOT NULL,
+                        LeadId bigint NULL,
+                        DemandSourceDataId bigint NULL,
+                        BuyerName nvarchar(200) NOT NULL,
+                        BuyerPhone varchar(30) NULL,
+                        BuyerBudgetDisplay nvarchar(150) NULL,
+                        BuyerNeedSummary nvarchar(1000) NULL,
+                        CompetitorChannelName nvarchar(200) NULL,
+                        CompetitorPostTitle nvarchar(500) NULL,
+                        OfferKey varchar(80) NOT NULL,
+                        ListingId bigint NULL,
+                        OfferSourceDataId bigint NULL,
+                        OfferTitle nvarchar(500) NOT NULL,
+                        PropertyType nvarchar(100) NULL,
+                        TransactionType varchar(20) NOT NULL DEFAULT 'BAN',
+                        Ward nvarchar(150) NULL,
+                        District nvarchar(150) NULL,
+                        Province nvarchar(150) NULL,
+                        AreaM2 decimal(12, 2) NULL,
+                        AskingPriceVnd decimal(18, 2) NULL,
+                        AskingPriceDisplay nvarchar(150) NULL,
+                        AiDiffPercent float NULL,
+                        SellerName nvarchar(200) NULL,
+                        SellerPhone varchar(30) NULL,
+                        OriginalOfferUrl nvarchar(1000) NULL,
+                        CommissionPercent decimal(5, 2) NOT NULL DEFAULT 2.00,
+                        BuyerPitchText nvarchar(2500) NULL,
+                        SellerPitchText nvarchar(2500) NULL,
+                        SellerConfirmedAtUtc datetime2 NULL,
+                        SellerConfirmedPhoneLast4 varchar(10) NULL,
+                        SellerConfirmedIp varchar(64) NULL,
+                        SellerCommitmentNote nvarchar(500) NULL,
+                        BuyerConfirmedAtUtc datetime2 NULL,
+                        BuyerConfirmedPhoneLast4 varchar(10) NULL,
+                        BuyerConfirmedIp varchar(64) NULL,
+                        ScheduledViewingAtUtc datetime2 NULL,
+                        BuyerConfirmNote nvarchar(500) NULL,
+                        Status varchar(30) NOT NULL DEFAULT 'UNLOCKED',
+                        CreatedAtUtc datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
+                        UpdatedAtUtc datetime2 NULL,
+                        CONSTRAINT FK_SaleDealReferral_NguoiDung FOREIGN KEY (BrokerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+                    );
+                    CREATE UNIQUE INDEX UX_SaleDealReferral_DealCode ON dbo.SaleDealReferral(DealCode);
+                    CREATE UNIQUE INDEX UX_SaleDealReferral_Broker_Pair ON dbo.SaleDealReferral(BrokerUserId, PairDedupeKey);
+                    CREATE INDEX IX_SaleDealReferral_Broker_Created ON dbo.SaleDealReferral(BrokerUserId, CreatedAtUtc);
+                END");
+
+            await ExecuteAsync(@"
                 IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '007-crawl-notify')
                     INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
             await ExecuteAsync(@"
                 IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '008-sale-radar')
                     INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('008-sale-radar')");
+            await ExecuteAsync(@"
+                IF NOT EXISTS (SELECT 1 FROM dbo.SocialBotSchemaVersions WHERE Version = '009-deal-unlock')
+                    INSERT INTO dbo.SocialBotSchemaVersions (Version) VALUES ('009-deal-unlock')");
         }
         else
         {
@@ -832,8 +935,63 @@ public static class SocialBotSchemaInitializer
                     CONSTRAINT FK_UserExtensionApiKey_NguoiDung FOREIGN KEY (UserId) REFERENCES NguoiDung(MaNguoiDung)
                 )");
 
+            await ExecuteAsync(@"
+                CREATE TABLE IF NOT EXISTS SaleDealReferral (
+                    Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    DealCode VARCHAR(24) NOT NULL,
+                    BrokerUserId BIGINT NOT NULL,
+                    PairDedupeKey VARCHAR(160) NOT NULL,
+                    UnlockFeePoints DECIMAL(18, 2) NOT NULL DEFAULT 0,
+                    WalletTransactionId BIGINT NULL,
+                    DemandKey VARCHAR(80) NOT NULL,
+                    LeadId BIGINT NULL,
+                    DemandSourceDataId BIGINT NULL,
+                    BuyerName VARCHAR(200) NOT NULL,
+                    BuyerPhone VARCHAR(30) NULL,
+                    BuyerBudgetDisplay VARCHAR(150) NULL,
+                    BuyerNeedSummary VARCHAR(1000) NULL,
+                    CompetitorChannelName VARCHAR(200) NULL,
+                    CompetitorPostTitle VARCHAR(500) NULL,
+                    OfferKey VARCHAR(80) NOT NULL,
+                    ListingId BIGINT NULL,
+                    OfferSourceDataId BIGINT NULL,
+                    OfferTitle VARCHAR(500) NOT NULL,
+                    PropertyType VARCHAR(100) NULL,
+                    TransactionType VARCHAR(20) NOT NULL DEFAULT 'BAN',
+                    Ward VARCHAR(150) NULL,
+                    District VARCHAR(150) NULL,
+                    Province VARCHAR(150) NULL,
+                    AreaM2 DECIMAL(12, 2) NULL,
+                    AskingPriceVnd DECIMAL(18, 2) NULL,
+                    AskingPriceDisplay VARCHAR(150) NULL,
+                    AiDiffPercent DOUBLE NULL,
+                    SellerName VARCHAR(200) NULL,
+                    SellerPhone VARCHAR(30) NULL,
+                    OriginalOfferUrl VARCHAR(1000) NULL,
+                    CommissionPercent DECIMAL(5, 2) NOT NULL DEFAULT 2.00,
+                    BuyerPitchText VARCHAR(2500) NULL,
+                    SellerPitchText VARCHAR(2500) NULL,
+                    SellerConfirmedAtUtc DATETIME NULL,
+                    SellerConfirmedPhoneLast4 VARCHAR(10) NULL,
+                    SellerConfirmedIp VARCHAR(64) NULL,
+                    SellerCommitmentNote VARCHAR(500) NULL,
+                    BuyerConfirmedAtUtc DATETIME NULL,
+                    BuyerConfirmedPhoneLast4 VARCHAR(10) NULL,
+                    BuyerConfirmedIp VARCHAR(64) NULL,
+                    ScheduledViewingAtUtc DATETIME NULL,
+                    BuyerConfirmNote VARCHAR(500) NULL,
+                    Status VARCHAR(30) NOT NULL DEFAULT 'UNLOCKED',
+                    CreatedAtUtc DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UpdatedAtUtc DATETIME NULL,
+                    UNIQUE INDEX UX_SaleDealReferral_DealCode (DealCode),
+                    UNIQUE INDEX UX_SaleDealReferral_Broker_Pair (BrokerUserId, PairDedupeKey),
+                    INDEX IX_SaleDealReferral_Broker_Created (BrokerUserId, CreatedAtUtc),
+                    CONSTRAINT FK_SaleDealReferral_NguoiDung FOREIGN KEY (BrokerUserId) REFERENCES NguoiDung(MaNguoiDung)
+                )");
+
             await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('007-crawl-notify')");
             await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('008-sale-radar')");
+            await ExecuteAsync("INSERT IGNORE INTO SocialBotSchemaVersions (Version) VALUES ('009-deal-unlock')");
         }
 
         await EnsureColumnAsync("SocialCommentLead", "ViewingAtUtc", "datetime NULL", "datetime2 NULL");
@@ -853,6 +1011,36 @@ public static class SocialBotSchemaInitializer
 
         await EnsurePropertyTypesAsync(db);
         await BackfillPriceRangesAsync(db);
+        await RepairTikTokSnowflakeDatesAsync(db);
+    }
+
+    private static async Task RepairTikTokSnowflakeDatesAsync(NhaTotDbContext db)
+    {
+        var tiktokRows = await db.DuLieuThuThaps
+            .Where(x => (x.Urltin != null && x.Urltin.Contains("tiktok.com"))
+                || (x.MaTinNguon != null && x.MaTinNguon.Length >= 18 && x.MaTinNguon.Length <= 20))
+            .ToListAsync();
+
+        if (tiktokRows.Count == 0)
+            return;
+
+        var changed = false;
+        foreach (var row in tiktokRows)
+        {
+            var trueUtc = Crawler.FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(row.Urltin)
+                ?? Crawler.FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(row.MaTinNguon);
+            if (!trueUtc.HasValue)
+                continue;
+
+            if (!row.NgayDangNguon.HasValue || Math.Abs((row.NgayDangNguon.Value - trueUtc.Value).TotalHours) > 36)
+            {
+                row.NgayDangNguon = trueUtc.Value;
+                changed = true;
+            }
+        }
+
+        if (changed)
+            await db.SaveChangesAsync();
     }
 
     private static async Task BackfillPriceRangesAsync(NhaTotDbContext db)
@@ -976,5 +1164,20 @@ public static class SocialBotSchemaInitializer
 
         if (changed)
             await db.SaveChangesAsync();
+
+        // Repair legacy CP1252/UTF-8 double-encoded description rows in LichSuGiaoDich
+        var legacyMojibakeTx = await db.LichSuGiaoDiches
+            .Where(g => g.MoTa != null && g.MoTa.Contains("iá»"))
+            .ToListAsync();
+        if (legacyMojibakeTx.Count > 0)
+        {
+            foreach (var g in legacyMojibakeTx)
+            {
+                g.MoTa = g.MoTa!
+                    .Replace("[Admin Ä iá» u chá»‰nh]", "[Admin Điều chỉnh]", StringComparison.Ordinal)
+                    .Replace("Ä iá» u chá»‰nh", "Điều chỉnh", StringComparison.Ordinal);
+            }
+            await db.SaveChangesAsync();
+        }
     }
 }

@@ -69,11 +69,22 @@ public partial class SocialBotController
         var state = tiktok.GetRun(runId, CrawlOwner);
         if (state == null) return NotFound(new { message = "Không tìm thấy phiên cào TikTok." });
 
+        var sortedClean = state.Videos.Values
+            .OrderByDescending(v => TikTokPlaywrightService.ResolveVideoPostedUtc(v) ?? DateTime.MinValue)
+            .ToList();
+        if (state.RequestedLimit > 0 && sortedClean.Count > state.RequestedLimit)
+            sortedClean = sortedClean.Take(state.RequestedLimit).ToList();
+
+        var sortedNoise = state.NoiseVideos.Values
+            .OrderByDescending(v => TikTokPlaywrightService.ResolveVideoPostedUtc(v) ?? DateTime.MinValue)
+            .ToList();
+
         return Json(new
         {
             status = state.Status,
             message = state.Message,
-            items = state.Videos.Values.ToList()
+            items = sortedClean,
+            noiseItems = sortedNoise
         });
     }
 

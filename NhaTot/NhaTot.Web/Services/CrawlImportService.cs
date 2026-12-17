@@ -5,10 +5,14 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
+using NhaTot.Web.Services.Crawler;
 
 namespace NhaTot.Web.Services;
 
-public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionService extraction)
+public sealed class CrawlImportService(
+    NhaTotDbContext context,
+    CrawlExtractionService extraction,
+    RealEstatePostClassifierService? classifier = null)
 {
     private static string Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
@@ -37,7 +41,12 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
                 ? Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query).TryGetValue("id", out var id)
                     ? "?id=" + Uri.EscapeDataString(id.ToString()) : uri.Query
                 : "";
-            return "https://www.facebook.com" + uri.AbsolutePath.TrimEnd('/') + identityQuery;
+            var fbPath = System.Text.RegularExpressions.Regex.Replace(
+                uri.AbsolutePath.TrimEnd('/'),
+                @"^(/groups/[^/]+)/permalink/(\d+)$",
+                "$1/posts/$2",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return "https://www.facebook.com" + fbPath + identityQuery;
         }
 
         var path = uri.AbsolutePath.Length > 1 ? uri.AbsolutePath.TrimEnd('/') : uri.AbsolutePath;
@@ -75,8 +84,9 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
                 MaNguon = sourceId, MaTinNguon = id.Length > 0 ? id : null, Urltin = url.Length > 0 ? url : null,
                 TieuDe = text.Length > 500 ? text[..500] : text,
                 NoiDungGoc = text, DuLieuGocJson = item.GetRawText(), HashNoiDung = hash,
-                NgayDangNguon = DateTimeOffset.TryParse(Text(item, "postedAt"), CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal, out var posted) ? posted.UtcDateTime : null,
+                NgayDangNguon = FacebookCommentScannerService.ParseSocialTimestampUtc(Text(item, "postedAt"))
+                    ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(url)
+                    ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(id),
                 NgayThuThap = DateTime.UtcNow, TrangThaiXuLy = "NEW"
             };
             entity.LichSuXuLyDuLieus.Add(new LichSuXuLyDuLieu
@@ -158,6 +168,52 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
         }
     }
 
+    private async Task<int?> ResolveKeywordSourceIdAsync(
+        string cleanKeyword,
+        string url,
+        Dictionary<string, int?> cache,
+        CancellationToken ct)
+    {
+        var platform = url.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase) ? "tiktok"
+            : url.Contains("facebook.com", StringComparison.OrdinalIgnoreCase) ? "facebook"
+            : url.Contains("nhatot.com", StringComparison.OrdinalIgnoreCase) ? "nhatot"
+            : url.Contains("batdongsan.com.vn", StringComparison.OrdinalIgnoreCase) ? "batdongsan"
+            : cleanKeyword.StartsWith("TikTok", StringComparison.OrdinalIgnoreCase) ? "tiktok"
+            : cleanKeyword.StartsWith("Facebook", StringComparison.OrdinalIgnoreCase) ? "facebook"
+            : "";
+
+        if (string.IsNullOrEmpty(platform))
+            return null;
+
+        if (cache.TryGetValue(platform, out var cachedId))
+            return cachedId;
+
+        var (name, baseUrl, sourceType) = platform switch
+        {
+            "tiktok" => ("TikTok (Playwright)", "https://www.tiktok.com", "PLAYWRIGHT_SOCIAL"),
+            "nhatot" => ("NhaTot.com (Playwright)", "https://www.nhatot.com", "PLAYWRIGHT_WEB"),
+            "batdongsan" => ("Batdongsan.com.vn (Playwright)", "https://batdongsan.com.vn", "PLAYWRIGHT_WEB"),
+            _ => ("Facebook (Playwright)", "https://www.facebook.com", "PLAYWRIGHT_SOCIAL")
+        };
+
+        var src = await context.NguonDuLieus.FirstOrDefaultAsync(x => x.TenNguon == name, ct);
+        if (src == null)
+        {
+            src = new NguonDuLieu
+            {
+                TenNguon = name,
+                DiaChiWebsite = baseUrl,
+                SourceType = sourceType,
+                TrangThai = "ACTIVE"
+            };
+            context.NguonDuLieus.Add(src);
+            await context.SaveChangesAsync(ct);
+        }
+
+        cache[platform] = src.MaNguon;
+        return src.MaNguon;
+    }
+
     public async Task<(int Saved, int Duplicate, int Skipped)> ImportKeywordPostsAsync(
         JsonElement items, string keyword, string? runId, CancellationToken ct, bool requirePrice = false)
     {
@@ -167,8 +223,39 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
         var cleanKeyword = string.IsNullOrWhiteSpace(keyword) ? "Facebook" : keyword.Trim();
 
         var locations = await extraction.LoadLocationsAsync(ct);
+        var nlpModel = classifier != null ? await classifier.GetModelAsync(ct) : null;
+        var sourceCache = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var seenIds = new HashSet<string>(); var seenUrls = new HashSet<string>(); var seenHashes = new HashSet<string>();
+
+        string ResolveContentLabel(JsonElement rawItem, DuLieuThuThap targetEntity)
+        {
+            var explicitLabel = FirstText(rawItem, "contentLabel", "ContentLabel", "loaiNoiDung").ToUpperInvariant();
+            if (explicitLabel is "OFFER" or "DEMAND" or "NOISE")
+                return explicitLabel;
+
+            var isNoiseFlag = rawItem.TryGetProperty("isNoise", out var np) && np.ValueKind == JsonValueKind.True
+                || rawItem.TryGetProperty("IsNoise", out var np2) && np2.ValueKind == JsonValueKind.True;
+            if (isNoiseFlag)
+                return "NOISE";
+
+            if (SalerDealMatcher.IsGenuineBuyerDemand(targetEntity.TieuDe, targetEntity.NoiDungGoc))
+                return "DEMAND";
+
+            if (nlpModel != null)
+            {
+                var cls = nlpModel.Predict(targetEntity.TieuDe, targetEntity.NoiDungGoc);
+                if (cls.Label == PostIntentLabel.Noise && cls.NoiseProb >= 0.58)
+                    return "NOISE";
+                if (cls.Label == PostIntentLabel.Demand && cls.DemandProb >= 0.65)
+                    return "DEMAND";
+            }
+
+            if (SalerDealMatcher.IsSocialDirectoryNoise(targetEntity.TieuDe, targetEntity.NoiDungGoc))
+                return "NOISE";
+
+            return string.IsNullOrWhiteSpace(targetEntity.LoaiNoiDungDaDuyet) ? "OFFER" : targetEntity.LoaiNoiDungDaDuyet;
+        }
 
         foreach (var item in items.EnumerateArray())
         {
@@ -181,6 +268,13 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
             if (id.Length > 200) id = id[..200];
             if (url.Length > 1500) url = url[..1500];
 
+            var rawDate = FirstText(item, "postedAt", "PostedAt", "createTime", "createdAt", "time");
+            DateTime? postedAt = FacebookCommentScannerService.ParseSocialTimestampUtc(rawDate)
+                ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(url)
+                ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(id);
+
+            var resolvedSourceId = await ResolveKeywordSourceIdAsync(cleanKeyword, url, sourceCache, ct);
+
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Normalize().Trim())));
             if ((id.Length > 0 && seenIds.Contains(id)) || (url.Length > 0 && seenUrls.Contains(url)) || seenHashes.Contains(hash))
             { duplicate++; continue; }
@@ -189,10 +283,19 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
                 || (url != "" && x.Urltin == url) || x.HashNoiDung == hash, ct);
             if (existing != null)
             {
+                existing.MaNguon ??= resolvedSourceId;
                 existing.NoiDungGoc = text;
                 existing.DuLieuGocJson = item.GetRawText();
                 existing.NgayThuThap = DateTime.UtcNow;
+                if (postedAt.HasValue && (!existing.NgayDangNguon.HasValue || Math.Abs((existing.NgayDangNguon.Value - postedAt.Value).TotalHours) > 36))
+                {
+                    existing.NgayDangNguon = postedAt;
+                }
                 ApplyCrawledStructuredFields(item, existing);
+                if (string.IsNullOrWhiteSpace(existing.LoaiNoiDungDaDuyet))
+                {
+                    existing.LoaiNoiDungDaDuyet = ResolveContentLabel(item, existing);
+                }
                 if (id.Length > 0) seenIds.Add(id);
                 if (url.Length > 0) seenUrls.Add(url);
                 seenHashes.Add(hash);
@@ -200,16 +303,12 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
                 continue;
             }
 
-            var rawDate = FirstText(item, "postedAt", "createTime", "createdAt", "time");
-            DateTime? postedAt = DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.UtcDateTime : null;
-
             var cleanTitle = RealEstateTextExtractor.CleanIcons(text);
             if (string.IsNullOrWhiteSpace(cleanTitle)) cleanTitle = text.Trim();
 
             var entity = new DuLieuThuThap
             {
-                MaNguon = null,
+                MaNguon = resolvedSourceId,
                 MaTinNguon = id.Length > 0 ? id : null,
                 Urltin = url.Length > 0 ? url : null,
                 TieuDe = cleanTitle.Length > 500 ? cleanTitle[..500] : cleanTitle,
@@ -229,7 +328,12 @@ public sealed class CrawlImportService(NhaTotDbContext context, CrawlExtractionS
             });
             CrawlExtractionService.Apply(entity, locations.Provinces, locations.Wards);
             ApplyCrawledStructuredFields(item, entity);
-            if (requirePrice && !HasValidExtractedPrice(entity))
+            entity.LoaiNoiDungDaDuyet = ResolveContentLabel(item, entity);
+            if (entity.LoaiNoiDungDaDuyet == "NOISE" && entity.TrangThaiXuLy != "APPROVED")
+            {
+                entity.TrangThaiXuLy = "NEEDS_REVIEW";
+            }
+            if (requirePrice && entity.LoaiNoiDungDaDuyet != "NOISE" && !HasValidExtractedPrice(entity))
             {
                 skipped++;
                 continue;

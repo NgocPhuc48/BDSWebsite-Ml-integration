@@ -47,8 +47,10 @@ public static class EmailModuleExtensions
 
         services.TryAddSingleton<ISmtpRuntimeConfigStore>(sp =>
             new SmtpRuntimeConfigStore(sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()));
+        services.TryAddSingleton<PasswordResetOtpService>();
         services.TryAddScoped<IEmailOutboxService, EmailOutboxService>();
         services.TryAddScoped<ISmtpEmailTransport, SmtpEmailTransport>();
+        services.TryAddScoped<ITransactionalEmailService, TransactionalEmailService>();
         services.AddHostedService<EmailDeliveryWorker>();
         return services;
     }

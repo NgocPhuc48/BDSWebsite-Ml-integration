@@ -104,6 +104,21 @@ public sealed class SalerMatchedOfferDto
     public List<string> Reasons { get; set; } = new();
     public string SellerOutreachScript { get; set; } = string.Empty;
     public string BuyerOutreachScript { get; set; } = string.Empty;
+    public bool IsUnlocked { get; set; }
+    public long? UnlockedReferralId { get; set; }
+    public string? DealCode { get; set; }
+    public string? ReferralStatus { get; set; }
+    public bool SellerConfirmed { get; set; }
+    public bool BuyerConfirmed { get; set; }
+}
+
+public sealed class SalerDualPitchDto
+{
+    public string SellerPitch { get; set; } = string.Empty;
+    public string BuyerPitch { get; set; } = string.Empty;
+    public string AnalysisSummary { get; set; } = string.Empty;
+    public bool IsCompetitorInterception { get; set; }
+    public string? CompetitorChannelName { get; set; }
 }
 
 public sealed class SalerDealPairDto
@@ -525,7 +540,7 @@ public static class SalerDealMatcher
             IntentScore = 88m,
             IntentReasons = "Bài đăng nhu cầu mua (DEMAND)",
             Status = "NEW",
-            CreatedAtUtc = row.NgayThuThap ?? row.NgayDangNguon ?? DateTime.UtcNow
+            CreatedAtUtc = row.NgayDangNguon ?? row.NgayThuThap ?? DateTime.UtcNow
         };
     }
 
@@ -611,7 +626,7 @@ public static class SalerDealMatcher
             SellerName = "Người đăng nguồn ngoài",
             SellerPhone = ExtractPhone(rawText),
             ListingUrl = row.Urltin,
-            CreatedAtUtc = row.NgayThuThap ?? row.NgayDangNguon ?? DateTime.UtcNow
+            CreatedAtUtc = row.NgayDangNguon ?? row.NgayThuThap ?? DateTime.UtcNow
         };
     }
 
@@ -1236,7 +1251,26 @@ public static class SalerDealMatcher
             }
             else if (!string.IsNullOrWhiteSpace(b.FacebookProfileUrl) && !string.IsNullOrWhiteSpace(b.Ward))
             {
-                key = $"FB:{b.FacebookProfileUrl.Trim().ToLowerInvariant()}|{StripWardPrefix(NormalizeKey(b.Ward))}";
+                var canonProfile = CrawlImportService.CanonicalUrl(b.FacebookProfileUrl);
+                var pKey = string.IsNullOrEmpty(canonProfile) ? b.FacebookProfileUrl.Trim().ToLowerInvariant() : canonProfile;
+                key = $"FB:{pKey}|{StripWardPrefix(NormalizeKey(b.Ward))}";
+            }
+            else if (!string.IsNullOrWhiteSpace(b.FacebookProfileUrl) && !string.IsNullOrWhiteSpace(b.OriginalPostUrl))
+            {
+                var canonProfile = CrawlImportService.CanonicalUrl(b.FacebookProfileUrl);
+                var canonPost = CrawlImportService.CanonicalUrl(b.OriginalPostUrl);
+                var pKey = string.IsNullOrEmpty(canonProfile) ? b.FacebookProfileUrl.Trim().ToLowerInvariant() : canonProfile;
+                var uKey = string.IsNullOrEmpty(canonPost) ? b.OriginalPostUrl.Trim().ToLowerInvariant() : canonPost;
+                key = $"FB_POST:{pKey}|{uKey}";
+            }
+            else if (!string.IsNullOrWhiteSpace(b.SummaryText))
+            {
+                var nameNorm = NormalizeKey(b.BuyerName);
+                var summaryNorm = NormalizeKey(b.SummaryText);
+                if (!string.IsNullOrEmpty(summaryNorm) && (!string.IsNullOrEmpty(nameNorm) || b.ChannelId.HasValue))
+                {
+                    key = $"CMT:{b.ChannelId ?? 0}|{nameNorm}|{summaryNorm}";
+                }
             }
 
             if (key == null)
@@ -1323,6 +1357,120 @@ public static class SalerDealMatcher
             .ThenByDescending(m => !string.IsNullOrWhiteSpace(m.Buyer.BuyerPhone))
             .Take(maxResults)
             .ToList();
+    }
+
+    public static string BuildPairDedupeKey(string demandKey, string offerKey)
+        => $"{(demandKey ?? string.Empty).Trim()}|{(offerKey ?? string.Empty).Trim()}";
+
+    public static string? MaskPhone(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return null;
+        var digits = Regex.Replace(phone, @"\D", "");
+        if (digits.Length >= 8)
+            return $"{digits[..4]}***{digits[^3..]}";
+        if (digits.Length >= 5)
+            return $"{digits[..2]}***{digits[^2..]}";
+        return "09xx***xxx";
+    }
+
+    public static string StripSensitiveContactAndAddress(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var s = PhoneRegex.Replace(raw, "");
+        s = Regex.Replace(s, @"(?:\+?84|0)\d{8,10}", "");
+        s = Regex.Replace(s, @"https?://\S+|www\.\S+|(?:facebook\.com|fb\.com|zalo\.me|tiktok\.com)/\S+", "", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\b(?:số\s*nhà|sn|ngõ|ngách|hẻm|kiệt|lô\s*số|thửa\s*số)\s*[A-Za-z0-9\/\-\.]+\b", "", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\s{2,}", " ").Trim(' ', '-', ',', '.', '|', ':', ';');
+        return s;
+    }
+
+    /// <summary>
+    /// Tạo bộ Phân tích & Đặt vấn đề chào hàng 2 đầu (che tuyệt đối SĐT/URL/số nhà gốc),
+    /// tự động nhận diện khách từ bình luận Trang đối thủ để nhấn mạnh lợi thế so sánh.
+    /// </summary>
+    public static SalerDualPitchDto BuildStructuredDualPitch(
+        SalerBuyerDemandDto buyer,
+        SalerSellerOfferDto offer,
+        int matchScore,
+        IReadOnlyList<string>? matchReasons,
+        string? dealCode = null)
+    {
+        var isRent = string.Equals(offer.TransactionType, "THUE", StringComparison.OrdinalIgnoreCase);
+        var buyerTxLabel = isRent ? "cần thuê" : "cần mua";
+        var propType = string.IsNullOrWhiteSpace(offer.PropertyType) ? "bất động sản" : offer.PropertyType.Trim();
+        var loc = string.Join(", ", new[] { offer.Ward, offer.District, offer.Province }
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(StripSensitiveContactAndAddress)
+            .Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (string.IsNullOrWhiteSpace(loc)) loc = "Nghệ An";
+
+        var safeTitle = StripSensitiveContactAndAddress(SanitizeListingTitle(
+            offer.Title,
+            null,
+            offer.PropertyType,
+            offer.Ward,
+            offer.Province,
+            offer.Area,
+            offer.TransactionType,
+            offer.ListingId ?? offer.SourceDataId));
+        if (string.IsNullOrWhiteSpace(safeTitle))
+            safeTitle = $"{(isRent ? "Cho thuê" : "Bán")} {propType} khu vực {loc}";
+        if (safeTitle.Length > 100)
+            safeTitle = TruncateAtWord(safeTitle, 100);
+
+        var areaText = offer.Area is > 0 ? $"{offer.Area.Value:0.##}m²" : "Chưa nêu rõ DT";
+        var unitPriceText = offer.Area is > 0 && offer.PriceVnd is > 0
+            ? $" (~{Math.Round(offer.PriceVnd.Value / offer.Area.Value / 1_000_000m, 1):0.#} tr/m²)"
+            : string.Empty;
+
+        var aiInsight = offer.IsBargain && offer.AiDiffPercent.HasValue
+            ? $"Thấp hơn mặt bằng Định giá AI khoảng {Math.Abs(offer.AiDiffPercent.Value):0.#}% (giá rất tốt để chốt sớm)"
+            : offer.AiDiffPercent.HasValue
+                ? $"Sát mặt bằng Định giá AI khu vực ({offer.AiDiffPercent.Value:+0.#;-0.#;0}%)"
+                : "Mức giá phù hợp tầm ngân sách tìm kiếm";
+
+        var isCompetitor = !string.IsNullOrWhiteSpace(buyer.ChannelName);
+        var greetingBuyer = string.IsNullOrWhiteSpace(buyer.BuyerName) ? "anh/chị" : buyer.BuyerName.Trim();
+
+        // 1. Kịch bản đặt vấn đề gửi KHÁCH MUA (ẩn hoàn toàn SĐT/tên chủ bán/số nhà/link gốc để khách làm việc qua môi giới)
+        var buyerSb = new StringBuilder();
+        if (isCompetitor)
+        {
+            buyerSb.AppendLine($"Chào {greetingBuyer}, thấy anh/chị đang quan tâm tìm {propType} khu vực {loc} — bên em hiện có sẵn 1 sản phẩm tương đương để mình so sánh thêm trước khi quyết định:");
+        }
+        else
+        {
+            buyerSb.AppendLine($"Chào {greetingBuyer}, dựa theo nhu cầu {buyerTxLabel} {propType} tầm {buyer.BudgetDisplay} tại {loc}, em gửi anh/chị tham khảo sản phẩm phù hợp ({matchScore}%):");
+        }
+        buyerSb.AppendLine($"• Sản phẩm: [{(isRent ? "Cho thuê" : "Bán")}] {safeTitle}");
+        buyerSb.AppendLine($"• Khu vực: {loc} | Diện tích: {areaText}");
+        buyerSb.AppendLine($"• Giá chào: {offer.PriceDisplay}{unitPriceText}");
+        buyerSb.AppendLine($"• Điểm nổi bật: {aiInsight}.{(offer.SellerRole == "OWNER" ? " Nguồn chính chủ dễ thương lượng trực tiếp." : string.Empty)}");
+        if (matchReasons != null && matchReasons.Count > 0)
+        {
+            buyerSb.AppendLine($"• Lý do phù hợp: {string.Join(" · ", matchReasons.Take(3))}.");
+        }
+        buyerSb.Append("Anh/chị quan tâm phương án này nhắn lại giúp em để em gửi thêm thông tin & sắp xếp lịch đi xem thực tế nhé!");
+
+        // 2. Kịch bản đặt vấn đề gửi CHỦ BÁN (ẩn tuyệt đối tên & SĐT khách mua để chủ làm việc qua môi giới)
+        var sellerSb = new StringBuilder();
+        var buyerProfileCode = !string.IsNullOrWhiteSpace(dealCode) ? dealCode : $"KH-{Math.Abs(buyer.DemandKey.GetHashCode()) % 10000:D4}";
+        sellerSb.AppendLine($"Chào anh/chị, em là môi giới BĐS phụ trách khu vực {loc}.");
+        sellerSb.AppendLine($"Hiện bên em đang có khách nét ({buyerProfileCode}) tìm mua đúng {propType} tại {loc}, tài chính sẵn sàng tầm {buyer.BudgetDisplay}.");
+        sellerSb.AppendLine($"Cho em hỏi sản phẩm \"{safeTitle}\" (giá chào {offer.PriceDisplay}) hiện bên mình còn giao dịch không ạ?");
+        sellerSb.Append("Nếu còn và bên mình có gửi phí môi giới cho anh em dẫn khách, anh/chị nhắn giúp em để em trao đổi và hẹn lịch dẫn khách qua xem trực tiếp nhé!");
+
+        var summary = $"Khớp {matchScore}% · {loc} · {offer.PriceDisplay}{unitPriceText} · {aiInsight}"
+            + (isCompetitor ? $" · Đón khách từ kênh đối thủ ({buyer.ChannelName})" : string.Empty);
+
+        return new SalerDualPitchDto
+        {
+            SellerPitch = sellerSb.ToString().Trim(),
+            BuyerPitch = buyerSb.ToString().Trim(),
+            AnalysisSummary = summary,
+            IsCompetitorInterception = isCompetitor,
+            CompetitorChannelName = buyer.ChannelName
+        };
     }
 
     private static string BuildSellerOutreachScript(SalerBuyerDemandDto buyer, SalerSellerOfferDto offer)

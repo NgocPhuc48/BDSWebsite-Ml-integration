@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -27,10 +27,18 @@ public partial class SocialBotController : Controller
     public async Task<IActionResult> Index()
     {
         var nguonList = await _context.NguonDuLieus
-            .Include(n => n.DuLieuThuThaps)
+            .AsNoTracking()
             .OrderByDescending(n => n.MaNguon)
             .ToListAsync();
 
+        var countsBySource = await _context.DuLieuThuThaps
+            .AsNoTracking()
+            .Where(d => d.MaNguon != null)
+            .GroupBy(d => d.MaNguon!.Value)
+            .Select(g => new { MaNguon = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.MaNguon, x => x.Count);
+
+        ViewBag.CountsBySource = countsBySource;
         ViewBag.TongSoNguon = nguonList.Count;
         ViewBag.SoNguonHoatDong = nguonList.Count(n => n.TrangThai == "ACTIVE");
         ViewBag.TongSoBaiCao = await _context.DuLieuThuThaps.CountAsync();

@@ -705,6 +705,61 @@ CREATE UNIQUE INDEX UX_UserExtensionApiKey_UserId ON dbo.UserExtensionApiKey(Use
 CREATE UNIQUE INDEX UX_UserExtensionApiKey_KeyHash ON dbo.UserExtensionApiKey(KeyHash);
 GO
 
+CREATE TABLE dbo.SaleDealReferral (
+    Id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    DealCode VARCHAR(24) NOT NULL,
+    BrokerUserId BIGINT NOT NULL,
+    PairDedupeKey VARCHAR(160) NOT NULL,
+    UnlockFeePoints DECIMAL(18, 2) NOT NULL DEFAULT 0,
+    WalletTransactionId BIGINT NULL,
+    DemandKey VARCHAR(80) NOT NULL,
+    LeadId BIGINT NULL,
+    DemandSourceDataId BIGINT NULL,
+    BuyerName NVARCHAR(200) NOT NULL,
+    BuyerPhone VARCHAR(30) NULL,
+    BuyerBudgetDisplay NVARCHAR(150) NULL,
+    BuyerNeedSummary NVARCHAR(1000) NULL,
+    CompetitorChannelName NVARCHAR(200) NULL,
+    CompetitorPostTitle NVARCHAR(500) NULL,
+    OfferKey VARCHAR(80) NOT NULL,
+    ListingId BIGINT NULL,
+    OfferSourceDataId BIGINT NULL,
+    OfferTitle NVARCHAR(500) NOT NULL,
+    PropertyType NVARCHAR(100) NULL,
+    TransactionType VARCHAR(20) NOT NULL DEFAULT 'BAN',
+    Ward NVARCHAR(150) NULL,
+    District NVARCHAR(150) NULL,
+    Province NVARCHAR(150) NULL,
+    AreaM2 DECIMAL(12, 2) NULL,
+    AskingPriceVnd DECIMAL(18, 2) NULL,
+    AskingPriceDisplay NVARCHAR(150) NULL,
+    AiDiffPercent FLOAT NULL,
+    SellerName NVARCHAR(200) NULL,
+    SellerPhone VARCHAR(30) NULL,
+    OriginalOfferUrl NVARCHAR(1000) NULL,
+    CommissionPercent DECIMAL(5, 2) NOT NULL DEFAULT 2.00,
+    BuyerPitchText NVARCHAR(2500) NULL,
+    SellerPitchText NVARCHAR(2500) NULL,
+    SellerConfirmedAtUtc DATETIME2 NULL,
+    SellerConfirmedPhoneLast4 VARCHAR(10) NULL,
+    SellerConfirmedIp VARCHAR(64) NULL,
+    SellerCommitmentNote NVARCHAR(500) NULL,
+    BuyerConfirmedAtUtc DATETIME2 NULL,
+    BuyerConfirmedPhoneLast4 VARCHAR(10) NULL,
+    BuyerConfirmedIp VARCHAR(64) NULL,
+    ScheduledViewingAtUtc DATETIME2 NULL,
+    BuyerConfirmNote NVARCHAR(500) NULL,
+    Status VARCHAR(30) NOT NULL DEFAULT 'UNLOCKED',
+    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    UpdatedAtUtc DATETIME2 NULL,
+    CONSTRAINT FK_SaleDealReferral_NguoiDung FOREIGN KEY (BrokerUserId) REFERENCES dbo.NguoiDung(MaNguoiDung)
+);
+GO
+CREATE UNIQUE INDEX UX_SaleDealReferral_DealCode ON dbo.SaleDealReferral(DealCode);
+CREATE UNIQUE INDEX UX_SaleDealReferral_Broker_Pair ON dbo.SaleDealReferral(BrokerUserId, PairDedupeKey);
+CREATE INDEX IX_SaleDealReferral_Broker_Created ON dbo.SaleDealReferral(BrokerUserId, CreatedAtUtc);
+GO
+
 
 -- ====================================================================
 -- 7. DỮ LIỆU KHỞI TẠO BAN ĐẦU (SEED DATA CHO HỆ THỐNG)

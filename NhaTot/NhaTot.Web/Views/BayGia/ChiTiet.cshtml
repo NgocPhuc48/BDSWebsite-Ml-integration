@@ -77,7 +77,7 @@
                         @(mt.EmailNotificationsEnabled ? "Đang bật nhận email · Tắt" : "Bật nhận email thông báo")
                     </button>
                 </form>
-                <form asp-controller="BayGia" asp-action="HuyMucTieu" asp-route-id="@mt.MaMucTieu" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn dừng theo dõi mục tiêu #@mt.MaMucTieu?');">
+                <form asp-controller="BayGia" asp-action="HuyMucTieu" asp-route-id="@mt.MaMucTieu" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn dừng theo dõi sớm mục tiêu #@mt.MaMucTieu?\n\nLưu ý: Dừng thủ công trước hạn 1 tháng sẽ đóng mục tiêu ngay và KHÔNG hoàn lại 100.000 đ tiền cọc (hệ thống chỉ tự động hoàn cọc khi theo dõi hết 1 tháng mà không có tin phù hợp).');">
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3">
                         <i class="bi bi-stop-circle me-1"></i>Dừng theo dõi
@@ -89,18 +89,25 @@
 
     @if (active)
     {
-        <div id="collapseCustomScan" class="collapse mb-3">
+        var savedSources = mt.TieuChiChiTiet?.SelectedSources ?? new List<string>();
+        var savedFbUrls = mt.TieuChiChiTiet?.CustomFacebookUrls;
+        var hasSavedCustomFb = !string.IsNullOrWhiteSpace(savedFbUrls);
+        bool SrcChecked(string key, bool defaultVal) => savedSources.Count > 0
+            ? savedSources.Any(s => string.Equals(s, key, StringComparison.OrdinalIgnoreCase))
+            : defaultVal;
+
+        <div id="collapseCustomScan" class="collapse @(hasSavedCustomFb ? "show" : "") mb-3">
             <div class="card border-0 shadow-sm rounded-4">
                 <div class="card-body p-4">
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-2 border-bottom">
                         <div>
-                            <h6 class="fw-bold mb-1"><i class="bi bi-funnel-fill text-primary me-2"></i>Quét tùy chọn nguồn &amp; Nhóm/Fanpage Facebook cụ thể</h6>
-                            <small class="text-muted">Chọn riêng Facebook (hoặc nhiều nguồn), dán link Group/Page bạn muốn săn tin — để trống sẽ tự tìm toàn nguồn.</small>
+                            <h6 class="fw-bold mb-1"><i class="bi bi-funnel-fill text-primary me-2"></i>Quét bổ sung nguồn ngoài &amp; Nhóm Facebook chỉ định</h6>
+                            <small class="text-muted">Chạy quét trực tiếp các nguồn bạn tích chọn bên dưới, hoặc xếp hàng đợi nền cho cả 4 nền tảng.</small>
                         </div>
                         <form asp-controller="BayGia" asp-action="QuetNguonNgoai" asp-route-id="@mt.MaMucTieu" method="post" class="d-inline">
                             @Html.AntiForgeryToken()
-                            <button type="submit" class="btn btn-sm btn-outline-secondary rounded-pill px-3" disabled="@mt.HasActiveCrawlJob">
-                                <i class="bi bi-clock-history me-1"></i>Đưa cả 4 nền tảng vào hàng đợi nền
+                            <button type="submit" class="btn btn-sm btn-outline-secondary rounded-pill px-3" disabled="@mt.HasActiveCrawlJob" title="Xếp hàng chạy ngầm cả 4 nền tảng, không phải chờ trên trang">
+                                <i class="bi bi-cloud-arrow-down me-1"></i>Quét ngầm cả 4 nguồn
                             </button>
                         </form>
                     </div>
@@ -109,10 +116,10 @@
                         <div class="col-md-5">
                             <label class="form-label small fw-semibold text-muted">1. Chọn nguồn muốn quét</label>
                             <div class="d-flex flex-wrap gap-3 pt-1">
-                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="facebook" checked /> Facebook (Recent)</label>
-                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="nhatot" /> NhaTot</label>
-                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="batdongsan" /> Batdongsan</label>
-                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="tiktok" /> TikTok</label>
+                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="facebook" checked="@SrcChecked("FACEBOOK", true)" /> Facebook (Recent)</label>
+                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="nhatot" checked="@SrcChecked("NHATOT", false)" /> NhaTot</label>
+                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="batdongsan" checked="@SrcChecked("BATDONGSAN", false)" /> Batdongsan</label>
+                                <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="selectedSources" value="tiktok" checked="@SrcChecked("TIKTOK", false)" /> TikTok</label>
                             </div>
                         </div>
                         <div class="col-md-3">
@@ -130,7 +137,7 @@
                         </div>
                         <div class="col-12">
                             <label class="form-label small fw-semibold text-muted">3. Link Nhóm / Fanpage Facebook muốn quét sâu (mỗi dòng 1 link — tùy chọn)</label>
-                            <textarea name="customFacebookUrls" rows="2" class="form-control form-control-sm" placeholder="https://www.facebook.com/groups/...&#10;https://www.facebook.com/ten-fanpage-bds"></textarea>
+                            <textarea name="customFacebookUrls" rows="2" class="form-control form-control-sm" placeholder="https://www.facebook.com/groups/...&#10;https://www.facebook.com/ten-fanpage-bds">@savedFbUrls</textarea>
                         </div>
                     </form>
                 </div>
@@ -213,28 +220,40 @@
             </div>
         </div>
 
-        <div class="pt-2 border-top d-flex flex-wrap align-items-center gap-2">
-            <span class="small fw-semibold text-secondary"><i class="bi bi-sliders me-1"></i>Tiêu chí chi tiết đã đặt:</span>
-            @if (mt.DanhSachMoTaTieuChi != null && mt.DanhSachMoTaTieuChi.Any())
-            {
-                foreach (var tc in mt.DanhSachMoTaTieuChi)
+        <div class="pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="small fw-semibold text-secondary"><i class="bi bi-sliders me-1"></i>Tiêu chí chi tiết:</span>
+                @if (mt.DanhSachMoTaTieuChi != null && mt.DanhSachMoTaTieuChi.Any())
                 {
-                    <span class="badge bg-light text-dark border fw-normal px-2 py-1">@tc</span>
+                    foreach (var tc in mt.DanhSachMoTaTieuChi)
+                    {
+                        <span class="badge bg-light text-dark border fw-normal px-2 py-1">@tc</span>
+                    }
                 }
-            }
-            else
-            {
-                <span class="small text-muted">Không đặt thêm tiêu chí phụ (chấm điểm theo loại BĐS, khu vực &amp; ngân sách).</span>
-            }
+                else
+                {
+                    <span class="small text-muted">Theo loại BĐS, khu vực &amp; ngân sách</span>
+                }
+            </div>
+            <button type="button"
+                    class="btn btn-sm btn-link text-decoration-none p-0 text-secondary"
+                    data-bs-toggle="collapse"
+                    data-bs-target="#collapseTrongSoDiem"
+                    aria-expanded="false"
+                    aria-controls="collapseTrongSoDiem">
+                <i class="bi bi-question-circle me-1"></i>Cách tính điểm tương đồng &ge; 80%
+            </button>
         </div>
 
-        <div class="mt-3 pt-2 border-top small text-muted d-flex flex-wrap align-items-center gap-2">
-            <strong class="text-dark">Trọng số chấm điểm tương đồng:</strong>
-            <span class="badge bg-white text-secondary border fw-normal">Ngân sách 30%</span>
-            <span class="badge bg-white text-secondary border fw-normal">Loại BĐS 25%</span>
-            <span class="badge bg-white text-secondary border fw-normal">Khu vực 25%</span>
-            <span class="badge bg-white text-secondary border fw-normal">Diện tích 15%</span>
-            <span class="badge bg-white text-secondary border fw-normal">Tiêu chí phụ (hướng, pháp lý, PN, mặt tiền) 5%/mục</span>
+        <div id="collapseTrongSoDiem" class="collapse mt-2">
+            <div class="pt-2 border-top small text-muted d-flex flex-wrap align-items-center gap-2">
+                <strong class="text-dark">Trọng số chấm điểm:</strong>
+                <span class="badge bg-white text-secondary border fw-normal">Ngân sách 30%</span>
+                <span class="badge bg-white text-secondary border fw-normal">Loại BĐS (cùng nhóm) 25%</span>
+                <span class="badge bg-white text-secondary border fw-normal">Khu vực 25%</span>
+                <span class="badge bg-white text-secondary border fw-normal">Diện tích 15%</span>
+                <span class="badge bg-white text-secondary border fw-normal">Tiêu chí phụ (hướng, pháp lý, PN, mặt tiền) 5%/mục</span>
+            </div>
         </div>
     </div>
 
@@ -328,17 +347,24 @@
 
             <!-- List 2: Crawled & Approved Sources >= 80% -->
             <div class="tab-pane fade @(isMxhTab ? "show active" : "")" id="tabFacebook" role="tabpanel">
-                @if (Model.TongTinMxh > 0)
+                @if (Model.TongTinMxh > 0 || Model.TongTinNhieu > 0 || Model.ShowNoise)
                 {
+                    var showNoiseStr = Model.ShowNoise ? "true" : "false";
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                         <div class="d-flex flex-wrap align-items-center gap-2">
-                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=false&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
+                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=false&showNoise=@showNoiseStr&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
                                class="btn btn-sm rounded-pill px-3 @(!Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
                                 Tất cả (@Model.TongTinMxh)
                             </a>
-                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=true&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
+                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=true&showNoise=@showNoiseStr&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
                                class="btn btn-sm rounded-pill px-3 @(Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
                                 <i class="bi bi-link-45deg me-1"></i>Chỉ tin có link liên trang (@Model.TongTinMxhCoLink)
+                            </a>
+                            <a href="/BayGia/ChiTiet/@mt.MaMucTieu?tab=mxh&chiCoLink=@(Model.ChiCoLink ? "true" : "false")&showNoise=@(!Model.ShowNoise ? "true" : "false")&mxhPage=1&tinPage=@Model.TinDangPagination.CurrentPage"
+                               id="btnToggleBayGiaNoise"
+                               class="btn btn-sm rounded-pill px-3 @(Model.ShowNoise ? "btn-warning text-dark fw-semibold" : "btn-outline-warning text-dark")"
+                               title="Bật để xem cả các bài thu thập bị gán nhãn Nhiễu / Cần mua / chờ duyệt trong khu vực">
+                                <i class="bi bi-funnel me-1"></i>Hiện nhiễu (@Model.TongTinNhieu)
                             </a>
                         </div>
                     </div>
@@ -359,21 +385,36 @@
                         @foreach (var item in Model.TinFacebookTuongDong)
                         {
                             var score = item.DoTuongDongPhanTram ?? 80;
-                            var barClass = score >= 90 ? "bg-success" : "bg-primary";
-                            var badgeClass = score >= 90 ? "bg-success-subtle text-success" : "bg-primary-subtle text-primary";
+                            var barClass = item.IsNoise ? "bg-warning" : (score >= 90 ? "bg-success" : "bg-primary");
+                            var badgeClass = item.IsNoise
+                                ? "bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                                : (score >= 90 ? "bg-success-subtle text-success" : "bg-primary-subtle text-primary");
+                            var contentTagText = item.ContentLabel switch
+                            {
+                                "DEMAND" => "Gán nhãn: Cần mua",
+                                "NOISE" => "Gán nhãn: Nhiễu",
+                                _ => item.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Bán"
+                            };
 
                             <div class="col-md-6 col-lg-4">
-                                <article class="rec-card h-100 p-3 d-flex flex-column">
+                                <article class="rec-card @(item.IsNoise ? "border-warning" : "") h-100 p-3 d-flex flex-column">
                                     <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
                                         <div class="d-flex flex-wrap align-items-center gap-1">
                                             <span class="badge rounded-pill @(item.CoLinkMxh ? "bg-primary-subtle text-primary" : "bg-info-subtle text-info-emphasis")">
                                                 <i class="bi @(item.CoLinkMxh ? "bi-share" : "bi-globe2") me-1"></i>@(item.CoLinkMxh ? "MXH" : "Nguồn web")
                                             </span>
-                                            <span class="badge rounded-pill @(item.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">
-                                                @(item.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Bán")
+                                            <span class="badge rounded-pill @(item.IsNoise ? "bg-warning-subtle text-warning-emphasis border border-warning-subtle" : (item.LoaiGiaoDich == "CHO_THUE" ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle"))">
+                                                @contentTagText
                                             </span>
                                         </div>
-                                        <span class="badge rounded-pill fw-semibold @badgeClass">@score.ToString("0.#")% tương đồng</span>
+                                        @if (item.IsNoise)
+                                        {
+                                            <span class="badge rounded-pill fw-semibold @badgeClass">Nhiễu / Rà lại</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge rounded-pill fw-semibold @badgeClass">@score.ToString("0.#")% tương đồng</span>
+                                        }
                                     </div>
                                     <div class="progress mb-2" style="height: 4px;">
                                         <div class="progress-bar @barClass" style="width: @(Math.Clamp(score, 0, 100))%"></div>

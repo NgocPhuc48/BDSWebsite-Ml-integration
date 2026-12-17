@@ -1,0 +1,187 @@
+@model NhaTot.Web.Models.CapNhatHoSoViewModel
+@using NhaTot.Web.Services
+@{
+    ViewData["Title"] = "Hồ sơ cá nhân & Bảo mật";
+    var user = ViewBag.NguoiDung as NhaTot.Domain.Entities.NguoiDung;
+    var plan = ViewBag.PlanStatus as UserPlanStatusDto;
+    int vaiTro = user?.VaiTro ?? 1;
+    string roleLabel = vaiTro switch
+    {
+        4 => "Quản trị viên (Admin)",
+        3 => "Chuyên viên Tư vấn",
+        2 => "Môi giới BĐS (Saler)",
+        _ => "Người dùng cá nhân"
+    };
+    string roleBadge = vaiTro switch
+    {
+        4 => "bg-danger",
+        3 => "bg-info text-dark",
+        2 => "bg-success",
+        _ => "bg-primary"
+    };
+    var initial = !string.IsNullOrWhiteSpace(Model.HoTen) ? Model.HoTen.Trim()[..1].ToUpperInvariant() : "U";
+}
+
+<div class="container py-4" style="max-width: 1080px;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <h3 class="fw-bold text-dark mb-1"><i class="bi bi-person-vcard-fill text-primary me-2"></i>Hồ sơ cá nhân &amp; Bảo mật</h3>
+            <p class="text-muted small mb-0">Cập nhật thông tin liên hệ, tùy chọn nhận thông báo, nâng cấp tài khoản Môi giới và đổi mật khẩu</p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="/NguoiDung/QuanLyTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">Quản lý tin</a>
+            <a href="/NguoiDung/QuanLyVi" class="btn btn-sm btn-outline-warning text-dark rounded-pill px-3">Ví điểm</a>
+        </div>
+    </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm mb-4" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm mb-4" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    <div class="row g-4">
+        <!-- Left Column: Identity & Stats Card -->
+        <div class="col-lg-4">
+            <div class="card border-0 shadow-sm rounded-4 p-4 text-center mb-4">
+                <div class="mx-auto rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold fs-2 shadow-sm mb-3" style="width: 76px; height: 76px;">
+                    @initial
+                </div>
+                <h5 class="fw-bold text-dark mb-1">@Model.HoTen</h5>
+                <div class="small text-muted mb-2">@Model.Email</div>
+                <div class="mb-3">
+                    <span class="badge @roleBadge rounded-pill px-3 py-2">@roleLabel</span>
+                </div>
+                <div class="border-top pt-3 text-start small">
+                    <div class="d-flex justify-content-between mb-2">
+                        <span class="text-muted">Gói dịch vụ:</span>
+                        <a href="/GoiDichVu" class="fw-bold text-decoration-none">@(plan?.PlanName ?? "Gói Free")</a>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span class="text-muted">Số dư ví:</span>
+                        <strong class="text-success">@((plan?.SoDuVi ?? 0m).ToString("N0")) đ</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span class="text-muted">Tin đã đăng:</span>
+                        <strong>@(ViewBag.TongTinDang ?? 0) tin</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span class="text-muted">Mục tiêu Bẫy giá:</span>
+                        <strong>@(ViewBag.TongBayGia ?? 0)</strong>
+                    </div>
+                    <div class="d-flex justify-content-between">
+                        <span class="text-muted">Ngày tham gia:</span>
+                        <span>@(user?.NgayTao?.ToString("dd/MM/yyyy") ?? "--")</span>
+                    </div>
+                </div>
+            </div>
+
+            @if (vaiTro >= 2)
+            {
+                <div class="card border-0 shadow-sm rounded-4 p-4 bg-success-subtle border border-success-subtle">
+                    <h6 class="fw-bold text-success mb-1"><i class="bi bi-radar me-1"></i>Đặc quyền Môi giới đã mở</h6>
+                    <p class="small text-dark mb-3">Tài khoản của bạn được truy cập Bàn làm việc Saler, ghép kèo Mua ↔ Bán, quét comment đối thủ và mở khóa thông tin liên hệ trực tiếp.</p>
+                    <a href="/SaleRadar" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold">Mở Bàn việc Saler</a>
+                </div>
+            }
+        </div>
+
+        <!-- Right Column: Profile Edit & Change Password -->
+        <div class="col-lg-8 d-flex flex-column gap-4">
+            <div class="card border-0 shadow-sm rounded-4">
+                <div class="card-header bg-white py-3 border-bottom fw-bold">
+                    <i class="bi bi-person-lines-fill text-primary me-2"></i>Thông tin cá nhân &amp; Loại tài khoản
+                </div>
+                <div class="card-body p-4">
+                    <form asp-controller="NguoiDung" asp-action="CapNhatHoSo" method="post" class="row g-3">
+                        @Html.AntiForgeryToken()
+                        <div class="col-md-6">
+                            <label asp-for="HoTen" class="form-label small fw-semibold">Họ và tên <span class="text-danger">*</span></label>
+                            <input asp-for="HoTen" class="form-control" required maxlength="150" />
+                            <span asp-validation-for="HoTen" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-6">
+                            <label asp-for="SoDienThoai" class="form-label small fw-semibold">Số điện thoại <span class="text-danger">*</span></label>
+                            <input asp-for="SoDienThoai" class="form-control" required maxlength="20" />
+                            <span asp-validation-for="SoDienThoai" class="text-danger small"></span>
+                        </div>
+                        <div class="col-12">
+                            <label asp-for="Email" class="form-label small fw-semibold">Email liên hệ &amp; nhận thông báo <span class="text-danger">*</span></label>
+                            <input asp-for="Email" type="email" class="form-control" required maxlength="254" />
+                            <span asp-validation-for="Email" class="text-danger small"></span>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check form-switch">
+                                <input asp-for="EmailNotificationsEnabled" class="form-check-input" />
+                                <label asp-for="EmailNotificationsEnabled" class="form-check-label small fw-semibold">
+                                    Nhận email thông báo tự động khi có tin Bẫy giá khớp hoặc khách cần mua phù hợp
+                                </label>
+                            </div>
+                        </div>
+
+                        @if (vaiTro == 1)
+                        {
+                            <div class="col-12">
+                                <div class="p-3 rounded-3 bg-light border border-success-subtle">
+                                    <div class="form-check form-switch mb-0">
+                                        <input asp-for="NangCapMoiGioi" class="form-check-input" id="chkUpgradeBroker" />
+                                        <label class="form-check-label small fw-bold text-success" for="chkUpgradeBroker">
+                                            Chuyển lên tài khoản Môi giới BĐS (Mở ngay quyền dùng Bàn việc Saler &amp; Ghép kèo Mua ↔ Bán)
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+
+                        <div class="col-12 text-end">
+                            <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm">
+                                <i class="bi bi-check2-circle me-1"></i>Lưu thông tin hồ sơ
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm rounded-4">
+                <div class="card-header bg-white py-3 border-bottom fw-bold">
+                    <i class="bi bi-shield-lock-fill text-danger me-2"></i>Đổi mật khẩu đăng nhập
+                </div>
+                <div class="card-body p-4">
+                    <form asp-controller="NguoiDung" asp-action="DoiMatKhau" method="post" class="row g-3">
+                        @Html.AntiForgeryToken()
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold" for="txtOldPwd">Mật khẩu hiện tại <span class="text-danger">*</span></label>
+                            <input type="password" id="txtOldPwd" name="MatKhauHienTai" class="form-control" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold" for="txtNewPwd">Mật khẩu mới (tối thiểu 6 ký tự) <span class="text-danger">*</span></label>
+                            <input type="password" id="txtNewPwd" name="MatKhauMoi" class="form-control" required minlength="6" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold" for="txtConfirmPwd">Xác nhận mật khẩu mới <span class="text-danger">*</span></label>
+                            <input type="password" id="txtConfirmPwd" name="XacNhanMatKhauMoi" class="form-control" required minlength="6" />
+                        </div>
+                        <div class="col-12 text-end">
+                            <button type="submit" class="btn btn-outline-danger rounded-pill px-4 fw-semibold">
+                                <i class="bi bi-key-fill me-1"></i>Cập nhật mật khẩu
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

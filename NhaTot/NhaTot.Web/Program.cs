@@ -10,11 +10,16 @@ var protection = builder.Services.AddDataProtection().SetApplicationName("NhaTot
 if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
 
 // Đăng ký dịch vụ MVC và AI Định giá
-builder.Services.AddControllersWithViews();
+builder.Services.AddControllersWithViews()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
+    });
 builder.Services.AddScoped<IAiDinhGiaService, AiDinhGiaService>();
 builder.Services.AddScoped<ValuationTrainingService>();
 builder.Services.AddScoped<ListingModerationService>();
 builder.Services.AddScoped<SubscriptionService>();
+builder.Services.AddScoped<SellerBuyerDiscoveryService>();
 builder.Services.AddHostedService<ValuationTrainingWorker>();
 builder.Services.AddCrawlModule();
 builder.Services.AddMatchingModule();

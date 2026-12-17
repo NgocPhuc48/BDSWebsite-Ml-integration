@@ -70,4 +70,13 @@ namespace NhaTot.Web.Models
         public List<IFormFile>? HinhAnhFiles { get; set; }
         public List<IFormFile>? AnhSoDoFiles { get; set; }
     }
+
+    public class ChinhSuaTinViewModel : DangTinViewModel
+    {
+        public long MaTin { get; set; }
+        public string? TrangThaiHienTai { get; set; }
+        public string? LyDoTuChoi { get; set; }
+        public List<string> AnhHienTai { get; set; } = new();
+        public bool GiuAnhCu { get; set; } = true;
+    }
 }

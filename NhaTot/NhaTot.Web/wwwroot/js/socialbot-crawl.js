@@ -4,6 +4,9 @@
     let currentKeyword = sessionStorage.getItem('socialBotFacebookKeyword') || '';
     let lastRunId = runId;
     let rawItems = [];
+    let rawNoiseItems = [];
+    let cleanRows = [];
+    let noiseRows = [];
     let rows = [];
 
     const message = text => { if (el('fbStatus')) el('fbStatus').textContent = text; };
@@ -91,42 +94,63 @@
         );
     }
 
-    function isValidRealEstatePost(item) {
+    function parsePostedMs(item) {
+        const ts = item?.postedAt ? Date.parse(item.postedAt) : NaN;
+        return Number.isNaN(ts) ? 0 : ts;
+    }
+
+    function getConfiguredLimit() {
+        const raw = el('fbLimit')?.value;
+        const val = raw === '' || raw === null || raw === undefined ? 0 : Number(raw);
+        return Number.isNaN(val) || val < 0 ? 0 : val;
+    }
+
+    function classifyFrontendRejection(item) {
         const text = normalizeText(`${item?.text || ''} ${item?.authorName || ''}`).trim();
         const proseOnly = text.replace(/#\S+/g, ' ');
-        if (text.length < 15) return false;
+        if (text.length < 15) return { hardReject: true };
 
         const deobfuscated = text.replace(/(?<=[a-z])[._\-]+(?=[a-z])/g, '');
-        if (NEWS_CRIME_PATTERN.test(text) || NEWS_CRIME_PATTERN.test(deobfuscated)) return false;
-        if (STORY_WARNING_PATTERN.test(proseOnly) || STORY_WARNING_PATTERN.test(deobfuscated)) return false;
+        if (NEWS_CRIME_PATTERN.test(text) || NEWS_CRIME_PATTERN.test(deobfuscated)) return { hardReject: true };
 
         const expectedRegion = getSelectedRegion();
-        if (item?.province && item.province !== expectedRegion) return false;
+        if (item?.province && item.province !== expectedRegion) return { hardReject: true };
 
-        if (isRentMode()) {
-            if (SALE_IN_RENT_MODE_PATTERN.test(proseOnly)) return false;
-            if (NON_HOUSING_RENT_PATTERN.test(proseOnly)) return false;
-            if (!HOUSING_RENT_ACTION_PATTERN.test(proseOnly)) return false;
-        } else {
-            const hasExplicitSale = /\b(ban nha|ban dat|can ban|chao ban|gia ban|mua ban|ban lo|ban can|ra bia|sang ten)\b/.test(proseOnly);
-            if (RENT_DORM_ONLY_PATTERN.test(proseOnly) && !/\b(ban day tro|ban nha tro)\b/.test(proseOnly)) return false;
-            if (/\b(cho thue|can thue|tim thue)\b/.test(proseOnly) && !hasExplicitSale) return false;
-            if (BUYER_DEMAND_PATTERN.test(proseOnly) && !hasExplicitSale) return false;
-            if (!item?.loaiBds) return false;
+        if (STORY_WARNING_PATTERN.test(proseOnly) || STORY_WARNING_PATTERN.test(deobfuscated)) {
+            return { label: 'NOISE', reason: 'Bài thảo luận / cảnh báo thị trường' };
         }
 
-        if (!matchesSelectedCategory(item, proseOnly)) return false;
+        const isDemand = BUYER_DEMAND_PATTERN.test(proseOnly);
+        if (isRentMode()) {
+            if (NON_HOUSING_RENT_PATTERN.test(proseOnly)) return { hardReject: true };
+            if (SALE_IN_RENT_MODE_PATTERN.test(proseOnly)) return { label: isDemand ? 'DEMAND' : 'OFFER', reason: 'Tin mua bán trong chế độ tìm thuê' };
+            if (!HOUSING_RENT_ACTION_PATTERN.test(proseOnly)) return { label: isDemand ? 'DEMAND' : 'NOISE', reason: 'Chưa rõ tín hiệu cho thuê' };
+        } else {
+            const hasExplicitSale = /\b(ban nha|ban dat|can ban|chao ban|gia ban|mua ban|ban lo|ban can|ra bia|sang ten)\b/.test(proseOnly);
+            if (isDemand && !hasExplicitSale) return { label: 'DEMAND', reason: 'Tin Cần mua (khác chiều Bán)' };
+            if (RENT_DORM_ONLY_PATTERN.test(proseOnly) && !/\b(ban day tro|ban nha tro)\b/.test(proseOnly)) return { label: 'NOISE', reason: 'Tin phòng trọ / nhà trọ cho thuê' };
+            if (/\b(cho thue|can thue|tim thue)\b/.test(proseOnly) && !hasExplicitSale) return { label: 'NOISE', reason: 'Tin cho thuê / cần thuê' };
+            if (!item?.loaiBds) return { label: isDemand ? 'DEMAND' : 'NOISE', reason: 'Chưa xác định rõ loại hình BĐS' };
+        }
+
+        if (!matchesSelectedCategory(item, proseOnly)) {
+            return { label: item?.contentLabel || 'OFFER', reason: 'Khác phân khúc BĐS đang chọn' };
+        }
 
         const hasPrice = hasExtractedPrice(item);
         const hasArea = item?.area !== null && item?.area !== undefined && Number(item.area) > 0;
         const hasPhone = Boolean(item?.phone && item.phone !== '—');
         const addr = (item?.address || '—').trim();
         const hasSpecificAddress = addr !== '—' && !/^(TP Vinh|TP Hà Tĩnh|Nghệ An|Hà Tĩnh)$/i.test(addr);
-        if (!hasArea && !hasSpecificAddress && !hasPhone) return false;
+        if (!hasArea && !hasSpecificAddress && !hasPhone) {
+            return { label: 'NOISE', reason: 'Thiếu diện tích, vị trí cụ thể và SĐT' };
+        }
 
-        if (el('fbStrictFilter')?.checked && !hasPrice) return false;
+        if (el('fbStrictFilter')?.checked && !hasPrice) {
+            return { label: item?.contentLabel || 'OFFER', reason: 'Chưa bóc tách được Giá' };
+        }
 
-        return true;
+        return null;
     }
 
     function formatArea(area) {
@@ -134,19 +158,72 @@
         return Number(area).toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
     }
 
-    function render(items) {
-        rawItems = items || [];
-        rows = rawItems.filter(isValidRealEstatePost);
-        const filteredOut = rawItems.length - rows.length;
-        el('fbResultCount').textContent = filteredOut > 0
-            ? `${rows.length} bài (đã lọc ${filteredOut}/${rawItems.length})`
-            : `${rows.length} bài`;
+    function render(items, backendNoiseItems = rawNoiseItems) {
+        rawItems = Array.isArray(items) ? items : [];
+        rawNoiseItems = Array.isArray(backendNoiseItems) ? backendNoiseItems : [];
+
+        const seenKeys = new Set();
+        const nextClean = [];
+        const nextNoise = [];
+
+        const sortedRaw = [...rawItems].sort((a, b) => parsePostedMs(b) - parsePostedMs(a));
+        const limitCap = getConfiguredLimit();
+
+        for (const item of sortedRaw) {
+            const key = item.id || item.postUrl || (item.text || '').slice(0, 80);
+            if (key && seenKeys.has(key)) continue;
+            if (key) seenKeys.add(key);
+
+            const rejection = classifyFrontendRejection(item);
+            if (!rejection) {
+                if (limitCap <= 0 || nextClean.length < limitCap) {
+                    nextClean.push({ ...item, isNoise: false, contentLabel: item.contentLabel || 'OFFER' });
+                }
+            } else if (!rejection.hardReject) {
+                nextNoise.push({
+                    ...item,
+                    isNoise: true,
+                    contentLabel: rejection.label || item.contentLabel || 'NOISE',
+                    noiseReason: item.noiseReason || rejection.reason
+                });
+            }
+        }
+
+        const sortedBackendNoise = [...rawNoiseItems].sort((a, b) => parsePostedMs(b) - parsePostedMs(a));
+        for (const nItem of sortedBackendNoise) {
+            const key = nItem.id || nItem.postUrl || (nItem.text || '').slice(0, 80);
+            if (key && seenKeys.has(key)) continue;
+            if (key) seenKeys.add(key);
+            nextNoise.push({
+                ...nItem,
+                isNoise: true,
+                contentLabel: nItem.contentLabel || 'NOISE',
+                noiseReason: nItem.noiseReason || 'Phân loại tự động: Nhiễu / nhãn khác'
+            });
+        }
+
+        cleanRows = nextClean;
+        noiseRows = nextNoise.sort((a, b) => parsePostedMs(b) - parsePostedMs(a));
+        if (el('fbNoiseCountBadge')) {
+            el('fbNoiseCountBadge').textContent = `${noiseRows.length} nhiễu`;
+        }
+
+        const showNoise = Boolean(el('fbShowNoise')?.checked);
+        rows = showNoise
+            ? [...cleanRows, ...noiseRows].sort((a, b) => parsePostedMs(b) - parsePostedMs(a))
+            : cleanRows;
+
+        el('fbResultCount').textContent = showNoise && noiseRows.length > 0
+            ? `${cleanRows.length} bài chuẩn + ${noiseRows.length} bài nhiễu`
+            : noiseRows.length > 0
+                ? `${cleanRows.length} bài (ẩn ${noiseRows.length} nhiễu)`
+                : `${cleanRows.length} bài`;
         el('fbExport').disabled = !rows.length;
-        el('fbSave').disabled = !rows.length;
+        el('fbSave').disabled = !(cleanRows.length || noiseRows.length);
 
         if (!rows.length) {
-            const emptyMsg = rawItems.length > 0
-                ? `Đã đọc được ${rawItems.length} bài Facebook nhưng bị lọc bởi điều kiện giá/vùng (hãy thử tắt công tắc lọc giá ở cột trái).`
+            const emptyMsg = noiseRows.length > 0
+                ? `Đã đọc được ${noiseRows.length} bài nghi nhiễu / gán nhãn khác (hãy bật công tắc "Hiện nhiễu / nhãn khác" ở cột trái để xem).`
                 : 'Chưa có dữ liệu nào được trích xuất.';
             el('fbResultsBody').innerHTML = `<tr><td colspan="8" class="text-center text-muted py-5">${emptyMsg}</td></tr>`;
             return;
@@ -155,6 +232,7 @@
         el('fbResultsBody').replaceChildren();
         for (const item of rows) {
             const tr = document.createElement('tr');
+            if (item.isNoise) tr.className = 'table-warning';
             const ts = item.postedAt ? Date.parse(item.postedAt) : NaN;
             const dateStr = Number.isNaN(ts) ? '' : new Date(ts).toLocaleDateString('vi-VN');
 
@@ -164,10 +242,33 @@
             tdContent.style.maxWidth = '380px';
 
             const metaDiv = document.createElement('div');
-            metaDiv.className = 'small text-muted mb-1';
+            metaDiv.className = 'small text-muted mb-1 d-flex flex-wrap align-items-center gap-1';
             const authorLabel = item.authorName || 'Facebook';
-            metaDiv.textContent = `${authorLabel}${dateStr ? ' · ' + dateStr : ''}${item.groupName ? ' · ' + item.groupName : ''}`;
+            const authorSpan = document.createElement('span');
+            authorSpan.textContent = `${authorLabel}${dateStr ? ' · ' + dateStr : ''}${item.groupName ? ' · ' + item.groupName : ''}`;
+            metaDiv.append(authorSpan);
+
+            const tagBadge = document.createElement('span');
+            const labelCode = (item.contentLabel || (item.isNoise ? 'NOISE' : 'OFFER')).toUpperCase();
+            if (item.isNoise || labelCode === 'NOISE') {
+                tagBadge.className = 'badge bg-warning text-dark border';
+                tagBadge.textContent = labelCode === 'DEMAND' ? 'Nhiễu · Cần mua' : labelCode === 'OFFER' ? 'Nhiễu · Bán' : 'Nhiễu';
+            } else if (labelCode === 'DEMAND') {
+                tagBadge.className = 'badge bg-info text-dark';
+                tagBadge.textContent = 'Cần mua';
+            } else {
+                tagBadge.className = 'badge bg-success-subtle text-success border border-success-subtle';
+                tagBadge.textContent = isRentMode() ? 'Cho thuê' : 'Bán';
+            }
+            metaDiv.append(tagBadge);
             tdContent.append(metaDiv);
+
+            if (item.isNoise && item.noiseReason) {
+                const reasonDiv = document.createElement('div');
+                reasonDiv.className = 'small text-warning-emphasis mb-1';
+                reasonDiv.textContent = `Lý do lọc: ${item.noiseReason}`;
+                tdContent.append(reasonDiv);
+            }
 
             const summaryText = (item.text || 'Bài viết BĐS Facebook').trim();
             const details = document.createElement('details');
@@ -264,28 +365,36 @@
 
         el('fbStrictFilter').addEventListener('change', async () => {
             syncPriceToggleStorage(el('fbStrictFilter').checked);
-            if (rawItems.length > 0) {
-                render(rawItems);
-                if (el('fbStrictFilter').checked && !runId && rows.length > 0) {
+            if (rawItems.length > 0 || rawNoiseItems.length > 0) {
+                render(rawItems, rawNoiseItems);
+                if (el('fbStrictFilter').checked && !runId && cleanRows.length > 0) {
                     await saveRowsToDatabase(true);
                 }
             }
         });
     }
 
+    if (el('fbShowNoise')) {
+        el('fbShowNoise').addEventListener('change', () => {
+            render(rawItems, rawNoiseItems);
+        });
+    }
+
     async function saveRowsToDatabase(isAuto = false) {
         const mustHavePrice = Boolean(el('fbStrictFilter')?.checked);
         syncPriceToggleStorage(mustHavePrice);
-        const itemsToSave = mustHavePrice ? rows.filter(hasExtractedPrice) : rows;
+        const cleanToSave = mustHavePrice ? cleanRows.filter(hasExtractedPrice) : cleanRows;
+        const noiseToSave = noiseRows.slice(0, 25);
+        const itemsToSave = [...cleanToSave, ...noiseToSave];
         if (!itemsToSave.length) {
-            if (mustHavePrice) {
+            if (mustHavePrice && !isAuto) {
                 message('Chế độ chỉ giữ bài có Giá đang bật: không có bài viết nào có giá hợp lệ để lưu vào database.');
             }
             return;
         }
         const saveBtn = el('fbSave');
         if (saveBtn) saveBtn.disabled = true;
-        message(isAuto ? `Đang lưu nóng ${itemsToSave.length} bài Facebook vào database…` : `Đang lưu ${itemsToSave.length} bài vào database…`);
+        message(isAuto ? `Đang lưu nóng ${cleanToSave.length} bài chuẩn (+${noiseToSave.length} dự phòng nhiễu) vào database…` : `Đang lưu ${itemsToSave.length} bài vào database…`);
         try {
             const response = await fetch('/Admin/SocialBot/SaveKeywordPosts', {
                 method: 'POST',
@@ -302,13 +411,13 @@
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.message || 'Không lưu được vào database.');
-            lastAutoSavedCount = rows.length;
+            lastAutoSavedCount = cleanRows.length;
             message(`Đã lưu nóng ${result.saved} bài mới & đồng bộ cập nhật ${result.duplicate} bài sẵn có sang "Dữ liệu BĐS đã thu thập" (bỏ qua: ${result.skipped}).`);
         } catch (error) {
             message(`Lỗi lưu database: ${error.message}`);
         } finally {
             isSavingToDb = false;
-            if (saveBtn) saveBtn.disabled = !rows.length;
+            if (saveBtn) saveBtn.disabled = !(cleanRows.length || noiseRows.length);
         }
     }
 
@@ -320,8 +429,8 @@
             const result = await request(`FacebookCrawlStatus?runId=${encodeURIComponent(runId)}`, null, 'GET');
             message(result.message || `Trạng thái: ${result.status}`);
             if (Array.isArray(result.items)) {
-                render(result.items);
-                if (result.status === 'RUNNING' && rows.length > lastAutoSavedCount && !isSavingToDb) {
+                render(result.items, result.noiseItems || []);
+                if (result.status === 'RUNNING' && cleanRows.length > lastAutoSavedCount && !isSavingToDb) {
                     isSavingToDb = true;
                     saveRowsToDatabase(true);
                 }
@@ -331,7 +440,7 @@
                 runId = null;
                 sessionStorage.removeItem('socialBotFacebookRun');
                 setBusy(false);
-                if ((result.status === 'SUCCEEDED' || result.status === 'ABORTED') && rows.length > 0) {
+                if ((result.status === 'SUCCEEDED' || result.status === 'ABORTED') && (cleanRows.length > 0 || noiseRows.length > 0)) {
                     await saveRowsToDatabase(true);
                 }
                 return;
@@ -351,7 +460,7 @@
         }
         lastAutoSavedCount = 0;
         setBusy(true);
-        render([]);
+        render([], []);
         const region = el('fbRegion')?.value || 'Nghệ An';
         currentKeyword = `${kw} (ở ${region})`;
         sessionStorage.setItem('socialBotFacebookKeyword', currentKeyword);

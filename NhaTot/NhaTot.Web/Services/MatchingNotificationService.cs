@@ -112,8 +112,13 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
 
     public async Task OnCrawlDataApprovedAsync(long rawDataId, CancellationToken ct = default)
     {
-        var post = await db.DuLieuThuThaps.AsNoTracking().FirstOrDefaultAsync(x => x.MaDuLieu == rawDataId, ct);
-        if (post?.TrangThaiXuLy != "APPROVED" || post.LoaiNoiDungDaDuyet != "OFFER" || post.MaLoaiBdsDaDuyet is not int typeId)
+        var post = await db.DuLieuThuThaps.AsNoTracking()
+            .Include(x => x.MaNguonNavigation)
+            .FirstOrDefaultAsync(x => x.MaDuLieu == rawDataId, ct);
+        if (post?.TrangThaiXuLy != "APPROVED"
+            || post.LoaiNoiDungDaDuyet != "OFFER"
+            || post.MaLoaiBdsDaDuyet is not int typeId
+            || (post.MaNguonNavigation?.TenNguon != null && post.MaNguonNavigation.TenNguon.Contains("HuggingFace", StringComparison.OrdinalIgnoreCase)))
             return;
 
         var tx = string.IsNullOrWhiteSpace(post.LoaiGiaoDichDaDuyet) ? "BAN" : post.LoaiGiaoDichDaDuyet.Trim();
@@ -160,18 +165,21 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         }
 
         var now = DateTime.Now;
-        var targets = await db.MucTieuTheoDoiGias.AsNoTracking()
+        var equivTypeIds = await suggestions.ResolveEquivalentTypeIdsAsync(typeId, typeName, ct);
+        var targetsQuery = db.MucTieuTheoDoiGias.AsNoTracking()
+            .Include(t => t.MaLoaiBdsNavigation)
             .Where(t => t.TrangThai == "DANG_THEO_DOI"
                 && (!t.NgayHetHan.HasValue || t.NgayHetHan > now)
                 && t.MaNguoiDung != null
-                && t.MaLoaiBds == typeId
-                && (t.LoaiGiaoDich ?? "BAN") == tx)
-            .ToListAsync(ct);
+                && (t.LoaiGiaoDich ?? "BAN") == tx);
+        targetsQuery = BayGiaRecommendationEngine.WhereTypeIdIn(targetsQuery, t => t.MaLoaiBds, equivTypeIds);
+        var targets = await targetsQuery.ToListAsync(ct);
 
         foreach (var target in targets)
         {
             if (target.MaNguoiDung is not long user) continue;
-            var demand = await BuildDemandProfileAsync(target, typeName, ct);
+            var targetTypeName = target.MaLoaiBdsNavigation?.TenLoaiBds ?? typeName;
+            var demand = await BuildDemandProfileAsync(target, targetTypeName, ct);
             if (demand == null) continue;
 
             string? demandProvinceName = demand.ProvinceId.HasValue && provinceMap.TryGetValue(demand.ProvinceId.Value, out var pName) ? pName : null;
@@ -214,18 +222,21 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
 
         var tx = string.IsNullOrWhiteSpace(listing.LoaiGiaoDich) ? "BAN" : listing.LoaiGiaoDich.Trim();
         var typeName = property.MaLoaiBdsNavigation?.TenLoaiBds;
-        var targets = await db.MucTieuTheoDoiGias.AsNoTracking()
+        var equivTypeIds = await suggestions.ResolveEquivalentTypeIdsAsync(property.MaLoaiBds, typeName, ct);
+        var targetsQuery = db.MucTieuTheoDoiGias.AsNoTracking()
+            .Include(t => t.MaLoaiBdsNavigation)
             .Where(t => t.TrangThai == "DANG_THEO_DOI"
                 && (!t.NgayHetHan.HasValue || t.NgayHetHan > now)
                 && t.MaNguoiDung != null
-                && t.MaLoaiBds == property.MaLoaiBds
-                && (t.LoaiGiaoDich ?? "BAN") == tx)
-            .ToListAsync(ct);
+                && (t.LoaiGiaoDich ?? "BAN") == tx);
+        targetsQuery = BayGiaRecommendationEngine.WhereTypeIdIn(targetsQuery, t => t.MaLoaiBds, equivTypeIds);
+        var targets = await targetsQuery.ToListAsync(ct);
 
         foreach (var target in targets)
         {
             if (target.MaNguoiDung is not long user) continue;
-            var demand = await BuildDemandProfileAsync(target, typeName, ct);
+            var targetTypeName = target.MaLoaiBdsNavigation?.TenLoaiBds ?? typeName;
+            var demand = await BuildDemandProfileAsync(target, targetTypeName, ct);
             if (demand == null) continue;
 
             var hit = suggestions.EvaluateListingForDemand(demand, listing);
@@ -253,13 +264,14 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         if (!listing.ReceiveDemandNotifications || listing.MaNguoiDang is not long seller || listing.GiaRaoVnd is not > 0) return;
         var ward = property.MaPhuongXaNavigation;
         var area = property.DienTichDat ?? property.DienTichSuDung;
-        var leads = await db.LeadKhachHangNhuCaus.AsNoTracking().Include(l => l.MaDuLieuNavigation)
+        var leadsQuery = db.LeadKhachHangNhuCaus.AsNoTracking().Include(l => l.MaDuLieuNavigation)
             .Where(l => l.ApprovalStatus == "APPROVED"
                 && (l.MaDuLieu == null || (l.MaDuLieuNavigation != null && l.MaDuLieuNavigation.TrangThaiXuLy == "APPROVED" && l.MaDuLieuNavigation.LoaiNoiDungDaDuyet == "DEMAND"))
-                && l.MaLoaiBds == property.MaLoaiBds
                 && (l.LoaiGiaoDich == null || l.LoaiGiaoDich == tx)
-                && (l.NganSachMinVnd == null || l.NganSachMinVnd <= listing.GiaRaoVnd)
-                && (l.NganSachMaxVnd == null || l.NganSachMaxVnd >= listing.GiaRaoVnd)).ToListAsync(ct);
+                && (l.NganSachMinVnd == null || l.NganSachMinVnd * 0.75m <= listing.GiaRaoVnd)
+                && (l.NganSachMaxVnd == null || l.NganSachMaxVnd * 1.15m >= listing.GiaRaoVnd));
+        leadsQuery = BayGiaRecommendationEngine.WhereTypeIdIn(leadsQuery, l => l.MaLoaiBds, equivTypeIds);
+        var leads = await leadsQuery.ToListAsync(ct);
 
         var newSellerItems = new List<(MatchResult Match, LeadKhachHangNhuCau Lead)>();
         foreach (var lead in leads)
@@ -289,7 +301,14 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         if (lead.MaPhuongXa == null && lead.MaQuanHuyen == null && lead.MaTinh == null) return;
 
         var now = DateTime.Now;
-        var listings = await db.TinDangs.AsNoTracking()
+        var leadTypeName = lead.MaLoaiBds.HasValue
+            ? await db.LoaiBds.AsNoTracking().Where(x => x.MaLoaiBds == lead.MaLoaiBds.Value).Select(x => x.TenLoaiBds).FirstOrDefaultAsync(ct)
+            : null;
+        var equivTypeIds = lead.MaLoaiBds.HasValue
+            ? await suggestions.ResolveEquivalentTypeIdsAsync(lead.MaLoaiBds.Value, leadTypeName, ct)
+            : Array.Empty<int>();
+
+        var listingsQuery = db.TinDangs.AsNoTracking()
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaPhuongXaNavigation!).ThenInclude(w => w.MaQuanHuyenNavigation)
             .Where(t => t.ReceiveDemandNotifications
                 && t.TrangThai == "APPROVED"
@@ -298,11 +317,14 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
                 && t.MaNguoiDang != null
                 && t.GiaRaoVnd != null && t.GiaRaoVnd > 0
                 && t.MaBdsNavigation != null
-                && t.MaBdsNavigation.MaLoaiBds == lead.MaLoaiBds
                 && (lead.LoaiGiaoDich == null || t.LoaiGiaoDich == lead.LoaiGiaoDich)
-                && (lead.NganSachMinVnd == null || t.GiaRaoVnd >= lead.NganSachMinVnd)
-                && (lead.NganSachMaxVnd == null || t.GiaRaoVnd <= lead.NganSachMaxVnd))
-            .ToListAsync(ct);
+                && (lead.NganSachMinVnd == null || t.GiaRaoVnd >= lead.NganSachMinVnd * 0.75m)
+                && (lead.NganSachMaxVnd == null || t.GiaRaoVnd <= lead.NganSachMaxVnd * 1.15m));
+
+        if (equivTypeIds.Length > 0)
+            listingsQuery = BayGiaRecommendationEngine.WhereTypeIdIn(listingsQuery, t => t.MaBdsNavigation!.MaLoaiBds, equivTypeIds);
+
+        var listings = await listingsQuery.ToListAsync(ct);
 
         foreach (var listing in listings)
         {
@@ -444,10 +466,27 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         bool optedIn,
         CancellationToken ct)
     {
-        if (items.Count == 0 || !optedIn) return false;
+        if (items.Count == 0) return false;
 
         var ordered = items.OrderByDescending(x => x.Match.SimilarityScore).ToList();
         var anchor = ordered[0].Match;
+
+        try
+        {
+            db.ThongBaos.Add(new ThongBao
+            {
+                MaNguoiDung = anchor.RecipientUserId,
+                TieuDe = $"Bẫy Giá tìm thấy {ordered.Count} tin BĐS phù hợp",
+                NoiDung = $"Mục tiêu #{anchor.TargetId} vừa khớp {ordered.Count} tin mới (cao nhất {anchor.SimilarityScore:0.#}%).",
+                LoaiThongBao = "BAY_GIA",
+                DaDoc = false,
+                NgayTao = DateTime.Now
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        catch { }
+
+        if (!optedIn) return false;
         var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == anchor.RecipientUserId, ct);
         if (!user.EmailNotificationsEnabled || string.IsNullOrWhiteSpace(user.Email))
         {
@@ -504,10 +543,27 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         List<(MatchResult Match, LeadKhachHangNhuCau Lead)> items,
         CancellationToken ct)
     {
-        if (items.Count == 0 || !listing.ReceiveDemandNotifications) return false;
+        if (items.Count == 0) return false;
 
         var ordered = items.OrderByDescending(x => x.Match.SimilarityScore).ToList();
         var anchor = ordered[0].Match;
+
+        try
+        {
+            db.ThongBaos.Add(new ThongBao
+            {
+                MaNguoiDung = anchor.RecipientUserId,
+                TieuDe = $"Có {ordered.Count} khách mua khớp tin #{listing.MaTin}",
+                NoiDung = $"Tin \"{listing.TieuDe}\" vừa có {ordered.Count} nhu cầu tìm mua phù hợp (cao nhất {anchor.SimilarityScore:0.#}%).",
+                LoaiThongBao = "NHU_CAU",
+                DaDoc = false,
+                NgayTao = DateTime.Now
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        catch { }
+
+        if (!listing.ReceiveDemandNotifications) return false;
         var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == anchor.RecipientUserId, ct);
         if (!user.EmailNotificationsEnabled || string.IsNullOrWhiteSpace(user.Email))
         {
@@ -605,6 +661,26 @@ public sealed class MatchingNotificationService(NhaTotDbContext db, CrawlSuggest
         {
             return false;
         }
+
+        try
+        {
+            bool isBuyer = string.Equals(match.RecipientType, "BUYER", StringComparison.OrdinalIgnoreCase);
+            db.ThongBaos.Add(new ThongBao
+            {
+                MaNguoiDung = match.RecipientUserId,
+                TieuDe = isBuyer
+                    ? "Bẫy Giá phát hiện tin BĐS phù hợp mới"
+                    : $"Có khách cần mua khớp tin #{match.ListingId}",
+                NoiDung = isBuyer
+                    ? $"Mục tiêu #{match.TargetId}: {title} (tương đồng {match.SimilarityScore:0.#}%)."
+                    : $"Tin #{match.ListingId}: {title} (độ phù hợp {match.SimilarityScore:0.#}%).",
+                LoaiThongBao = isBuyer ? "BAY_GIA" : "NHU_CAU",
+                DaDoc = false,
+                NgayTao = DateTime.Now
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        catch { }
 
         var user = await db.NguoiDungs.AsNoTracking().SingleAsync(x => x.MaNguoiDung == match.RecipientUserId, ct);
         if (!optedIn || !user.EmailNotificationsEnabled || string.IsNullOrWhiteSpace(user.Email))

@@ -2,6 +2,7 @@
 @{
     Layout = "_Layout";
     ViewData["Title"] = "Tìm kiếm Bất động sản Thông minh";
+    var savedTinIds = ViewBag.SavedTinIds as HashSet<long> ?? new HashSet<long>();
 }
 
 @section Styles {
@@ -481,8 +482,15 @@
                                 <span class="position-absolute top-0 start-0 m-3 badge rounded-pill px-2 py-1 @(item.LoaiGiaoDich == "BAN" ? "bg-danger" : "bg-success") shadow-sm">
                                     @(item.LoaiGiaoDich == "BAN" ? "BÁN" : "CHO THUÊ")
                                 </span>
-                                <button type="button" class="btn-fav-glass position-absolute top-0 end-0 m-3" onclick="toggleFavorite(@item.MaTin)" title="Lưu tin">
-                                    <i class="bi bi-heart text-danger"></i>
+                                @{
+                                    bool isSavedCard = savedTinIds.Contains(item.MaTin);
+                                }
+                                <button type="button"
+                                        class="btn-fav-glass position-absolute top-0 end-0 m-3"
+                                        data-fav-ma-tin="@item.MaTin"
+                                        onclick="toggleFavorite(@item.MaTin, this)"
+                                        title="@(isSavedCard ? "Bỏ lưu tin" : "Lưu tin")">
+                                    <i class="bi @(isSavedCard ? "bi-heart-fill" : "bi-heart") text-danger"></i>
                                 </button>
                                 <div class="bds-card-overlay-bottom">
                                     <span class="badge bg-white text-dark fw-semibold rounded-pill px-2 py-1 shadow-sm">@item.TenLoaiBds</span>
@@ -918,14 +926,29 @@
         });
         map.on('moveend', scheduleFetchMapMarkers);
 
-        async function toggleFavorite(maTin) {
-            const res = await fetch('/Home/ToggleYeuThich', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `maTin=${maTin}`
-            });
-            const data = await res.json();
-            alert(data.message);
+        async function toggleFavorite(maTin, btnEl) {
+            try {
+                const res = await fetch('/Home/ToggleYeuThich', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: `maTin=${maTin}`
+                });
+                const data = await res.json();
+                if (!data || !data.success) {
+                    alert((data && data.message) || 'Vui lòng đăng nhập để lưu tin yêu thích!');
+                    return;
+                }
+                document.querySelectorAll(`[data-fav-ma-tin="${maTin}"]`).forEach(function (el) {
+                    const icon = el.querySelector('i');
+                    if (icon) {
+                        icon.classList.toggle('bi-heart-fill', !!data.isSaved);
+                        icon.classList.toggle('bi-heart', !data.isSaved);
+                    }
+                    el.setAttribute('title', data.isSaved ? 'Bỏ lưu tin' : 'Lưu tin');
+                });
+            } catch (e) {
+                console.error(e);
+            }
         }
     </script>
 }

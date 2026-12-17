@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
+using NhaTot.Web.Services.Crawler;
 
 namespace NhaTot.Web.Services;
 
@@ -31,7 +32,10 @@ public sealed record TikTokVideoItem(
     string Address,
     string? Province,
     string Phone,
-    string? CoverUrl = null);
+    string? CoverUrl = null,
+    string ContentLabel = "OFFER",
+    bool IsNoise = false,
+    string? NoiseReason = null);
 
 public sealed class TikTokCrawlRunState
 {
@@ -41,9 +45,11 @@ public sealed class TikTokCrawlRunState
     public required string RawIntentKeyword { get; init; }
     public required string TargetRegion { get; init; }
     public bool RequirePrice { get; init; }
+    public int RequestedLimit { get; init; }
     public volatile string Status = "RUNNING"; // RUNNING | SUCCEEDED | ABORTED | FAILED
     public volatile string Message = "Đang khởi tạo trình duyệt chạy ngầm...";
     public ConcurrentDictionary<string, TikTokVideoItem> Videos { get; } = new(StringComparer.Ordinal);
+    public ConcurrentDictionary<string, TikTokVideoItem> NoiseVideos { get; } = new(StringComparer.Ordinal);
     internal ConcurrentDictionary<string, TikTokRawVideoCandidate> Candidates { get; } = new(StringComparer.Ordinal);
     public CancellationTokenSource Cts { get; } = new();
     public DateTime CreatedUtc { get; } = DateTime.UtcNow;
@@ -106,7 +112,8 @@ public sealed class TikTokPlaywrightService : IDisposable
             Keyword = keyword,
             RawIntentKeyword = string.IsNullOrWhiteSpace(rawIntentKeyword) ? keyword : rawIntentKeyword.Trim(),
             TargetRegion = targetRegion == "Hà Tĩnh" ? "Hà Tĩnh" : "Nghệ An",
-            RequirePrice = requirePrice
+            RequirePrice = requirePrice,
+            RequestedLimit = limit
         };
 
         _runs[runId] = state;
@@ -398,8 +405,28 @@ public sealed class TikTokPlaywrightService : IDisposable
         }
     }
 
+    public static DateTime? ResolveVideoPostedUtc(TikTokVideoItem item) =>
+        FacebookCommentScannerService.ParseSocialTimestampUtc(item.PostedAt)
+        ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(item.PostUrl)
+        ?? FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(item.Id);
+
     private static bool PassesStrictVideoFilter(TikTokVideoItem item, TikTokCrawlRunState state)
+        => EvaluateVideoFilter(item, state, out _, out _);
+
+    private static bool EvaluateVideoFilter(
+        TikTokVideoItem item,
+        TikTokCrawlRunState state,
+        out string? noiseLabel,
+        out string? noiseReason)
     {
+        noiseLabel = null;
+        noiseReason = null;
+
+        // 0. Loại bỏ cứng video cũ quá 180 ngày (từ 2024/2025) để luồng Mới nhất chỉ giữ video mới
+        var postedUtc = ResolveVideoPostedUtc(item);
+        if (postedUtc.HasValue && postedUtc.Value < DateTime.UtcNow.AddDays(-180))
+            return false;
+
         // 1. Bắt buộc đúng Tỉnh đang chọn (Nghệ An không lẫn sang Hà Tĩnh và ngược lại)
         if (string.IsNullOrWhiteSpace(item.Province) || !string.Equals(item.Province, state.TargetRegion, StringComparison.OrdinalIgnoreCase))
             return false;
@@ -408,6 +435,7 @@ public sealed class TikTokPlaywrightService : IDisposable
         var normProse = Regex.Replace(normAll, @"#\S+", " ");
         var intentNorm = RealEstateTextExtractor.Normalize(state.RawIntentKeyword);
         var isRentIntent = Regex.IsMatch(intentNorm, @"\bthue\b");
+        var isDemandPost = SalerDealMatcher.IsGenuineBuyerDemand(item.Caption, item.Text);
 
         // Loại bỏ tin tức hình sự / dịch vụ không phải BĐS
         if (Regex.IsMatch(normProse, @"\b(khoi to|lua dao|bat giu|tam giam|cong an|toa an|xet xu|cho thue xe|vay cuoi|ao cuoi|rap cuoi|chuyen nha|boc vac)\b"))
@@ -415,52 +443,89 @@ public sealed class TikTokPlaywrightService : IDisposable
 
         if (isRentIntent)
         {
-            // Đang tìm THUÊ: loại bỏ hoàn toàn các bài rao BÁN nhà/đất
             if (Regex.IsMatch(normProse, @"\b(can ban|ban gap|ban nha|ban dat|gia ban|so do chinh chu|so hong rieng|bia hong chinh chu|phan lo|cat lo)\b"))
+            {
+                noiseLabel = isDemandPost ? "DEMAND" : "OFFER";
+                noiseReason = "Khác chiều giao dịch (tin Mua bán trong chế độ Thuê)";
                 return false;
+            }
             if (!Regex.IsMatch(normAll, @"\b(cho thue|can thue|tim thue|thue nha|thue dat|thue mat bang|thue can ho|thue phong|phong tro|nha tro|o ghep|chung cu mini)\b"))
+            {
+                noiseLabel = isDemandPost ? "DEMAND" : "NOISE";
+                noiseReason = "Chưa rõ tín hiệu cho thuê BĐS";
                 return false;
+            }
 
             if (intentNorm.Contains("thue nha", StringComparison.Ordinal))
             {
-                if (item.LoaiBds == "Đất nền") return false;
-                if (!Regex.IsMatch(normProse, @"\b(nha|phong tro|nha tro|can ho|chung cu|biet thu|ki ot|kiot)\b")) return false;
+                if (item.LoaiBds == "Đất nền" || !Regex.IsMatch(normProse, @"\b(nha|phong tro|nha tro|can ho|chung cu|biet thu|ki ot|kiot)\b"))
+                {
+                    noiseLabel = isDemandPost ? "DEMAND" : "OFFER";
+                    noiseReason = "Khác phân khúc BĐS đang lọc";
+                    return false;
+                }
             }
             else if (intentNorm.Contains("thue dat", StringComparison.Ordinal))
             {
-                if (Regex.IsMatch(normProse, @"\b(phong tro|nha tro|can ho|chung cu)\b")) return false;
-                if (!Regex.IsMatch(normProse, @"\b(dat|mat bang|kho|xuong|bai)\b")) return false;
+                if (Regex.IsMatch(normProse, @"\b(phong tro|nha tro|can ho|chung cu)\b") || !Regex.IsMatch(normProse, @"\b(dat|mat bang|kho|xuong|bai)\b"))
+                {
+                    noiseLabel = isDemandPost ? "DEMAND" : "OFFER";
+                    noiseReason = "Khác phân khúc BĐS đang lọc";
+                    return false;
+                }
             }
         }
         else
         {
-            // Đang tìm MUA BÁN: loại bỏ hoàn toàn các kênh/video Phòng trọ, Nhà trọ, Ký túc xá, Cho thuê
             var hasExplicitSale = Regex.IsMatch(normProse, @"\b(ban nha|ban dat|can ban|chao ban|gia ban|mua ban|ban lo|ban can|ra bia|sang ten)\b");
-            if (Regex.IsMatch(normAll, @"\b(phong tro|nha tro|ky tuc xa|sleepbox|o ghep|tim phong|cho thue phong|thue tro)\b") && !Regex.IsMatch(normProse, @"\b(ban day tro|ban nha tro)\b"))
-                return false;
-            if (Regex.IsMatch(normProse, @"\b(cho thue|can thue|tim thue)\b") && !hasExplicitSale)
-                return false;
-
-            // Bắt buộc xác định được Loại BĐS chuẩn
-            if (string.IsNullOrWhiteSpace(item.LoaiBds))
-                return false;
-
-            if (intentNorm.Contains("mua ban nha", StringComparison.Ordinal))
+            if (isDemandPost && !hasExplicitSale)
             {
-                if (item.LoaiBds == "Đất nền") return false;
+                noiseLabel = "DEMAND";
+                noiseReason = "Tin Cần mua (khác chiều Bán — bật Hiện nhiễu để xem)";
+                return false;
             }
-            else if (intentNorm.Contains("mua ban dat", StringComparison.Ordinal))
+            if (Regex.IsMatch(normAll, @"\b(phong tro|nha tro|ky tuc xa|sleepbox|o ghep|tim phong|cho thue phong|thue tro)\b") && !Regex.IsMatch(normProse, @"\b(ban day tro|ban nha tro)\b"))
             {
-                if (item.LoaiBds != "Đất nền") return false;
+                noiseLabel = "NOISE";
+                noiseReason = "Tin cho thuê / phòng trọ";
+                return false;
+            }
+            if (Regex.IsMatch(normProse, @"\b(cho thue|can thue|tim thue)\b") && !hasExplicitSale)
+            {
+                noiseLabel = isDemandPost ? "DEMAND" : "NOISE";
+                noiseReason = "Tin cho thuê / cần thuê";
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(item.LoaiBds))
+            {
+                noiseLabel = isDemandPost ? "DEMAND" : "NOISE";
+                noiseReason = "Chưa xác định rõ loại hình BĐS";
+                return false;
+            }
+
+            if (intentNorm.Contains("mua ban nha", StringComparison.Ordinal) && item.LoaiBds == "Đất nền")
+            {
+                noiseLabel = "OFFER";
+                noiseReason = "Tin Đất nền (đang lọc Mua bán nhà)";
+                return false;
+            }
+            if (intentNorm.Contains("mua ban dat", StringComparison.Ordinal) && item.LoaiBds != "Đất nền")
+            {
+                noiseLabel = "OFFER";
+                noiseReason = $"Tin {item.LoaiBds} (đang lọc Mua bán đất)";
+                return false;
             }
         }
 
-        // 3. Nếu bật chế độ "Chỉ giữ video bóc tách được Giá", loại bỏ hoàn toàn mọi video không có Giá
         var hasPrice = item.PriceDisplay != "—" && (item.ExactPrice > 0 || (item.PriceMin > 0 && item.PriceMax > 0));
         if (state.RequirePrice && !hasPrice)
+        {
+            noiseLabel = isDemandPost ? "DEMAND" : "NOISE";
+            noiseReason = "Chưa bóc tách được mức giá cụ thể";
             return false;
+        }
 
-        // 4. Loại bỏ video quảng cáo rỗng không có thông tin BĐS cụ thể:
         var hasArea = item.Area.HasValue;
         var hasSpecificAddress = item.Address != "—"
             && !string.Equals(item.Address, "TP Vinh", StringComparison.OrdinalIgnoreCase)
@@ -469,7 +534,11 @@ public sealed class TikTokPlaywrightService : IDisposable
             && !string.Equals(item.Address, "Hà Tĩnh", StringComparison.OrdinalIgnoreCase);
 
         if (!hasPrice && !hasArea && !hasSpecificAddress)
+        {
+            noiseLabel = isDemandPost ? "DEMAND" : "NOISE";
+            noiseReason = "Thiếu giá, diện tích và vị trí chi tiết";
             return false;
+        }
 
         return true;
     }
@@ -495,9 +564,22 @@ public sealed class TikTokPlaywrightService : IDisposable
                     candidate.CachedTranscript = transcript;
                     var built = BuildVideoItem(candidate, transcript, visualOcrText: "");
                     candidate.LastBuiltItem = built;
-                    if (state.Videos.Count < limit && PassesStrictVideoFilter(built, state))
+                    if (EvaluateVideoFilter(built, state, out var noiseLabel, out var noiseReason))
                     {
-                        state.Videos[candidate.Id] = built;
+                        if (state.Videos.Count < limit)
+                        {
+                            state.Videos[candidate.Id] = built;
+                            state.NoiseVideos.TryRemove(candidate.Id, out _);
+                        }
+                    }
+                    else if (noiseReason != null && state.NoiseVideos.Count < Math.Min(Math.Max(limit, 20), 60))
+                    {
+                        state.NoiseVideos[candidate.Id] = built with
+                        {
+                            ContentLabel = noiseLabel ?? "NOISE",
+                            IsNoise = true,
+                            NoiseReason = noiseReason
+                        };
                     }
                 }
                 finally
@@ -529,14 +611,26 @@ public sealed class TikTokPlaywrightService : IDisposable
             if (visualTexts.TryGetValue(candidate.Id, out var ocrText) && !string.IsNullOrWhiteSpace(ocrText))
             {
                 var rebuilt = BuildVideoItem(candidate, candidate.CachedTranscript, ocrText);
-                if (PassesStrictVideoFilter(rebuilt, state))
+                if (EvaluateVideoFilter(rebuilt, state, out var rebuiltNoiseLabel, out var rebuiltNoiseReason))
                 {
                     if (state.Videos.ContainsKey(candidate.Id) || state.Videos.Count < limit)
+                    {
                         state.Videos[candidate.Id] = rebuilt;
+                        state.NoiseVideos.TryRemove(candidate.Id, out _);
+                    }
                 }
                 else
                 {
                     state.Videos.TryRemove(candidate.Id, out _);
+                    if (rebuiltNoiseReason != null && (state.NoiseVideos.ContainsKey(candidate.Id) || state.NoiseVideos.Count < Math.Min(Math.Max(limit, 20), 60)))
+                    {
+                        state.NoiseVideos[candidate.Id] = rebuilt with
+                        {
+                            ContentLabel = rebuiltNoiseLabel ?? "NOISE",
+                            IsNoise = true,
+                            NoiseReason = rebuiltNoiseReason
+                        };
+                    }
                 }
             }
         }
@@ -598,6 +692,11 @@ public sealed class TikTokPlaywrightService : IDisposable
         var address = RealEstateTextExtractor.ExtractAddress(fullText);
         var combinedVideoRead = string.Join(" | ", new[] { transcript, visualOcrText }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
+        var resolvedPostedAt = !string.IsNullOrWhiteSpace(c.PostedAt)
+            ? c.PostedAt
+            : FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(c.Id)?.ToString("O");
+        var detectedLabel = SalerDealMatcher.IsGenuineBuyerDemand(c.Caption, fullText) ? "DEMAND" : "OFFER";
+
         return new TikTokVideoItem(
             Id: c.Id,
             PostUrl: c.PostUrl,
@@ -606,7 +705,7 @@ public sealed class TikTokPlaywrightService : IDisposable
             Transcript: combinedVideoRead,
             AuthorName: c.AuthorName,
             AuthorId: c.AuthorId,
-            PostedAt: c.PostedAt,
+            PostedAt: resolvedPostedAt,
             PlayCount: c.PlayCount,
             Likes: c.Likes,
             CommentCount: c.CommentCount,
@@ -621,7 +720,8 @@ public sealed class TikTokPlaywrightService : IDisposable
             Address: address,
             Province: province,
             Phone: phoneStr,
-            CoverUrl: c.CoverUrl);
+            CoverUrl: c.CoverUrl,
+            ContentLabel: detectedLabel);
     }
 
     private static async Task<string> DownloadWebVttTranscriptAsync(string? subtitleUrl, CancellationToken ct)
@@ -946,7 +1046,7 @@ Get-ChildItem -LiteralPath $args[0] -Filter '*.jpg' | ForEach-Object {
                     SubtitleUrl: null,
                     PlayUrl: null,
                     CoverUrl: null,
-                    PostedAt: null,
+                    PostedAt: FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(idPart)?.ToString("O"),
                     PlayCount: 0,
                     Likes: 0,
                     CommentCount: 0,
@@ -1069,6 +1169,7 @@ Get-ChildItem -LiteralPath $args[0] -Filter '*.jpg' | ForEach-Object {
             if (unix > 0)
                 postedIso = DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime.ToString("O");
         }
+        postedIso ??= FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(id)?.ToString("O");
 
         long playCount = 0, likes = 0, comments = 0, shares = 0;
         if (node.TryGetProperty("stats", out var stats) && stats.ValueKind == JsonValueKind.Object)

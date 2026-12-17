@@ -134,8 +134,10 @@ public partial class SocialBotController
         var item = await _context.DuLieuThuThaps.FindAsync([model.Id], ct);
         if (item == null) return NotFound();
         if (operation is not ("APPROVED" or "REJECTED" or "NEEDS_REVIEW")) return BadRequest();
-        if (model.TransactionType is not ("BAN" or "CHO_THUE") || model.ContentType is not ("OFFER" or "DEMAND"))
+        if (model.TransactionType is not ("BAN" or "CHO_THUE") || model.ContentType is not ("OFFER" or "DEMAND" or "NOISE"))
             ModelState.AddModelError("", "Loại giao dịch hoặc nội dung không hợp lệ.");
+        if (operation == "APPROVED" && model.ContentType == "NOISE")
+            ModelState.AddModelError(nameof(model.ContentType), "Bài đang gán nhãn Nhiễu (NOISE) không thể duyệt đăng lên Trang chủ. Hãy đổi nhãn sang Chào bán / Cần mua hoặc bấm Lưu nháp / Từ chối.");
 
         var type = await _context.LoaiBds.FirstOrDefaultAsync(x => x.MaLoaiBds == model.PropertyTypeId && x.TrangThai == true, ct);
         var normalizedProvince = NormalizeProvinceChoice(model.Province);

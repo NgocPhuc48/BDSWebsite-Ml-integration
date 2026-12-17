@@ -85,11 +85,22 @@ public partial class SocialBotController
         var state = facebook.GetRun(runId, CrawlOwner);
         if (state == null) return NotFound(new { message = "Không tìm thấy phiên cào Facebook." });
 
+        var sortedClean = state.Posts.Values
+            .OrderByDescending(p => Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc(p.PostedAt) ?? DateTime.MinValue)
+            .ToList();
+        if (state.RequestedLimit > 0 && sortedClean.Count > state.RequestedLimit)
+            sortedClean = sortedClean.Take(state.RequestedLimit).ToList();
+
+        var sortedNoise = state.NoisePosts.Values
+            .OrderByDescending(p => Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc(p.PostedAt) ?? DateTime.MinValue)
+            .ToList();
+
         return Json(new
         {
             status = state.Status,
             message = state.Message,
-            items = state.Posts.Values.ToList()
+            items = sortedClean,
+            noiseItems = sortedNoise
         });
     }
 

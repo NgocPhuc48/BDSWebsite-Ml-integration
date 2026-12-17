@@ -2,80 +2,247 @@
 @using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Tin đã lưu";
-    var defaultHouseImg = "https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=700&q=80";
-    var defaultLandImg = "https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=700&q=80";
-    var defaultAptImg = "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=700&q=80";
+    int totalSaved = ViewBag.TotalSaved ?? Model.Count();
 }
 
+<style>
+    .saved-card-fav-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(226, 232, 240, 0.9);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 4px 10px rgba(15, 23, 42, 0.14);
+        transition: transform 0.18s ease, background-color 0.18s ease;
+    }
+    .saved-card-fav-btn:hover {
+        transform: scale(1.08);
+        background: #fff1f2;
+    }
+</style>
+
 <div class="container py-4">
-    <div class="mb-4">
-        <h3 class="fw-bold mb-1">Tin bất động sản đã lưu</h3>
-        <p class="text-muted small mb-0">Danh sách các bất động sản bạn quan tâm và lưu lại để theo dõi</p>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <h3 class="fw-bold mb-1 text-dark">
+                <i class="bi bi-heart-fill text-danger me-2"></i>Tin bất động sản đã lưu
+                <span class="badge rounded-pill bg-light text-dark border fs-6 ms-1" id="savedCountBadge">@totalSaved</span>
+            </h3>
+            <p class="text-muted small mb-0">Danh sách các bất động sản bạn quan tâm để theo dõi giá và đặt lịch xem nhà.</p>
+        </div>
+        <a href="/" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold">
+            <i class="bi bi-search me-1"></i>Khám phá thêm BĐS
+        </a>
     </div>
 
-    @if (!Model.Any())
+    @if (TempData["SuccessMessage"] != null)
     {
-        <div class="card border-0 shadow-sm rounded-4 p-5 text-center">
-            <i class="bi bi-heart fs-1 text-muted mb-3"></i>
-            <h5>Chưa có tin nào được lưu</h5>
-            <p class="text-muted">Khi bạn tìm thấy bất động sản ưng ý, hãy nhấn vào biểu tượng trái tim để lưu lại tại đây.</p>
-            <div>
-                <a href="/" class="btn btn-outline-primary rounded-pill px-4">Khám phá bất động sản</a>
-            </div>
+        <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-3 mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     }
-    else
+
+    <form id="savedAntiForgeryForm" class="d-none">
+        @Html.AntiForgeryToken()
+    </form>
+
+    <div id="savedEmptyState" class="card border-0 shadow-sm rounded-4 p-5 text-center bg-white @(Model.Any() ? "d-none" : "")">
+        <i class="bi bi-heart fs-1 text-muted mb-3"></i>
+        <h5 class="fw-bold text-dark">Chưa có tin nào được lưu</h5>
+        <p class="text-muted small">Khi bạn tìm thấy bất động sản ưng ý trên Trang chủ hoặc trang Chi tiết, hãy nhấn biểu tượng trái tim để lưu lại tại đây.</p>
+        <div>
+            <a href="/" class="btn btn-primary btn-sm rounded-pill px-4">Khám phá bất động sản</a>
+        </div>
+    </div>
+
+    @if (Model.Any())
     {
-        <div class="row g-4">
+        <div class="row g-4" id="savedCardsGrid">
             @foreach (var item in Model)
             {
                 var tin = item.MaTinNavigation;
-                var loaiName = (tin?.MaBdsNavigation?.MaLoaiBdsNavigation?.TenLoaiBds ?? "").ToLowerInvariant();
-                var fallbackImg = loaiName.Contains("đất") ? defaultLandImg
-                    : (loaiName.Contains("căn hộ") || loaiName.Contains("chung cư")) ? defaultAptImg
-                    : defaultHouseImg;
+                var bds = tin?.MaBdsNavigation;
+                string? thumbUrl = null;
                 var rawAnh = (tin?.DanhSachAnhDatDai ?? "").Trim();
-                var thumbUrl = fallbackImg;
                 if (!string.IsNullOrWhiteSpace(rawAnh))
                 {
-                    var firstImg = rawAnh.Trim('[', ']', '"', '\'').Split(new[] { "\",\"", "','", ",", ";", "|", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                    var firstImg = rawAnh
+                        .Trim('[', ']', '"', '\'')
+                        .Split(new[] { "\",\"", "','", ",", ";", "|", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .FirstOrDefault();
                     if (!string.IsNullOrWhiteSpace(firstImg))
                     {
-                        thumbUrl = firstImg.Trim('"', '\'', ' ');
+                        var candidate = firstImg.Trim('"', '\'', ' ');
+                        if (candidate.StartsWith("/") || candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            thumbUrl = candidate;
+                        }
                     }
                 }
-                var areaVal = tin?.MaBdsNavigation?.DienTichDat ?? tin?.MaBdsNavigation?.DienTichSuDung;
-                <div class="col-md-6 col-lg-4">
-                    <div class="card h-100 border-0 shadow-sm rounded-4 overflow-hidden">
-                        <a href="/TinDang/ChiTiet/@item.MaTin" class="d-block bg-light" style="aspect-ratio: 16 / 10; overflow: hidden;">
-                            <img src="@thumbUrl" alt="@(tin?.TieuDe ?? "Bất động sản")" class="w-100 h-100" style="object-fit: cover;" onerror="this.onerror=null; this.src='@fallbackImg';" />
-                        </a>
-                        <div class="card-body d-flex flex-column">
-                            <h6 class="card-title fw-bold mb-2">
+
+                var areaVal = bds?.DienTichDat ?? bds?.DienTichSuDung;
+                string? unitPrice = null;
+                if (tin?.GiaRaoVnd is > 0 && areaVal is > 0)
+                {
+                    unitPrice = $"~{RealEstateTextExtractor.FormatVndReadable(Math.Round(tin.GiaRaoVnd.Value / areaVal.Value, 0))}/m²";
+                }
+                bool isClosed = tin?.ClosedAtUtc != null;
+                bool isNotApproved = tin != null && !string.Equals(tin.TrangThai, "APPROVED", StringComparison.OrdinalIgnoreCase);
+                string loaiGiaoDich = tin?.LoaiGiaoDich ?? "BAN";
+                string locationText = bds?.MaPhuongXaNavigation != null
+                    ? string.Join(", ", new[] { bds.MaPhuongXaNavigation.TenPhuongXa, bds.MaPhuongXaNavigation.MaQuanHuyenNavigation?.TenQuanHuyen }.Where(s => !string.IsNullOrWhiteSpace(s)))
+                    : (bds?.DiaChiMoTa ?? "Nghệ An");
+
+                <div class="col-md-6 col-lg-4 saved-card-col" data-ma-tin="@item.MaTin">
+                    <div class="card h-100 border-0 shadow-sm rounded-4 overflow-hidden bg-white">
+                        <div class="position-relative bg-light" style="aspect-ratio: 16 / 10; overflow: hidden;">
+                            <a href="/TinDang/ChiTiet/@item.MaTin" class="d-block w-100 h-100 text-decoration-none">
+                                @if (!string.IsNullOrWhiteSpace(thumbUrl))
+                                {
+                                    <img src="@thumbUrl"
+                                         alt="@(tin?.TieuDe ?? "Bất động sản")"
+                                         class="w-100 h-100"
+                                         style="object-fit: cover;"
+                                         onerror="this.classList.add('d-none'); this.nextElementSibling.classList.remove('d-none'); this.nextElementSibling.classList.add('d-flex');" />
+                                    <div class="w-100 h-100 bg-light d-none flex-column align-items-center justify-content-center text-muted">
+                                        <i class="bi bi-images fs-2 mb-1 text-secondary"></i>
+                                        <span class="small">Chưa có ảnh thực tế</span>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <div class="w-100 h-100 bg-light d-flex flex-column align-items-center justify-content-center text-muted">
+                                        <i class="bi bi-images fs-2 mb-1 text-secondary"></i>
+                                        <span class="small">Chưa có ảnh thực tế</span>
+                                    </div>
+                                }
+                            </a>
+
+                            <span class="position-absolute top-0 start-0 m-3 badge rounded-pill px-2 py-1 @(loaiGiaoDich == "CHO_THUE" ? "bg-success" : "bg-danger") shadow-sm">
+                                @(loaiGiaoDich == "CHO_THUE" ? "CHO THUÊ" : "BÁN")
+                            </span>
+
+                            @if (isClosed)
+                            {
+                                <span class="position-absolute bottom-0 start-0 m-2 badge bg-dark bg-opacity-75 text-white">Tin đã đóng</span>
+                            }
+                            else if (isNotApproved)
+                            {
+                                <span class="position-absolute bottom-0 start-0 m-2 badge bg-warning text-dark">Tạm ẩn / Chờ duyệt</span>
+                            }
+
+                            @if (item.MaTin.HasValue)
+                            {
+                                <button type="button"
+                                        class="saved-card-fav-btn position-absolute top-0 end-0 m-3 btn-unsave-card"
+                                        data-ma-tin="@item.MaTin"
+                                        title="Bỏ lưu tin này">
+                                    <i class="bi bi-heart-fill text-danger"></i>
+                                </button>
+                            }
+                        </div>
+
+                        <div class="card-body d-flex flex-column p-3">
+                            <h6 class="card-title fw-bold mb-2 text-truncate" title="@tin?.TieuDe">
                                 <a href="/TinDang/ChiTiet/@item.MaTin" class="text-decoration-none text-dark">
-                                    @(tin?.TieuDe ?? "Bất động sản")
+                                    @(tin?.TieuDe ?? "Bất động sản #" + item.MaTin)
                                 </a>
                             </h6>
-                            <div class="d-flex justify-content-between align-items-baseline mb-2">
-                                <div class="text-danger fw-bold fs-5">
-                                    @(tin?.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(tin.GiaRaoVnd.Value) : "Thỏa thuận")
+
+                            <div class="d-flex justify-content-between align-items-baseline mb-2 p-2 rounded-3 bg-light border">
+                                <div>
+                                    <div class="text-danger fw-bold fs-5 lh-1">
+                                        @(tin?.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(tin.GiaRaoVnd.Value) : "Thỏa thuận")
+                                    </div>
+                                    @if (!string.IsNullOrEmpty(unitPrice))
+                                    {
+                                        <div class="text-muted mt-1" style="font-size: 0.72rem;">@unitPrice</div>
+                                    }
                                 </div>
                                 @if (areaVal is > 0)
                                 {
-                                    <span class="badge bg-light text-dark border">@areaVal.Value.ToString("0.##") m²</span>
+                                    <span class="badge bg-white text-dark border fw-semibold">@areaVal.Value.ToString("0.##") m²</span>
                                 }
                             </div>
-                            <div class="text-muted small mb-3 text-truncate">
-                                <i class="bi bi-geo-alt me-1 text-primary"></i>@(tin?.MaBdsNavigation?.MaPhuongXaNavigation?.TenPhuongXa ?? tin?.MaBdsNavigation?.DiaChiMoTa ?? "Nghệ An")
+
+                            <div class="text-muted small mb-3 text-truncate" title="@locationText">
+                                <i class="bi bi-geo-alt-fill me-1 text-primary"></i>@locationText
                             </div>
+
                             <div class="mt-auto pt-2 border-top d-flex justify-content-between align-items-center">
                                 <span class="text-muted small">Đã lưu: @(item.NgayLuu?.ToString("dd/MM/yyyy") ?? "--")</span>
-                                <a href="/TinDang/ChiTiet/@item.MaTin" class="btn btn-sm btn-primary rounded-pill px-3">Xem ngay</a>
+                                <div class="d-flex align-items-center gap-1">
+                                    @if (item.MaTin.HasValue)
+                                    {
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-danger rounded-pill px-2 btn-unsave-card"
+                                                data-ma-tin="@item.MaTin">
+                                            Bỏ lưu
+                                        </button>
+                                    }
+                                    <a href="/TinDang/ChiTiet/@item.MaTin" class="btn btn-sm btn-primary rounded-pill px-3 fw-semibold">Xem tin</a>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
             }
         </div>
+
+        <div id="savedPaginationWrap">
+            @await Html.PartialAsync("_Pagination", ViewBag.Pagination as NhaTot.Web.Models.PaginationViewModel)
+        </div>
     }
 </div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const tokenEl = document.querySelector('#savedAntiForgeryForm input[name="__RequestVerificationToken"]');
+            const token = tokenEl ? tokenEl.value : '';
+            const countBadge = document.getElementById('savedCountBadge');
+            const emptyState = document.getElementById('savedEmptyState');
+            const grid = document.getElementById('savedCardsGrid');
+
+            document.querySelectorAll('.btn-unsave-card').forEach(function (btn) {
+                btn.addEventListener('click', async function () {
+                    const maTin = btn.getAttribute('data-ma-tin');
+                    if (!maTin) return;
+                    btn.disabled = true;
+                    try {
+                        const fd = new FormData();
+                        fd.append('maTin', maTin);
+                        if (token) fd.append('__RequestVerificationToken', token);
+
+                        const res = await fetch('/NguoiDung/BoLuuTin', {
+                            method: 'POST',
+                            headers: { 'Accept': 'application/json' },
+                            body: fd
+                        });
+                        const data = await res.json();
+                        if (data && data.success) {
+                            const col = document.querySelector('.saved-card-col[data-ma-tin="' + maTin + '"]');
+                            if (col) col.remove();
+                            if (countBadge && typeof data.remainingCount === 'number') {
+                                countBadge.textContent = String(data.remainingCount);
+                            }
+                            if (grid && grid.querySelectorAll('.saved-card-col').length === 0) {
+                                grid.remove();
+                                document.getElementById('savedPaginationWrap')?.remove();
+                                emptyState?.classList.remove('d-none');
+                            }
+                        } else {
+                            btn.disabled = false;
+                        }
+                    } catch {
+                        btn.disabled = false;
+                    }
+                });
+            });
+        })();
+    </script>
+}

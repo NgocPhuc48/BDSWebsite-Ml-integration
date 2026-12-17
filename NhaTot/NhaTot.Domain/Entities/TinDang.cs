@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace NhaTot.Domain.Entities;
@@ -44,6 +44,12 @@ public partial class TinDang
     public bool ReceiveDemandNotifications { get; set; } = false;
 
     public DateTime? ClosedAtUtc { get; set; }
+
+    public DateTime? BuyerSearchUnlockedAtUtc { get; set; }
+
+    public DateTime? BuyerSearchLastScannedAtUtc { get; set; }
+
+    public int BuyerSearchScansToday { get; set; } = 0;
 
     public virtual ICollection<BaoCaoTinDang> BaoCaoTinDangs { get; set; } = new List<BaoCaoTinDang>();
 

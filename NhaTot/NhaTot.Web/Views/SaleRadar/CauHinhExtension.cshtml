@@ -1,0 +1,91 @@
+@model NhaTot.Web.Models.SaleRadarIndexViewModel
+@{
+    ViewData["Title"] = "Cấu Hình Chrome Extension (Nội Bộ Admin)";
+}
+
+<div class="container py-4" style="max-width: 880px;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill px-3 py-1 mb-1">
+                <i class="bi bi-shield-lock-fill me-1"></i>Khu vực kỹ thuật — Chỉ Admin
+            </span>
+            <h4 class="fw-bold mb-0">Cấu Hình Tiện Ích Chrome Extension Thu Thập Dữ Liệu</h4>
+            <p class="text-muted small mb-0">Trang cấu hình kỹ thuật đã được tách riêng khỏi Bàn việc Saler hằng ngày để giữ giao diện làm việc tinh gọn.</p>
+        </div>
+        <a href="/SaleRadar?tab=channels" class="btn btn-sm btn-outline-dark rounded-pill px-3">
+            <i class="bi bi-arrow-left me-1"></i>Quay lại Bàn việc Saler
+        </a>
+    </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm py-2 mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close py-2" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-body p-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h5 class="fw-bold mb-0"><i class="bi bi-key-fill text-primary me-2"></i>API Key Kết Nối Chrome Extension</h5>
+                <span class="badge bg-light text-secondary border">Endpoint: <code>/api/saleradar/extension/push</code></span>
+            </div>
+            <p class="small text-muted mb-3">
+                Dùng khi Admin/Dev muốn quét bài viết &amp; bình luận trực tiếp trên phiên trình duyệt Chrome thật đã đăng nhập Facebook (giảm rủi ro checkpoint tài khoản).
+            </p>
+
+            @if (!string.IsNullOrEmpty(Model.ExtensionApiKey))
+            {
+                <div class="input-group mb-3">
+                    <span class="input-group-text bg-light"><i class="bi bi-shield-key text-primary"></i></span>
+                    <input id="extApiKeyBox" type="text" class="form-control font-monospace" value="@Model.ExtensionApiKey" readonly />
+                    <button type="button" id="btnCopyExtKey" class="btn btn-primary px-4 fw-semibold">
+                        <i class="bi bi-clipboard me-1"></i>Copy API Key
+                    </button>
+                </div>
+            }
+            else
+            {
+                <div class="alert alert-warning small py-2 mb-3">
+                    Chưa có API Key đang hiển thị. Hãy bấm nút <strong>Tạo API Key kết nối</strong> bên dưới để khởi tạo khóa mới.
+                </div>
+            }
+
+            <form action="/SaleRadar/RegenerateExtensionKey" method="post" class="d-inline">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnTo" value="extension" />
+                <button type="submit" class="btn btn-sm btn-outline-dark rounded-pill px-4 fw-semibold">
+                    <i class="bi bi-arrow-repeat me-1"></i>@(string.IsNullOrEmpty(Model.ExtensionApiKey) ? "Tạo API Key kết nối" : "Đổi API Key mới (Thu hồi khóa cũ)")
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-4">
+        <div class="card-body p-4">
+            <h6 class="fw-bold mb-3"><i class="bi bi-puzzle-fill text-success me-2"></i>Hướng dẫn cài đặt nhanh (3 bước)</h6>
+            <ol class="small text-dark mb-0 ps-3 d-flex flex-column gap-2">
+                <li>Mở trình duyệt Chrome / Brave, truy cập <code>chrome://extensions</code> và bật chế độ <strong>Developer mode</strong> ở góc phải trên cùng.</li>
+                <li>Bấm <strong>Load unpacked</strong> và trỏ vào thư mục <code>NhaTot/ChromeExtension</code> trong mã nguồn dự án.</li>
+                <li>Mở biểu tượng tiện ích trên thanh trình duyệt, dán <strong>API Key</strong> ở trên cùng địa chỉ máy chủ để đẩy bình luận khách mua thẳng về kho <strong>Khách Cần Mua</strong> của Bàn việc Saler.</li>
+            </ol>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const btn = document.getElementById('btnCopyExtKey');
+        const box = document.getElementById('extApiKeyBox');
+        if (btn && box) {
+            btn.addEventListener('click', function () {
+                navigator.clipboard.writeText(box.value || '').then(function () {
+                    const prev = btn.innerHTML;
+                    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>Đã sao chép!';
+                    setTimeout(function () { btn.innerHTML = prev; }, 1600);
+                });
+            });
+        }
+    })();
+</script>

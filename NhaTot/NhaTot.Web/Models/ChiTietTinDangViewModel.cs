@@ -19,6 +19,8 @@ namespace NhaTot.Web.Models
 
         public IEnumerable<TinDangItemDto> DanhSachBdsLienQuan { get; set; } = new List<TinDangItemDto>();
 
+        public List<LichSuGiaTin> LichSuGia { get; set; } = new();
+
         public bool IsCrawledListing { get; set; }
         public string? CrawledSellerName { get; set; }
         public string? CrawledSellerPhone { get; set; }

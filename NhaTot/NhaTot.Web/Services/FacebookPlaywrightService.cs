@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Playwright;
+using NhaTot.Web.Services.Crawler;
 
 namespace NhaTot.Web.Services;
 
@@ -29,7 +30,10 @@ public sealed record FacebookPostItem(
     string Address,
     string? Province,
     string Phone,
-    IReadOnlyList<string>? Images = null);
+    IReadOnlyList<string>? Images = null,
+    string ContentLabel = "OFFER",
+    bool IsNoise = false,
+    string? NoiseReason = null);
 
 public sealed class FacebookCrawlRunState
 {
@@ -39,10 +43,13 @@ public sealed class FacebookCrawlRunState
     public required string RawIntentKeyword { get; init; }
     public required string TargetRegion { get; init; }
     public bool RequirePrice { get; init; }
+    public bool DemandOnly { get; init; }
+    public int RequestedLimit { get; init; }
     public string[] ExtraGroupUrls { get; init; } = [];
     public volatile string Status = "RUNNING"; // RUNNING | SUCCEEDED | ABORTED | FAILED
     public volatile string Message = "Đang khởi tạo trình duyệt chạy ngầm...";
     public ConcurrentDictionary<string, FacebookPostItem> Posts { get; } = new(StringComparer.Ordinal);
+    public ConcurrentDictionary<string, FacebookPostItem> NoisePosts { get; } = new(StringComparer.Ordinal);
     internal ConcurrentDictionary<string, FacebookRawCandidate> Candidates { get; } = new(StringComparer.Ordinal);
     public CancellationTokenSource Cts { get; } = new();
     public DateTime CreatedUtc { get; } = DateTime.UtcNow;
@@ -177,7 +184,8 @@ public sealed class FacebookPlaywrightService : IDisposable
         string? rawIntentKeyword = null,
         bool requirePrice = true,
         string[]? extraGroupUrls = null,
-        int maxGroups = 10)
+        int maxGroups = 10,
+        bool demandOnly = false)
     {
         CleanupOldRuns();
 
@@ -190,6 +198,8 @@ public sealed class FacebookPlaywrightService : IDisposable
             RawIntentKeyword = string.IsNullOrWhiteSpace(rawIntentKeyword) ? keyword : rawIntentKeyword.Trim(),
             TargetRegion = targetRegion == "Hà Tĩnh" ? "Hà Tĩnh" : "Nghệ An",
             RequirePrice = requirePrice,
+            DemandOnly = demandOnly,
+            RequestedLimit = limit,
             ExtraGroupUrls = extraGroupUrls ?? []
         };
 
@@ -634,13 +644,19 @@ public sealed class FacebookPlaywrightService : IDisposable
                 cand,
                 (_, existing) => MergeCandidate(existing, cand));
 
-            var built = BuildValidatedPost(merged, state);
+            var (built, noiseBuilt) = BuildValidatedPost(merged, state);
             if (built != null)
             {
                 if (state.Posts.TryAdd(merged.Fingerprint, built))
                     addedPosts++;
                 else
                     state.Posts[merged.Fingerprint] = built;
+                state.NoisePosts.TryRemove(merged.Fingerprint, out _);
+            }
+            else if (noiseBuilt != null && !state.Posts.ContainsKey(merged.Fingerprint)
+                && (state.NoisePosts.ContainsKey(merged.Fingerprint) || state.NoisePosts.Count < Math.Min(Math.Max(effectiveLimit, 20), 60)))
+            {
+                state.NoisePosts[merged.Fingerprint] = noiseBuilt;
             }
         }
 
@@ -898,36 +914,39 @@ public sealed class FacebookPlaywrightService : IDisposable
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sample)))[..24];
     }
 
-    private static FacebookPostItem? BuildValidatedPost(FacebookRawCandidate c, FacebookCrawlRunState state)
+    private static (FacebookPostItem? Clean, FacebookPostItem? Noise) BuildValidatedPost(FacebookRawCandidate c, FacebookCrawlRunState state)
     {
+        // 0. Chặn bài ghim cũ từ 2024/2025 (> 180 ngày) trong Group Facebook để đảm bảo kết quả luôn Mới nhất
+        if (c.CreationTime > 1_500_000_000)
+        {
+            var postUtc = DateTimeOffset.FromUnixTimeSeconds(c.CreationTime).UtcDateTime;
+            if (postUtc < DateTime.UtcNow.AddDays(-180))
+                return (null, null);
+        }
+
         var cleanText = RealEstateTextExtractor.CleanIcons(c.Text);
         if (string.IsNullOrWhiteSpace(cleanText) || cleanText.Length < 20)
-            return null;
+            return (null, null);
 
         var normText = RealEstateTextExtractor.Normalize(cleanText);
         var proseOnly = Regex.Replace(normText, @"#\S+", " ");
         var deobfuscated = Regex.Replace(proseOnly, @"(?<=[a-z])[._\-]+(?=[a-z])", "");
 
         if (NewsCrimePattern.IsMatch(proseOnly) || NewsCrimePattern.IsMatch(deobfuscated))
-            return null;
-        if (StoryWarningCommentaryPattern.IsMatch(proseOnly) || StoryWarningCommentaryPattern.IsMatch(deobfuscated))
-            return null;
-        if (IrrelevantPattern.IsMatch(proseOnly) || DiscussionQuestionPattern.IsMatch(proseOnly))
-            return null;
+            return (null, null);
+        if (IrrelevantPattern.IsMatch(proseOnly))
+            return (null, null);
 
         var extracted = RealEstateTextExtractor.Extract(cleanText, SupportedProvinces, Array.Empty<WardCandidate>());
         var (exactPrice, priceMin, priceMax) = RealEstateTextExtractor.ExtractPriceInfo(cleanText);
         var hasPrice = exactPrice.HasValue || (priceMin.HasValue && priceMax.HasValue);
-
-        if (state.RequirePrice && !hasPrice)
-            return null;
 
         // Xác định tỉnh: ưu tiên nội dung bài viết, chỉ dùng tên Group làm ngữ cảnh bổ sung nếu bài không nhắc tỉnh khác
         var province = extracted.Province;
         var normGroup = RealEstateTextExtractor.Normalize(c.GroupName);
         if (string.IsNullOrWhiteSpace(province))
         {
-            if (OtherProvincePattern.IsMatch(proseOnly)) return null;
+            if (OtherProvincePattern.IsMatch(proseOnly)) return (null, null);
             if (NgheAnCuePattern.IsMatch(proseOnly) && !HaTinhCuePattern.IsMatch(proseOnly))
                 province = "Nghệ An";
             else if (HaTinhCuePattern.IsMatch(proseOnly) && !NgheAnCuePattern.IsMatch(proseOnly))
@@ -939,78 +958,128 @@ public sealed class FacebookPlaywrightService : IDisposable
         }
 
         if (!string.Equals(province, state.TargetRegion, StringComparison.OrdinalIgnoreCase))
-            return null;
+            return (null, null);
 
-        // Kiểm tra đúng ý định Mua bán vs Cho thuê và đúng phân loại (Nhà vs Đất)
         var intentNorm = RealEstateTextExtractor.Normalize(state.RawIntentKeyword);
         var isRent = Regex.IsMatch(intentNorm, @"\bthue\b");
-        if (isRent)
-        {
-            if (SaleInRentModePattern.IsMatch(proseOnly)) return null;
-            if (!RentActionPattern.IsMatch(proseOnly)) return null;
-            if (intentNorm == "thue dat" && RentDormOnlyPattern.IsMatch(proseOnly)) return null;
-        }
-        else
-        {
-            if (RentDormOnlyPattern.IsMatch(proseOnly) && !Regex.IsMatch(proseOnly, @"\b(ban day tro|ban nha tro)\b"))
-                return null;
-            if (Regex.IsMatch(proseOnly, @"\b(cho thue|can thue|tim thue)\b") && !ExplicitSalePattern.IsMatch(proseOnly))
-                return null;
-            if (BuyerDemandPattern.IsMatch(proseOnly) && !ExplicitSalePattern.IsMatch(proseOnly))
-                return null;
-            if (string.IsNullOrWhiteSpace(extracted.Type))
-                return null;
-
-            var typeNorm = RealEstateTextExtractor.Normalize(extracted.Type);
-            if (intentNorm == "mua ban nha" && typeNorm == "dat nen") return null;
-            if (intentNorm == "mua ban dat" && typeNorm != "dat nen") return null;
-        }
+        var resolvedType = extracted.Type;
+        var isBuyDemand = BuyerDemandPattern.IsMatch(proseOnly) || SalerDealMatcher.IsGenuineBuyerDemand(null, cleanText);
+        var isRentDemand = Regex.IsMatch(proseOnly, @"\b(can thue|tim thue|muon thue|khach can thue|khach tim thue|can tim phong|can tim nha thue|can tim mat bang)\b");
+        var isAnyDemand = isBuyDemand || isRentDemand;
 
         var address = RealEstateTextExtractor.ExtractAddress(cleanText);
         var phone = RealEstateTextExtractor.ExtractPhonesDisplay(cleanText);
         var hasPhone = !string.IsNullOrWhiteSpace(phone) && phone != "—";
         var hasArea = extracted.Area.HasValue && extracted.Area.Value > 0;
         var hasSpecificAddress = address != "—" && !Regex.IsMatch(address, @"^(TP Vinh|TP Hà Tĩnh|Nghệ An|Hà Tĩnh)$", RegexOptions.IgnoreCase);
-
-        // Chặn bài kể chuyện/bàn tán chỉ có con số tiền mà không có diện tích, không có địa chỉ cụ thể và không có SĐT
-        if (!hasArea && !hasSpecificAddress && !hasPhone)
-            return null;
-
-        if (!isRent)
-        {
-            var hasListingCue = ExplicitSalePattern.IsMatch(proseOnly)
-                || Regex.IsMatch(proseOnly, @"\b(so do|so hong|bia hong|chinh chu|gia chi|gia cong khai|lien he|lh\b|dien tich|mat tien|duong rong)\b");
-            if (!hasListingCue && !(hasArea && hasSpecificAddress))
-                return null;
-        }
-
         var priceDisplay = FormatPriceDisplay(exactPrice, priceMin, priceMax);
         var priceSource = hasPrice ? "Từ bài viết Facebook" : "";
         string? postedAtIso = c.CreationTime > 1_500_000_000
             ? DateTimeOffset.FromUnixTimeSeconds(c.CreationTime).UtcDateTime.ToString("O")
             : null;
 
-        return new FacebookPostItem(
-            Id: c.PostId,
-            PostUrl: c.PostUrl,
-            Text: cleanText,
-            AuthorName: c.AuthorName,
-            GroupName: c.GroupName,
-            PostedAt: postedAtIso,
-            Likes: c.Likes,
-            CommentCount: c.CommentCount,
-            ShareCount: c.ShareCount,
-            LoaiBds: extracted.Type,
-            PriceDisplay: priceDisplay,
-            PriceSource: priceSource,
-            ExactPrice: exactPrice,
-            PriceMin: priceMin,
-            PriceMax: priceMax,
-            Area: extracted.Area,
-            Address: address,
-            Province: province,
-            Phone: phone,
-            Images: c.Images);
+        FacebookPostItem MakeItem(string label, bool isNoise, string? reason) =>
+            new(
+                Id: c.PostId,
+                PostUrl: c.PostUrl,
+                Text: cleanText,
+                AuthorName: c.AuthorName,
+                GroupName: c.GroupName,
+                PostedAt: postedAtIso,
+                Likes: c.Likes,
+                CommentCount: c.CommentCount,
+                ShareCount: c.ShareCount,
+                LoaiBds: resolvedType,
+                PriceDisplay: priceDisplay,
+                PriceSource: priceSource,
+                ExactPrice: exactPrice,
+                PriceMin: priceMin,
+                PriceMax: priceMax,
+                Area: extracted.Area,
+                Address: address,
+                Province: province,
+                Phone: phone,
+                Images: c.Images,
+                ContentLabel: label,
+                IsNoise: isNoise,
+                NoiseReason: reason);
+
+        if (StoryWarningCommentaryPattern.IsMatch(proseOnly) || StoryWarningCommentaryPattern.IsMatch(deobfuscated) || DiscussionQuestionPattern.IsMatch(proseOnly))
+            return (null, MakeItem("NOISE", true, "Bài thảo luận / hỏi đáp / chia sẻ thị trường"));
+
+        if (state.DemandOnly)
+        {
+            if (isRent)
+            {
+                if (SaleInRentModePattern.IsMatch(proseOnly) || !isRentDemand)
+                    return (null, MakeItem(isAnyDemand ? "DEMAND" : "OFFER", true, "Tin rao bán / cho thuê (khác nhu cầu cần thuê)"));
+            }
+            else
+            {
+                if (!isBuyDemand || Regex.IsMatch(proseOnly, @"\b(chinh chu ban|can ban gap|ban nhanh lo|gia cong khai)\b"))
+                    return (null, MakeItem("OFFER", true, "Tin chào bán (khác chiều Cần mua)"));
+            }
+
+            if (string.IsNullOrWhiteSpace(resolvedType))
+            {
+                if (Regex.IsMatch(proseOnly, @"\b(can ho|chung cu)\b")) resolvedType = "Căn hộ chung cư";
+                else if (Regex.IsMatch(proseOnly, @"\b(biet thu)\b")) resolvedType = "Biệt thự";
+                else if (Regex.IsMatch(proseOnly, @"\b(mat bang|kiot|cua hang)\b")) resolvedType = "Mặt bằng kinh doanh";
+                else if (Regex.IsMatch(proseOnly, @"\b(nha)\b") && !Regex.IsMatch(proseOnly, @"\b(nha dat)\b")) resolvedType = "Nhà ở";
+                else if (Regex.IsMatch(proseOnly, @"\b(dat|lo|nen|nha dat|bds|bat dong san)\b")) resolvedType = "Đất nền";
+                else return (null, MakeItem("DEMAND", true, "Chưa rõ loại hình BĐS cần mua"));
+            }
+        }
+        else if (isRent)
+        {
+            if (SaleInRentModePattern.IsMatch(proseOnly))
+                return (null, MakeItem(isAnyDemand ? "DEMAND" : "OFFER", true, "Tin mua bán trong chế độ tìm thuê"));
+            if (!RentActionPattern.IsMatch(proseOnly))
+                return (null, MakeItem(isAnyDemand ? "DEMAND" : "NOISE", true, "Chưa rõ tín hiệu cho thuê"));
+            if (intentNorm == "thue dat" && RentDormOnlyPattern.IsMatch(proseOnly))
+                return (null, MakeItem("OFFER", true, "Tin phòng trọ (đang lọc thuê đất)"));
+        }
+        else
+        {
+            if (RentDormOnlyPattern.IsMatch(proseOnly) && !Regex.IsMatch(proseOnly, @"\b(ban day tro|ban nha tro)\b"))
+                return (null, MakeItem("NOISE", true, "Tin phòng trọ / nhà trọ cho thuê"));
+            if (Regex.IsMatch(proseOnly, @"\b(cho thue|can thue|tim thue)\b") && !ExplicitSalePattern.IsMatch(proseOnly))
+                return (null, MakeItem(isRentDemand ? "DEMAND" : "NOISE", true, "Tin cho thuê / cần thuê"));
+            if (isBuyDemand && !ExplicitSalePattern.IsMatch(proseOnly))
+                return (null, MakeItem("DEMAND", true, "Tin Cần mua (khác chiều Bán — bật Hiện nhiễu để xem)"));
+            if (string.IsNullOrWhiteSpace(resolvedType))
+                return (null, MakeItem(isAnyDemand ? "DEMAND" : "NOISE", true, "Chưa bóc được loại hình BĐS"));
+
+            var typeNorm = RealEstateTextExtractor.Normalize(resolvedType);
+            if (intentNorm == "mua ban nha" && typeNorm == "dat nen")
+                return (null, MakeItem("OFFER", true, "Tin Đất nền (đang lọc Mua bán nhà)"));
+            if (intentNorm == "mua ban dat" && typeNorm != "dat nen")
+                return (null, MakeItem("OFFER", true, $"Tin {resolvedType} (đang lọc Mua bán đất)"));
+        }
+
+        if (state.RequirePrice && !hasPrice)
+            return (null, MakeItem(state.DemandOnly || isAnyDemand ? "DEMAND" : "OFFER", true, "Chưa có mức giá rõ ràng trong bài"));
+
+        if (state.DemandOnly)
+        {
+            if (!hasPrice && !hasArea && !hasSpecificAddress && !hasPhone)
+                return (null, MakeItem("DEMAND", true, "Thiếu thông tin giá, diện tích, địa chỉ và SĐT"));
+        }
+        else
+        {
+            if (!hasArea && !hasSpecificAddress && !hasPhone)
+                return (null, MakeItem("NOISE", true, "Thiếu diện tích, địa chỉ cụ thể và SĐT"));
+
+            if (!isRent)
+            {
+                var hasListingCue = ExplicitSalePattern.IsMatch(proseOnly)
+                    || Regex.IsMatch(proseOnly, @"\b(so do|so hong|bia hong|chinh chu|gia chi|gia cong khai|lien he|lh\b|dien tich|mat tien|duong rong)\b");
+                if (!hasListingCue && !(hasArea && hasSpecificAddress))
+                    return (null, MakeItem("NOISE", true, "Nghi bài chia sẻ / chưa rõ tin rao bán"));
+            }
+        }
+
+        return (MakeItem(state.DemandOnly ? "DEMAND" : "OFFER", false, null), null);
     }
 
     private static string FormatPriceDisplay(decimal? exact, decimal? min, decimal? max)

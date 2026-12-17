@@ -23,9 +23,13 @@ public class DinhGiaController(
             .Where(l => l.TrangThai == true)
             .OrderBy(l => l.MaLoaiBds)
             .ToListAsync();
-        string[] standardNames = ["Đất nền", "Nhà", "Căn hộ", "Chung cư", "Biệt thự"];
-        var standardTypes = allTypes.Where(l => standardNames.Contains((l.TenLoaiBds ?? "").Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
-        ViewBag.DanhSachLoaiBds = standardTypes.Count > 0 ? standardTypes : allTypes;
+        var canonicalSaleTypes = BayGiaRecommendationEngine.SelectCanonicalPropertyTypes(
+                allTypes,
+                l => l.MaLoaiBds,
+                l => l.TenLoaiBds)
+            .Where(l => BayGiaRecommendationEngine.NormalizeTypeGroup(l.TenLoaiBds) != "MAT_BANG")
+            .ToList();
+        ViewBag.DanhSachLoaiBds = canonicalSaleTypes.Count > 0 ? canonicalSaleTypes : allTypes;
 
         var activeModel = await db.PhienBanMoHinhs.AsNoTracking()
             .Include(x => x.KetQuaDanhGiaMoHinhs)

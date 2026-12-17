@@ -2,8 +2,10 @@
 @using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Bẫy Giá Bất Động Sản - Săn tin hời & Gợi ý tương đồng";
-    bool showCreateForm = !Model.DanhSachMucTieu.Any() || TempData["ErrorMessage"] != null;
+    bool forceOpenCreate = (ViewBag.ForceOpenCreateForm as bool?) == true;
+    bool showCreateForm = !Model.DanhSachMucTieu.Any() || TempData["ErrorMessage"] != null || forceOpenCreate;
     var planStatus = ViewBag.PlanStatus as UserPlanStatusDto;
+    bool hasPrefillAdvanced = Model.FormTao?.DienTichMin is > 0;
 }
 
 <style>
@@ -58,6 +60,22 @@
         color: #2563eb;
         border-bottom-color: #2563eb;
         background: transparent;
+    }
+    .budget-preset-chip {
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #334155;
+        font-size: 0.76rem;
+        font-weight: 600;
+        padding: 0.2rem 0.6rem;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .budget-preset-chip:hover, .budget-preset-chip.active {
+        background: #fef2f2;
+        border-color: #dc2626;
+        color: #b91c1c;
     }
 </style>
 
@@ -161,7 +179,7 @@
 
                     <div class="col-md-4 col-lg-3">
                         <label class="form-label small fw-semibold text-secondary">Giao dịch</label>
-                        <select asp-for="FormTao.LoaiGiaoDich" class="form-select baygia-input">
+                        <select asp-for="FormTao.LoaiGiaoDich" id="ddlLoaiGiaoDichBayGia" class="form-select baygia-input">
                             <option value="BAN">Cần mua</option>
                             <option value="CHO_THUE">Cần thuê</option>
                         </select>
@@ -197,12 +215,68 @@
 
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold text-secondary">Ngân sách tối thiểu (VNĐ)</label>
-                        <input asp-for="FormTao.NganSachMinVnd" type="number" step="1000000" class="form-control baygia-input" placeholder="VD: 1000000000 (không bắt buộc)" />
+                        <input asp-for="FormTao.NganSachMinVnd" id="txtNganSachMinBayGia" type="number" step="any" min="0" class="form-control baygia-input" placeholder="VD: 1000000000 (không bắt buộc)" />
+                        <div id="previewGiaMinBayGia" class="form-text small text-secondary">Để trống nếu không giới hạn mức sàn</div>
                     </div>
 
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold text-secondary">Giá trần tối đa mong muốn (VNĐ) <span class="text-danger">*</span></label>
-                        <input asp-for="FormTao.NganSachMaxVnd" type="number" step="1000000" class="form-control baygia-input fw-semibold text-danger" placeholder="VD: 2500000000" required />
+                        <input asp-for="FormTao.NganSachMaxVnd" id="txtNganSachMaxBayGia" type="number" step="any" min="1" class="form-control baygia-input fw-semibold text-danger" placeholder="VD: 2500000000" required />
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mt-1">
+                            <span id="previewGiaMaxBayGia" class="small fw-semibold text-danger">Nhập số tiền để xem quy đổi chữ Việt</span>
+                        </div>
+                        <div id="bayGiaPricePresets" class="d-flex flex-wrap align-items-center gap-1 mt-2" aria-label="Chọn nhanh giá trần"></div>
+                    </div>
+
+                    <div class="col-12">
+                        <div id="bayGiaFormClientError" class="alert alert-warning py-2 px-3 small rounded-3 mb-0 d-none" role="alert"></div>
+                    </div>
+
+                    <div class="col-12">
+                        <div class="px-3 py-2 rounded-3 bg-light border">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div class="small">
+                                    <i class="bi bi-funnel-fill text-primary me-1"></i>
+                                    <span class="text-secondary">Nguồn quét:</span>
+                                    <strong id="lblTomTatNguonBayGia" class="text-dark">Cả 4 nền tảng (mặc định)</strong>
+                                </div>
+                                <button type="button"
+                                        class="btn btn-sm btn-link text-decoration-none p-0 fw-semibold"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#collapseNguonQuetBayGia"
+                                        aria-expanded="false"
+                                        aria-controls="collapseNguonQuetBayGia">
+                                    <i class="bi bi-sliders2 me-1"></i>Tùy chỉnh nguồn / Link nhóm FB
+                                </button>
+                            </div>
+
+                            <div id="collapseNguonQuetBayGia" class="collapse mt-2 pt-2 border-top">
+                                <div class="d-flex flex-wrap gap-3 mb-2">
+                                    <label class="form-check-label small fw-semibold">
+                                        <input type="checkbox" class="form-check-input me-1 baygia-src-chk" id="chkBayGiaSrcFb" name="FormTao.SelectedSources" value="FACEBOOK" checked />
+                                        Facebook (Mới nhất)
+                                    </label>
+                                    <label class="form-check-label small fw-semibold">
+                                        <input type="checkbox" class="form-check-input me-1 baygia-src-chk" name="FormTao.SelectedSources" value="NHATOT" checked />
+                                        NhaTot
+                                    </label>
+                                    <label class="form-check-label small fw-semibold">
+                                        <input type="checkbox" class="form-check-input me-1 baygia-src-chk" name="FormTao.SelectedSources" value="BATDONGSAN" checked />
+                                        Batdongsan.com.vn
+                                    </label>
+                                    <label class="form-check-label small fw-semibold">
+                                        <input type="checkbox" class="form-check-input me-1 baygia-src-chk" name="FormTao.SelectedSources" value="TIKTOK" checked />
+                                        TikTok
+                                    </label>
+                                </div>
+                                <div id="bayGiaCustomFbWrap">
+                                    <label class="form-label small text-secondary mb-1">
+                                        Link Nhóm / Fanpage Facebook muốn tập trung quét (tùy chọn — mỗi dòng 1 link; để trống = quét mặc định toàn hệ thống)
+                                    </label>
+                                    <textarea asp-for="FormTao.CustomFacebookUrls" id="txtCustomFbUrlsBayGia" rows="2" class="form-control form-control-sm baygia-input" placeholder="VD: https://www.facebook.com/groups/batdongsannghean247&#10;https://www.facebook.com/ten-fanpage-bds-nghe-an"></textarea>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="col-12">
@@ -221,18 +295,18 @@
                             class="btn btn-sm btn-link text-decoration-none px-0 fw-semibold text-primary"
                             data-bs-toggle="collapse"
                             data-bs-target="#collapseTieuChiNangCao"
-                            aria-expanded="false"
+                            aria-expanded="@(hasPrefillAdvanced ? "true" : "false")"
                             aria-controls="collapseTieuChiNangCao">
                         <i class="bi bi-plus-circle me-1"></i>Tùy chọn nâng cao: diện tích, hướng, pháp lý, đất/nhà &amp; ghi chú
                     </button>
 
-                    <div id="collapseTieuChiNangCao" class="collapse mt-2">
+                    <div id="collapseTieuChiNangCao" class="collapse @(hasPrefillAdvanced ? "show" : "") mt-2">
                         <div class="p-3 rounded-3 bg-light border">
-                            <div id="khuVucThuocTinhChiTiet" style="display: none;">
+                            <div id="khuVucThuocTinhChiTiet">
                                 <div class="row g-3 mb-3">
                                     <div class="col-md-4">
                                         <label class="form-label small fw-semibold text-secondary">Diện tích tối thiểu (m²)</label>
-                                        <input asp-for="FormTao.DienTichMin" type="number" step="1" min="0" class="form-control baygia-input" placeholder="VD: 80" />
+                                        <input asp-for="FormTao.DienTichMin" type="number" step="any" min="0" class="form-control baygia-input" placeholder="VD: 80" />
                                     </div>
                                     <div class="col-md-4">
                                         <label class="form-label small fw-semibold text-secondary">Hướng BĐS</label>
@@ -257,6 +331,10 @@
                                             <option value="Đang chờ sổ">Đang chờ sổ</option>
                                         </select>
                                     </div>
+                                </div>
+
+                                <div id="hintChonLoaiBdsChiTiet" class="small text-muted mb-3">
+                                    <i class="bi bi-info-circle me-1 text-primary"></i>Chọn <strong>Loại BĐS</strong> ở trên để mở thêm tiêu chí chuyên biệt cho Đất nền hoặc Nhà ở / Căn hộ.
                                 </div>
 
                                 <div id="nhomTieuChiDat" style="display: none;">
@@ -394,10 +472,130 @@
         const ddlQuan = document.getElementById('ddlQuanHuyenBayGia');
         const ddlPhuong = document.getElementById('ddlPhuongXaBayGia');
         const ddlLoaiBds = document.getElementById('ddlLoaiBdsBayGia');
+        const ddlGiaoDich = document.getElementById('ddlLoaiGiaoDichBayGia');
 
-        const khuVucChiTiet = document.getElementById('khuVucThuocTinhChiTiet');
+        const hintChonLoai = document.getElementById('hintChonLoaiBdsChiTiet');
         const nhomDat = document.getElementById('nhomTieuChiDat');
         const nhomNha = document.getElementById('nhomTieuChiNha');
+
+        const txtMinGia = document.getElementById('txtNganSachMinBayGia');
+        const txtMaxGia = document.getElementById('txtNganSachMaxBayGia');
+        const previewMinGia = document.getElementById('previewGiaMinBayGia');
+        const previewMaxGia = document.getElementById('previewGiaMaxBayGia');
+        const presetContainer = document.getElementById('bayGiaPricePresets');
+        const clientErrEl = document.getElementById('bayGiaFormClientError');
+
+        const prefillQuanId = '@(ViewBag.PrefillQuan != null ? ViewBag.PrefillQuan.ToString() : "")';
+        const prefillPhuongId = '@(ViewBag.PrefillPhuong != null ? ViewBag.PrefillPhuong.ToString() : "")';
+
+        function formatReadableVnd(v) {
+            const num = Number(v);
+            if (!Number.isFinite(num) || num <= 0) return '';
+            if (num >= 1_000_000_000) {
+                return (num / 1_000_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' tỷ VNĐ';
+            }
+            if (num >= 1_000_000) {
+                return (num / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' triệu VNĐ';
+            }
+            return Math.round(num).toLocaleString('vi-VN') + ' đ';
+        }
+
+        function updatePricePreviews() {
+            const minVal = parseFloat(txtMinGia?.value || '');
+            const maxVal = parseFloat(txtMaxGia?.value || '');
+            const isRent = ddlGiaoDich?.value === 'CHO_THUE';
+            const suffix = isRent ? '/tháng' : '';
+
+            if (previewMinGia) {
+                previewMinGia.textContent = (Number.isFinite(minVal) && minVal > 0)
+                    ? `≈ ${formatReadableVnd(minVal)}${suffix} (${Math.round(minVal).toLocaleString('vi-VN')} đ)`
+                    : 'Để trống nếu không giới hạn mức sàn';
+            }
+            if (previewMaxGia) {
+                previewMaxGia.textContent = (Number.isFinite(maxVal) && maxVal > 0)
+                    ? `≈ ${formatReadableVnd(maxVal)}${suffix} (${Math.round(maxVal).toLocaleString('vi-VN')} đ)`
+                    : 'Nhập số tiền hoặc bấm chọn nhanh bên dưới';
+            }
+
+            presetContainer?.querySelectorAll('[data-price-preset]').forEach(btn => {
+                btn.classList.toggle('active', Number(btn.dataset.pricePreset) === maxVal);
+            });
+
+            if (clientErrEl && Number.isFinite(minVal) && minVal > 0 && Number.isFinite(maxVal) && maxVal > 0 && minVal > maxVal) {
+                clientErrEl.textContent = 'Ngân sách tối thiểu không được lớn hơn giá trần tối đa.';
+                clientErrEl.classList.remove('d-none');
+            } else if (clientErrEl) {
+                clientErrEl.classList.add('d-none');
+            }
+        }
+
+        function renderBudgetPresets() {
+            if (!presetContainer) return;
+            const isRent = ddlGiaoDich?.value === 'CHO_THUE';
+            const presets = isRent
+                ? [
+                    { label: '5 triệu', val: 5_000_000 },
+                    { label: '8 triệu', val: 8_000_000 },
+                    { label: '12 triệu', val: 12_000_000 },
+                    { label: '15 triệu', val: 15_000_000 },
+                    { label: '25 triệu', val: 25_000_000 }
+                ]
+                : [
+                    { label: '1 tỷ', val: 1_000_000_000 },
+                    { label: '1,5 tỷ', val: 1_500_000_000 },
+                    { label: '2 tỷ', val: 2_000_000_000 },
+                    { label: '3 tỷ', val: 3_000_000_000 },
+                    { label: '5 tỷ', val: 5_000_000_000 },
+                    { label: '10 tỷ', val: 10_000_000_000 }
+                ];
+
+            if (txtMinGia) txtMinGia.placeholder = isRent ? 'VD: 4000000 (không bắt buộc)' : 'VD: 1000000000 (không bắt buộc)';
+            if (txtMaxGia) txtMaxGia.placeholder = isRent ? 'VD: 10000000' : 'VD: 2500000000';
+
+            presetContainer.innerHTML = '<small class="text-muted me-1">Chọn nhanh:</small>';
+            presets.forEach(p => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'budget-preset-chip';
+                btn.dataset.pricePreset = String(p.val);
+                btn.textContent = p.label;
+                btn.addEventListener('click', () => {
+                    if (txtMaxGia) {
+                        txtMaxGia.value = String(p.val);
+                        updatePricePreviews();
+                    }
+                });
+                presetContainer.appendChild(btn);
+            });
+            updatePricePreviews();
+        }
+
+        txtMinGia?.addEventListener('input', updatePricePreviews);
+        txtMaxGia?.addEventListener('input', updatePricePreviews);
+        ddlGiaoDich?.addEventListener('change', renderBudgetPresets);
+        renderBudgetPresets();
+
+        document.getElementById('formTaoBayGia')?.addEventListener('submit', function (e) {
+            const minVal = parseFloat(txtMinGia?.value || '0');
+            const maxVal = parseFloat(txtMaxGia?.value || '0');
+            if (!Number.isFinite(maxVal) || maxVal <= 0) {
+                e.preventDefault();
+                if (clientErrEl) {
+                    clientErrEl.textContent = 'Vui lòng nhập giá trần tối đa lớn hơn 0 VNĐ.';
+                    clientErrEl.classList.remove('d-none');
+                }
+                txtMaxGia?.focus();
+                return;
+            }
+            if (Number.isFinite(minVal) && minVal > 0 && minVal > maxVal) {
+                e.preventDefault();
+                if (clientErrEl) {
+                    clientErrEl.textContent = 'Ngân sách tối thiểu không được lớn hơn giá trần tối đa.';
+                    clientErrEl.classList.remove('d-none');
+                }
+                txtMinGia?.focus();
+            }
+        });
 
         function clearInputs(container) {
             if (!container) return;
@@ -413,7 +611,7 @@
             const tenLoai = (selectedOpt && selectedOpt.getAttribute('data-name')) ? selectedOpt.getAttribute('data-name').trim() : (selectedOpt ? selectedOpt.textContent.trim() : '');
 
             if (!ddlLoaiBds.value) {
-                khuVucChiTiet.style.display = 'none';
+                if (hintChonLoai) hintChonLoai.style.display = '';
                 nhomDat.style.display = 'none';
                 nhomNha.style.display = 'none';
                 clearInputs(nhomDat);
@@ -421,7 +619,7 @@
                 return;
             }
 
-            khuVucChiTiet.style.display = 'block';
+            if (hintChonLoai) hintChonLoai.style.display = 'none';
             const isDat = tenLoai.toLowerCase().includes('đất');
 
             if (isDat) {
@@ -437,10 +635,10 @@
 
         if (ddlLoaiBds) {
             ddlLoaiBds.addEventListener('change', handleLoaiBdsChange);
-            if (ddlLoaiBds.value) handleLoaiBdsChange();
+            handleLoaiBdsChange();
         }
 
-        async function loadQuanHuyen(maTinh) {
+        async function loadQuanHuyen(maTinh, selectedQuanId = '') {
             ddlQuan.innerHTML = '<option value="">-- Đang tải... --</option>';
             ddlPhuong.innerHTML = '<option value="">-- Tất cả --</option>';
             if (!maTinh) {
@@ -457,12 +655,15 @@
                     opt.textContent = q.tenQuanHuyen;
                     ddlQuan.appendChild(opt);
                 });
+                if (selectedQuanId) {
+                    ddlQuan.value = String(selectedQuanId);
+                }
             } catch (e) {
                 ddlQuan.innerHTML = '<option value="">-- Lỗi tải --</option>';
             }
         }
 
-        async function loadPhuongXaTheoQuan(maQuanHuyen) {
+        async function loadPhuongXaTheoQuan(maQuanHuyen, selectedPhuongId = '') {
             ddlPhuong.innerHTML = '<option value="">-- Đang tải... --</option>';
             if (!maQuanHuyen) {
                 ddlPhuong.innerHTML = '<option value="">-- Tất cả --</option>';
@@ -478,6 +679,9 @@
                     opt.textContent = p.tenPhuongXa;
                     ddlPhuong.appendChild(opt);
                 });
+                if (selectedPhuongId) {
+                    ddlPhuong.value = String(selectedPhuongId);
+                }
             } catch (e) {
                 ddlPhuong.innerHTML = '<option value="">-- Lỗi tải --</option>';
             }
@@ -485,11 +689,50 @@
 
         if (ddlTinh) {
             ddlTinh.addEventListener('change', function () { loadQuanHuyen(this.value); });
-            if (ddlTinh.value) loadQuanHuyen(ddlTinh.value);
+            if (ddlTinh.value) {
+                (async () => {
+                    await loadQuanHuyen(ddlTinh.value, prefillQuanId);
+                    if (ddlQuan && ddlQuan.value) {
+                        await loadPhuongXaTheoQuan(ddlQuan.value, prefillPhuongId);
+                    }
+                })();
+            }
         }
 
         if (ddlQuan) {
             ddlQuan.addEventListener('change', function () { loadPhuongXaTheoQuan(this.value); });
         }
+
+        const chkFbSrc = document.getElementById('chkBayGiaSrcFb');
+        const customFbWrap = document.getElementById('bayGiaCustomFbWrap');
+        const txtCustomFb = document.getElementById('txtCustomFbUrlsBayGia');
+        const lblTomTatNguon = document.getElementById('lblTomTatNguonBayGia');
+        const allSrcChecks = document.querySelectorAll('.baygia-src-chk');
+
+        function syncSourceSummary() {
+            if (chkFbSrc && customFbWrap) {
+                customFbWrap.style.display = chkFbSrc.checked ? '' : 'none';
+            }
+            if (!lblTomTatNguon) return;
+            const checkedVals = [...allSrcChecks].filter(c => c.checked).map(c => {
+                if (c.value === 'FACEBOOK') return 'Facebook';
+                if (c.value === 'NHATOT') return 'NhaTot';
+                if (c.value === 'BATDONGSAN') return 'Batdongsan';
+                if (c.value === 'TIKTOK') return 'TikTok';
+                return c.value;
+            });
+            const fbLines = (txtCustomFb?.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).length;
+            let text = checkedVals.length === 4 || checkedVals.length === 0
+                ? 'Cả 4 nền tảng (mặc định)'
+                : checkedVals.join(', ');
+            if (chkFbSrc?.checked && fbLines > 0) {
+                text += ` · ${fbLines} link FB chỉ định`;
+            }
+            lblTomTatNguon.textContent = text;
+        }
+
+        allSrcChecks.forEach(c => c.addEventListener('change', syncSourceSummary));
+        txtCustomFb?.addEventListener('input', syncSourceSummary);
+        syncSourceSummary();
     </script>
 }

@@ -224,6 +224,56 @@
                 </div>
             </div>
 
+            @if (Model.LichSuGia != null && Model.LichSuGia.Any())
+            {
+                <div class="card mb-4 border shadow-sm rounded-4">
+                    <div class="card-header bg-white fw-bold border-bottom d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-graph-down-arrow text-primary me-2"></i>Lịch sử điều chỉnh giá (@Model.LichSuGia.Count lần)</span>
+                        <span class="badge bg-light text-secondary border fw-normal">Minh bạch biến động</span>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0 small">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th class="ps-3">Thời điểm</th>
+                                        <th>Giá cũ</th>
+                                        <th>Giá mới</th>
+                                        <th class="text-end pe-3">Biến động</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var ls in Model.LichSuGia)
+                                    {
+                                        var oldP = ls.GiaCuVnd ?? 0m;
+                                        var newP = ls.GiaMoiVnd ?? 0m;
+                                        var diff = newP - oldP;
+                                        var pct = oldP > 0 ? (double)(diff / oldP * 100m) : 0d;
+                                        <tr>
+                                            <td class="ps-3 text-muted">@(ls.ThoiDiem?.ToString("dd/MM/yyyy HH:mm") ?? "--")</td>
+                                            <td class="text-muted text-decoration-line-through">@(oldP > 0 ? NhaTot.Web.Services.RealEstateTextExtractor.FormatVndReadable(oldP) : "Chưa nêu")</td>
+                                            <td class="fw-bold text-dark">@(newP > 0 ? NhaTot.Web.Services.RealEstateTextExtractor.FormatVndReadable(newP) : "Thỏa thuận")</td>
+                                            <td class="text-end pe-3">
+                                                @if (oldP > 0 && diff != 0)
+                                                {
+                                                    <span class="badge @(diff < 0 ? "bg-success-subtle text-success border border-success-subtle" : "bg-danger-subtle text-danger border border-danger-subtle")">
+                                                        @(diff < 0 ? "↓ Giảm" : "↑ Tăng") @NhaTot.Web.Services.RealEstateTextExtractor.FormatVndReadable(Math.Abs(diff)) (@(pct >= 0 ? "+" : "")@pct.ToString("0.#")%)
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="text-muted">Cập nhật</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            }
+
             <!-- Đặc điểm Bất động sản chung -->
             @{
                 bool hasAnyBasicSpec = (bds?.DienTichDat is > 0)

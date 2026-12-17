@@ -92,6 +92,15 @@
             <span class="small text-muted">Đạt SLA &le; 10 phút: <strong class="text-success">@Model.WithinSlaCount / @Model.SentCount</strong></span>
         </div>
 
+        <div class="d-flex flex-wrap align-items-center gap-2 bg-light rounded-3 px-3 py-2 border small">
+            <span class="fw-semibold text-dark"><i class="bi bi-diagram-3 text-primary me-1"></i>5 luồng đang dùng chung Gmail SMTP này:</span>
+            <span class="badge bg-white text-dark border">1. Bẫy Giá Người mua (Outbox)</span>
+            <span class="badge bg-white text-dark border">2. Ghép khách Chủ bán (Outbox)</span>
+            <span class="badge bg-white text-dark border">3. Digest Kênh Saler (Che SĐT)</span>
+            <span class="badge bg-white text-dark border">4. OTP Quên mật khẩu &amp; Bảo mật</span>
+            <span class="badge bg-white text-dark border">5. Lịch hẹn &amp; Phân công tư vấn</span>
+        </div>
+
         <form action="/Admin/EmailDelivery/SendTestEmail" method="post" class="row g-2 align-items-center border-top pt-3">
             @Html.AntiForgeryToken()
             <div class="col-12 col-md-5 col-lg-4">

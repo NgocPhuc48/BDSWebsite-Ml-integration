@@ -40,7 +40,14 @@ namespace NhaTot.Web.Controllers
         }
 
         // GET: /BayGia
-        public async Task<IActionResult> Index(long? targetId = null)
+        public async Task<IActionResult> Index(
+            long? targetId = null,
+            int? prefillLoaiBds = null,
+            int? prefillTinh = null,
+            int? prefillQuan = null,
+            int? prefillPhuong = null,
+            decimal? prefillMaxGia = null,
+            decimal? prefillDienTich = null)
         {
             long userId = GetCurrentUserId();
 
@@ -49,11 +56,16 @@ namespace NhaTot.Web.Controllers
             decimal soDu = vi.SoDuDiem ?? 0;
             ViewBag.PlanStatus = await _subscription.GetUserPlanStatusAsync(userId);
 
-            // Load danh sách danh mục hỗ trợ cascade chọn
+            // Load danh sách danh mục hỗ trợ cascade chọn (gom nhóm Loại BĐS chuẩn để tránh trùng tên gây nhầm)
             var tinhThanhs = await _context.TinhThanhs.Where(t => t.TrangThai == true).ToListAsync();
             var tinhMap = tinhThanhs.ToDictionary(t => t.MaTinh, t => t.TenTinh ?? "");
             ViewBag.DanhSachTinhThanh = tinhThanhs;
-            ViewBag.DanhSachLoaiBds = await _context.LoaiBds.Where(l => l.TrangThai == true).ToListAsync();
+            var rawLoaiBds = await _context.LoaiBds.Where(l => l.TrangThai == true).ToListAsync();
+            var canonicalLoaiBds = NhaTot.Web.Services.BayGiaRecommendationEngine.SelectCanonicalPropertyTypes(
+                rawLoaiBds,
+                l => l.MaLoaiBds,
+                l => l.TenLoaiBds);
+            ViewBag.DanhSachLoaiBds = canonicalLoaiBds;
 
             // Lấy danh sách mục tiêu bẫy giá của người dùng
             var mucTieus = await _context.MucTieuTheoDoiGias
@@ -85,9 +97,33 @@ namespace NhaTot.Web.Controllers
                 .OrderByDescending(n => n.NgayTao)
                 .ToListAsync();
 
+            var formTao = new TaoMucTieuBayGiaViewModel();
+            bool hasPrefill = prefillLoaiBds.HasValue || prefillMaxGia.HasValue || prefillPhuong.HasValue || prefillQuan.HasValue || prefillTinh.HasValue;
+            if (hasPrefill)
+            {
+                if (prefillLoaiBds is > 0)
+                {
+                    var requestedRow = rawLoaiBds.FirstOrDefault(x => x.MaLoaiBds == prefillLoaiBds.Value);
+                    var reqGroup = NhaTot.Web.Services.BayGiaRecommendationEngine.NormalizeTypeGroup(requestedRow?.TenLoaiBds);
+                    var canonicalMatch = !string.IsNullOrEmpty(reqGroup)
+                        ? canonicalLoaiBds.FirstOrDefault(x => NhaTot.Web.Services.BayGiaRecommendationEngine.NormalizeTypeGroup(x.TenLoaiBds) == reqGroup)
+                        : null;
+                    formTao.MaLoaiBds = canonicalMatch?.MaLoaiBds ?? prefillLoaiBds.Value;
+                }
+                if (prefillTinh is > 0) formTao.MaTinh = prefillTinh.Value;
+                if (prefillQuan is > 0) formTao.MaQuanHuyen = prefillQuan.Value;
+                if (prefillPhuong is > 0) formTao.MaPhuongXa = prefillPhuong.Value;
+                if (prefillMaxGia is > 0) formTao.NganSachMaxVnd = Math.Round(prefillMaxGia.Value);
+                if (prefillDienTich is > 0) formTao.DienTichMin = Math.Round(prefillDienTich.Value, 1);
+                ViewBag.ForceOpenCreateForm = true;
+                ViewBag.PrefillQuan = prefillQuan;
+                ViewBag.PrefillPhuong = prefillPhuong;
+            }
+
             var viewModel = new BayGiaIndexViewModel
             {
                 SoDuViHienTai = soDu,
+                FormTao = formTao,
                 MucTieuDangXemId = targetId,
                 DanhSachMucTieu = new List<MucTieuTheoDoiChiTietDto>()
             };
@@ -330,6 +366,8 @@ namespace NhaTot.Web.Controllers
                 : 1;
             var chiCoLink = query != null && query.TryGetValue("chiCoLink", out var linkVal) && bool.TryParse(linkVal.ToString(), out var parsedChiCoLink)
                 && parsedChiCoLink;
+            var showNoise = query != null && query.TryGetValue("showNoise", out var noiseVal) && bool.TryParse(noiseVal.ToString(), out var parsedShowNoise)
+                && parsedShowNoise;
 
             long userId = GetCurrentUserId();
             var m = await _context.MucTieuTheoDoiGias
@@ -417,6 +455,7 @@ namespace NhaTot.Web.Controllers
                 MinFrontageM: tieuChiDetail.MatTienMinM);
 
             var (tinDangList, fbList) = await _suggestions.FindRecommendedBySourceAsync(demand, maxPerSource: int.MaxValue);
+            var noiseFbList = await _suggestions.FindCrawledNoiseForDemandAsync(demand, fbList.Select(x => x.Id).ToArray());
             var cooldownKey = string.Join(
                 ":",
                 resolvedProvinceId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "*",
@@ -453,15 +492,23 @@ namespace NhaTot.Web.Controllers
             var activeTab = string.Equals(tab, "mxh", StringComparison.OrdinalIgnoreCase) ? "mxh" : "tindang";
             var tongTinDang = tinDangList.Count;
             var tongTinMxh = fbList.Count;
+            var tongTinNhieu = noiseFbList.Count;
             var tongTinMxhCoLink = fbList.Count(x => !string.IsNullOrWhiteSpace(x.UrlTinGoc));
-            var filteredFb = chiCoLink
-                ? fbList.Where(x => !string.IsNullOrWhiteSpace(x.UrlTinGoc)).ToList()
+            var baseFbPool = showNoise
+                ? fbList.Concat(noiseFbList).OrderByDescending(x => x.NgayDang ?? DateTime.MinValue).ToList()
                 : fbList;
+            var filteredFb = chiCoLink
+                ? baseFbPool.Where(x => !string.IsNullOrWhiteSpace(x.UrlTinGoc)).ToList()
+                : baseFbPool;
 
             var tinDangPagination = new PaginationViewModel(tinPage, pageSize, tinDangList.Count)
             {
                 PageParamName = "tinPage",
-                ExtraQuery = new Dictionary<string, string> { ["tab"] = "tindang" }
+                ExtraQuery = new Dictionary<string, string>
+                {
+                    ["tab"] = "tindang",
+                    ["showNoise"] = showNoise ? "true" : "false"
+                }
             };
             var tinMxhPagination = new PaginationViewModel(mxhPage, pageSize, filteredFb.Count)
             {
@@ -469,7 +516,8 @@ namespace NhaTot.Web.Controllers
                 ExtraQuery = new Dictionary<string, string>
                 {
                     ["tab"] = "mxh",
-                    ["chiCoLink"] = chiCoLink ? "true" : "false"
+                    ["chiCoLink"] = chiCoLink ? "true" : "false",
+                    ["showNoise"] = showNoise ? "true" : "false"
                 }
             };
 
@@ -491,8 +539,10 @@ namespace NhaTot.Web.Controllers
                 SoDuViHienTai = vi.SoDuDiem ?? 0,
                 ActiveTab = activeTab,
                 ChiCoLink = chiCoLink,
+                ShowNoise = showNoise,
                 TongTinDang = tongTinDang,
                 TongTinMxh = tongTinMxh,
+                TongTinNhieu = tongTinNhieu,
                 TongTinMxhCoLink = tongTinMxhCoLink,
                 TinDangPagination = tinDangPagination,
                 TinMxhPagination = tinMxhPagination
@@ -596,6 +646,22 @@ namespace NhaTot.Web.Controllers
             _context.MucTieuTheoDoiGias.Add(mucTieu);
 
             // 5. Gom toàn bộ tiêu chí người dùng nhập thành DTO để serialize vào JSON
+            var validSourceSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "FACEBOOK", "NHATOT", "BATDONGSAN", "TIKTOK" };
+            var cleanedSources = (model.SelectedSources ?? new List<string>())
+                .Select(s => (s ?? string.Empty).Trim().ToUpperInvariant())
+                .Where(s => validSourceSet.Contains(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var cleanedFbLines = (model.CustomFacebookUrls ?? string.Empty)
+                .Split(['\r', '\n', ';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri)
+                    && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                    && uri.Host.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(10)
+                .ToList();
+
             var tieuChiObj = new TieuChiBayGiaDetailDto
             {
                 DienTichMin = model.DienTichMin,
@@ -613,7 +679,9 @@ namespace NhaTot.Web.Controllers
                 NamXayDungMin = model.NamXayDungMin,
                 TinhTrangNha = model.TinhTrangNha,
                 NoiThat = model.NoiThat,
-                GhiChu = model.GhiChuTieuChi
+                GhiChu = model.GhiChuTieuChi,
+                SelectedSources = cleanedSources.Count > 0 ? cleanedSources : null,
+                CustomFacebookUrls = cleanedFbLines.Count > 0 ? string.Join("\n", cleanedFbLines) : null
             };
 
             var jsonTieuChi = JsonSerializer.Serialize(tieuChiObj);
@@ -859,6 +927,7 @@ namespace NhaTot.Web.Controllers
             // 1. Tìm trong TinDang trên hệ thống NhaTot (chỉ tin đang mở, còn hạn, ngân sách chặt)
             var tinDangQuery = _context.TinDangs
                 .AsNoTracking()
+                .AsSplitQuery()
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.MaLoaiBdsNavigation)
                 .Include(t => t.MaBdsNavigation)
@@ -879,10 +948,16 @@ namespace NhaTot.Web.Controllers
                 tinDangQuery = tinDangQuery.Where(t => t.LoaiGiaoDich == loaiGiaoDich);
             }
 
-            // Khớp Loại BĐS
+            // Khớp Loại BĐS theo nhóm tương đương (VD: Đất nền <-> Đất nền / Đất thổ cư)
             if (maLoaiBds.HasValue && maLoaiBds > 0)
             {
-                tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaLoaiBds == maLoaiBds);
+                var equivTypeIds = await _suggestions.ResolveEquivalentTypeIdsAsync(maLoaiBds);
+                if (equivTypeIds.Length > 0)
+                {
+                    tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null);
+                    tinDangQuery = NhaTot.Web.Services.BayGiaRecommendationEngine.WhereTypeIdIn(
+                        tinDangQuery, t => t.MaBdsNavigation!.MaLoaiBds, equivTypeIds);
+                }
             }
 
             // Khớp Khu vực (Phường / Quận / Tỉnh)

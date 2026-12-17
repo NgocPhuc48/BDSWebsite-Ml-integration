@@ -3,6 +3,7 @@
     if (!body) return;
     const rows = [...body.querySelectorAll('[data-target-row]')];
     const search = document.getElementById('targetSearch');
+    const lifecycle = document.getElementById('targetLifecycle');
     const availability = document.getElementById('targetAvailability');
     const sort = document.getElementById('targetSort');
     const size = document.getElementById('targetPageSize');
@@ -11,7 +12,9 @@
     function render(reset = false) {
         if (reset) page = 0;
         const term = normalize(search.value.trim());
+        const lifeVal = lifecycle ? lifecycle.value : 'all';
         const filtered = rows.filter(row => normalize(row.textContent).includes(term)
+            && (lifeVal === 'all' || row.dataset.lifecycle === lifeVal)
             && (availability.value === 'all' || (availability.value === 'available' ? +row.dataset.count > 0 : +row.dataset.count === 0)));
         filtered.sort((a, b) => (sort.value === 'count' ? +b.dataset.count - +a.dataset.count : 0) || +b.dataset.order - +a.dataset.order);
         const length = size.value === 'all' ? Math.max(filtered.length, 1) : +size.value;
@@ -28,11 +31,15 @@
         document.getElementById('targetNext').disabled = page + 1 >= pages;
     }
     search.addEventListener('input', () => render(true));
-    [availability, sort, size].forEach(input => input.addEventListener('change', () => render(true)));
+    [lifecycle, availability, sort, size].filter(Boolean).forEach(input => input.addEventListener('change', () => render(true)));
     document.getElementById('targetPrev').addEventListener('click', () => { page--; render(); });
     document.getElementById('targetNext').addEventListener('click', () => { page++; render(); });
     document.querySelectorAll('[data-target-detail]').forEach(panel => {
         panel.addEventListener('shown.bs.collapse', () => panel.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     });
     render();
+    const highlighted = body.querySelector('[data-highlight="true"]');
+    if (highlighted && !highlighted.hidden) {
+        highlighted.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
 })();

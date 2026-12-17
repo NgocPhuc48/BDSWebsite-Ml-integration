@@ -7,6 +7,9 @@
     var classifierMap = ViewBag.ClassifierMap as Dictionary<long, PostClassificationResult>;
     var publishedMap = ViewBag.PublishedListingMap as Dictionary<long, long>;
     var currentStatus = (ViewBag.CurrentStatus as string ?? "ALL").ToUpperInvariant();
+    var currentLabel = (ViewBag.CurrentLabel as string ?? "ALL").ToUpperInvariant();
+    var showNoise = (ViewBag.ShowNoise as bool?) ?? false;
+    var noiseCount = (ViewBag.NoiseCount as int?) ?? 0;
 }
 <div class="d-flex flex-wrap justify-content-between gap-3 mb-3">
     <h3>Dữ liệu BĐS đã thu thập</h3>
@@ -53,12 +56,31 @@
             </form>
         }
     </div>
-    <ul class="nav nav-pills">
-        <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "ALL" ? "active" : "")" asp-action="DuLieu" asp-route-status="ALL">Tất cả</a></li>
-        <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "PENDING" ? "active" : "")" asp-action="DuLieu" asp-route-status="PENDING">Chờ duyệt</a></li>
-        <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "APPROVED" ? "active" : "")" asp-action="DuLieu" asp-route-status="APPROVED">Đã duyệt</a></li>
-        <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "REJECTED" ? "active" : "")" asp-action="DuLieu" asp-route-status="REJECTED">Đã từ chối</a></li>
-    </ul>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Lọc nhãn Mua Bán Nhiễu">
+            <a class="btn @(currentLabel == "ALL" ? "btn-dark" : "btn-outline-secondary")"
+               asp-action="DuLieu" asp-route-status="@currentStatus" asp-route-contentLabel="ALL" asp-route-showNoise="@(showNoise ? "true" : "false")">Tất cả nhãn</a>
+            <a class="btn @(currentLabel == "OFFER" ? "btn-success" : "btn-outline-success")"
+               asp-action="DuLieu" asp-route-status="@currentStatus" asp-route-contentLabel="OFFER" asp-route-showNoise="@(showNoise ? "true" : "false")">Bán (OFFER)</a>
+            <a class="btn @(currentLabel == "DEMAND" ? "btn-info text-dark" : "btn-outline-info text-dark")"
+               asp-action="DuLieu" asp-route-status="@currentStatus" asp-route-contentLabel="DEMAND" asp-route-showNoise="@(showNoise ? "true" : "false")">Cần mua (DEMAND)</a>
+        </div>
+        <a id="btnToggleAdminDuLieuNoise"
+           class="btn btn-sm rounded-pill px-3 @(showNoise ? "btn-warning text-dark fw-semibold" : "btn-outline-warning text-dark")"
+           asp-action="DuLieu"
+           asp-route-status="@currentStatus"
+           asp-route-contentLabel="@(currentLabel == "NOISE" ? "ALL" : currentLabel)"
+           asp-route-showNoise="@(!showNoise ? "true" : "false")"
+           title="Bật để hiện cả bài bị phân loại tự động là Nhiễu (NOISE) nhằm rà soát lại nếu gán nhầm">
+            <i class="bi bi-funnel me-1"></i>Hiện nhiễu (@noiseCount)
+        </a>
+        <ul class="nav nav-pills">
+            <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "ALL" ? "active" : "")" asp-action="DuLieu" asp-route-status="ALL" asp-route-contentLabel="@currentLabel" asp-route-showNoise="@(showNoise ? "true" : "false")">Tất cả</a></li>
+            <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "PENDING" ? "active" : "")" asp-action="DuLieu" asp-route-status="PENDING" asp-route-contentLabel="@currentLabel" asp-route-showNoise="@(showNoise ? "true" : "false")">Chờ duyệt</a></li>
+            <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "APPROVED" ? "active" : "")" asp-action="DuLieu" asp-route-status="APPROVED" asp-route-contentLabel="@currentLabel" asp-route-showNoise="@(showNoise ? "true" : "false")">Đã duyệt</a></li>
+            <li class="nav-item"><a class="nav-link py-1 px-2 @(currentStatus == "REJECTED" ? "active" : "")" asp-action="DuLieu" asp-route-status="REJECTED" asp-route-contentLabel="@currentLabel" asp-route-showNoise="@(showNoise ? "true" : "false")">Đã từ chối</a></li>
+        </ul>
+    </div>
 </div>
 <div class="card border-0 shadow-sm table-responsive">
     <table class="table table-hover align-middle mb-0">
@@ -71,12 +93,27 @@
             var cleanTitle = RealEstateTextExtractor.CleanIcons(item.TieuDe);
             var cleanBody = RealEstateTextExtractor.CleanIcons(item.NoiDungGoc);
             var province = item.TinhNguon;
-            <tr>
+            var isRowNoise = string.Equals(item.LoaiNoiDungDaDuyet, "NOISE", StringComparison.OrdinalIgnoreCase);
+            var postedDisplay = (item.NgayDangNguon ?? item.NgayThuThap)?.AddHours(7).ToString("dd/MM/yyyy HH:mm") ?? "—";
+            <tr class="@(isRowNoise ? "table-warning" : "")">
                 <td style="min-width:260px;max-width:460px">
                     <strong>#@item.MaDuLieu · @(item.MaNguonNavigation?.TenNguon ?? (item.Urltin != null && item.Urltin.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase) ? "Tool Cào TikTok" : item.Urltin != null && item.Urltin.Contains("facebook.com", StringComparison.OrdinalIgnoreCase) ? "Tool Cào Facebook" : "Bài do người dùng chia sẻ"))</strong>
+                    <span class="small text-muted ms-1">(@postedDisplay)</span>
                     @if (!string.IsNullOrWhiteSpace(item.LoaiNoiDungDaDuyet))
                     {
-                        <span class="badge @(item.LoaiNoiDungDaDuyet == "DEMAND" ? "bg-info text-dark" : "bg-light text-dark border") ms-1">@item.LoaiNoiDungDaDuyet</span>
+                        var labelText = item.LoaiNoiDungDaDuyet switch
+                        {
+                            "DEMAND" => "Cần mua (DEMAND)",
+                            "NOISE" => "Nhiễu (NOISE)",
+                            _ => "Bán (OFFER)"
+                        };
+                        var labelClass = item.LoaiNoiDungDaDuyet switch
+                        {
+                            "DEMAND" => "bg-info text-dark",
+                            "NOISE" => "bg-warning text-dark border",
+                            _ => "bg-success-subtle text-success border border-success-subtle"
+                        };
+                        <span class="badge @labelClass ms-1">@labelText</span>
                     }
                     @if (!string.IsNullOrWhiteSpace(item.LoaiGiaoDichDaDuyet))
                     {
@@ -157,7 +194,8 @@
                         }
                     </div>
                     <div class="d-flex flex-wrap gap-1 mt-2">
-                        @if (!string.Equals(item.LoaiNoiDungDaDuyet, "DEMAND", StringComparison.OrdinalIgnoreCase))
+                        @if (!string.Equals(item.LoaiNoiDungDaDuyet, "DEMAND", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(item.LoaiNoiDungDaDuyet, "NOISE", StringComparison.OrdinalIgnoreCase))
                         {
                             var isPublished = publishedMap != null && publishedMap.ContainsKey(item.MaDuLieu);
                             <form asp-action="PublishToHome" asp-route-id="@item.MaDuLieu" method="post" class="d-inline">

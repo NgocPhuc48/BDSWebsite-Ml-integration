@@ -4,6 +4,9 @@
     let currentKeyword = sessionStorage.getItem('socialBotTikTokKeyword') || '';
     let lastRunId = runId;
     let rawItems = [];
+    let rawNoiseItems = [];
+    let cleanRows = [];
+    let noiseRows = [];
     let rows = [];
 
     const message = text => { if (el('ttStatus')) el('ttStatus').textContent = text; };
@@ -43,6 +46,7 @@
     const HA_TINH_PATTERN = /(?:\b(?:ha tinh|tp ha tinh|thanh pho ha tinh|hong linh|ky anh|nghi xuan|duc tho|huong son|huong khe|can loc|cam xuyen|thach ha|loc ha|vu quang|bac ha|nam ha|tran phu|tan giang|thach quy|thach linh|dai nai|van yen|thanh sen)\b|(?:hatinh|tphatinh|bdshatinh|nhadathatinh|honglinh|kyanh|ductho))/;
     const OTHER_PROVINCE_PATTERN = /\b(?:ha noi|tp\s*hcm|tphcm|sai gon|go vap|binh thanh|tan binh|thu duc|da nang|hai phong|can tho|binh duong|dong nai)\b/;
     const RENT_DORM_ONLY_PATTERN = /\b(phong tro|nha tro|ky tuc xa|sleepbox|o ghep|tim phong|cho thue phong|thue tro)\b/;
+    const BUYER_DEMAND_PATTERN = /\b(can mua|tim mua|muon mua|khach can mua|khach tim mua|khach tim dat|khach tim nha|co khach tim|can tim mua)\b/;
 
     function getSelectedRegion() {
         if (/ha tinh/i.test(normalizeText(currentKeyword || ''))) return 'Hà Tĩnh';
@@ -87,50 +91,66 @@
         return true;
     }
 
-    function isValidRealEstateVideo(item) {
+    function parsePostedMs(item) {
+        const ts = item?.postedAt ? Date.parse(item.postedAt) : NaN;
+        return Number.isNaN(ts) ? 0 : ts;
+    }
+
+    function getConfiguredLimit() {
+        const raw = el('ttLimit')?.value;
+        const val = raw === '' || raw === null || raw === undefined ? 0 : Number(raw);
+        return Number.isNaN(val) || val < 0 ? 0 : val;
+    }
+
+    function classifyFrontendVideoRejection(item) {
         const text = normalizeText(`${item?.text || ''} ${item?.authorName || ''} ${item?.authorId || ''}`).trim();
         const proseOnly = text.replace(/#\S+/g, ' ');
-        if (text.length < 5) return false;
+        if (text.length < 5) return { hardReject: true };
 
         const deobfuscated = text.replace(/(?<=[a-z])[._\-]+(?=[a-z])/g, '');
-        if (NEWS_CRIME_PATTERN.test(text) || NEWS_CRIME_PATTERN.test(deobfuscated)) return false;
-        if (OTHER_PROVINCE_PATTERN.test(proseOnly) && !item?.province) return false;
+        if (NEWS_CRIME_PATTERN.test(text) || NEWS_CRIME_PATTERN.test(deobfuscated)) return { hardReject: true };
+        if (OTHER_PROVINCE_PATTERN.test(proseOnly) && !item?.province) return { hardReject: true };
 
-        // 1. Khớp đúng Tỉnh đang chọn (Hà Tĩnh chỉ nhận Hà Tĩnh; Nghệ An chỉ nhận Nghệ An)
         const expectedRegion = getSelectedRegion();
         if (item?.province) {
-            if (item.province !== expectedRegion) return false;
+            if (item.province !== expectedRegion) return { hardReject: true };
         } else {
             const okRegion = expectedRegion === 'Hà Tĩnh'
                 ? (HA_TINH_PATTERN.test(text) && !NGHE_AN_PATTERN.test(proseOnly))
                 : (NGHE_AN_PATTERN.test(text) && !HA_TINH_PATTERN.test(proseOnly));
-            if (!okRegion) return false;
+            if (!okRegion) return { hardReject: true };
         }
 
-        // 2. Tách chặt Mua bán vs Cho thuê (chặn Phòng trọ / KTX / Cho thuê lọt vào Mua bán)
+        const isDemand = BUYER_DEMAND_PATTERN.test(proseOnly);
         if (isRentMode()) {
-            if (SALE_IN_RENT_MODE_PATTERN.test(proseOnly)) return false;
-            if (NON_HOUSING_RENT_PATTERN.test(proseOnly)) return false;
-            if (!HOUSING_RENT_ACTION_PATTERN.test(text)) return false;
+            if (NON_HOUSING_RENT_PATTERN.test(proseOnly)) return { hardReject: true };
+            if (SALE_IN_RENT_MODE_PATTERN.test(proseOnly)) return { label: isDemand ? 'DEMAND' : 'OFFER', reason: 'Video mua bán trong chế độ tìm thuê' };
+            if (!HOUSING_RENT_ACTION_PATTERN.test(text)) return { label: isDemand ? 'DEMAND' : 'NOISE', reason: 'Chưa rõ tín hiệu cho thuê' };
         } else {
             const hasExplicitSale = /\b(ban nha|ban dat|can ban|chao ban|gia ban|mua ban|ban lo|ban can|ra bia|sang ten)\b/.test(proseOnly);
-            if (RENT_DORM_ONLY_PATTERN.test(text) && !/\b(ban day tro|ban nha tro)\b/.test(proseOnly)) return false;
-            if (/\b(cho thue|can thue|tim thue)\b/.test(proseOnly) && !hasExplicitSale) return false;
-            if (!item?.loaiBds) return false;
+            if (isDemand && !hasExplicitSale) return { label: 'DEMAND', reason: 'Video Cần mua (khác chiều Bán)' };
+            if (RENT_DORM_ONLY_PATTERN.test(text) && !/\b(ban day tro|ban nha tro)\b/.test(proseOnly)) return { label: 'NOISE', reason: 'Video cho thuê / phòng trọ' };
+            if (/\b(cho thue|can thue|tim thue)\b/.test(proseOnly) && !hasExplicitSale) return { label: 'NOISE', reason: 'Video cho thuê / cần thuê' };
+            if (!item?.loaiBds) return { label: isDemand ? 'DEMAND' : 'NOISE', reason: 'Chưa xác định rõ loại hình BĐS' };
         }
 
-        if (!matchesSelectedCategory(item, text)) return false;
+        if (!matchesSelectedCategory(item, text)) {
+            return { label: item?.contentLabel || 'OFFER', reason: 'Khác phân khúc BĐS đang chọn' };
+        }
 
-        // 3. Loại bỏ video quảng cáo rỗng (không có Giá, không có Diện tích, và Địa chỉ cũng trống hoặc chỉ ghi tên Tỉnh/TP chung chung)
         const hasPrice = Boolean(item?.priceDisplay && item.priceDisplay !== '—');
         const hasArea = item?.area !== null && item?.area !== undefined;
         const addr = (item?.address || '—').trim();
         const hasSpecificAddress = addr !== '—' && !/^(TP Vinh|TP Hà Tĩnh|Nghệ An|Hà Tĩnh)$/i.test(addr);
-        if (!hasPrice && !hasArea && !hasSpecificAddress) return false;
+        if (!hasPrice && !hasArea && !hasSpecificAddress) {
+            return { label: 'NOISE', reason: 'Thiếu giá, diện tích và vị trí chi tiết' };
+        }
 
-        if (el('ttStrictFilter')?.checked && !hasPrice) return false;
+        if (el('ttStrictFilter')?.checked && !hasPrice) {
+            return { label: item?.contentLabel || 'OFFER', reason: 'Chưa bóc tách được Giá' };
+        }
 
-        return true;
+        return null;
     }
 
     function formatArea(area) {
@@ -138,19 +158,72 @@
         return Number(area).toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
     }
 
-    function render(items) {
-        rawItems = items || [];
-        rows = rawItems.filter(isValidRealEstateVideo);
-        const filteredOut = rawItems.length - rows.length;
-        el('ttResultCount').textContent = filteredOut > 0
-            ? `${rows.length} video (đã lọc ${filteredOut}/${rawItems.length})`
-            : `${rows.length} video`;
+    function render(items, backendNoiseItems = rawNoiseItems) {
+        rawItems = Array.isArray(items) ? items : [];
+        rawNoiseItems = Array.isArray(backendNoiseItems) ? backendNoiseItems : [];
+
+        const seenKeys = new Set();
+        const nextClean = [];
+        const nextNoise = [];
+
+        const sortedRaw = [...rawItems].sort((a, b) => parsePostedMs(b) - parsePostedMs(a));
+        const limitCap = getConfiguredLimit();
+
+        for (const item of sortedRaw) {
+            const key = item.id || item.postUrl || (item.text || '').slice(0, 80);
+            if (key && seenKeys.has(key)) continue;
+            if (key) seenKeys.add(key);
+
+            const rejection = classifyFrontendVideoRejection(item);
+            if (!rejection) {
+                if (limitCap <= 0 || nextClean.length < limitCap) {
+                    nextClean.push({ ...item, isNoise: false, contentLabel: item.contentLabel || 'OFFER' });
+                }
+            } else if (!rejection.hardReject) {
+                nextNoise.push({
+                    ...item,
+                    isNoise: true,
+                    contentLabel: rejection.label || item.contentLabel || 'NOISE',
+                    noiseReason: item.noiseReason || rejection.reason
+                });
+            }
+        }
+
+        const sortedBackendNoise = [...rawNoiseItems].sort((a, b) => parsePostedMs(b) - parsePostedMs(a));
+        for (const nItem of sortedBackendNoise) {
+            const key = nItem.id || nItem.postUrl || (nItem.text || '').slice(0, 80);
+            if (key && seenKeys.has(key)) continue;
+            if (key) seenKeys.add(key);
+            nextNoise.push({
+                ...nItem,
+                isNoise: true,
+                contentLabel: nItem.contentLabel || 'NOISE',
+                noiseReason: nItem.noiseReason || 'Phân loại tự động: Nhiễu / nhãn khác'
+            });
+        }
+
+        cleanRows = nextClean;
+        noiseRows = nextNoise.sort((a, b) => parsePostedMs(b) - parsePostedMs(a));
+        if (el('ttNoiseCountBadge')) {
+            el('ttNoiseCountBadge').textContent = `${noiseRows.length} nhiễu`;
+        }
+
+        const showNoise = Boolean(el('ttShowNoise')?.checked);
+        rows = showNoise
+            ? [...cleanRows, ...noiseRows].sort((a, b) => parsePostedMs(b) - parsePostedMs(a))
+            : cleanRows;
+
+        el('ttResultCount').textContent = showNoise && noiseRows.length > 0
+            ? `${cleanRows.length} video chuẩn + ${noiseRows.length} video nhiễu`
+            : noiseRows.length > 0
+                ? `${cleanRows.length} video (ẩn ${noiseRows.length} nhiễu)`
+                : `${cleanRows.length} video`;
         el('ttExport').disabled = !rows.length;
-        el('ttSave').disabled = !rows.length;
+        el('ttSave').disabled = !(cleanRows.length || noiseRows.length);
 
         if (!rows.length) {
-            const emptyMsg = rawItems.length > 0
-                ? `Đã bắt được ${rawItems.length} video TikTok nhưng bị lọc bởi điều kiện giá/vùng (hãy thử tắt công tắc lọc giá ở cột trái).`
+            const emptyMsg = noiseRows.length > 0
+                ? `Đã bắt được ${noiseRows.length} video nghi nhiễu / gán nhãn khác (hãy bật công tắc "Hiện nhiễu / nhãn khác" ở cột trái để xem).`
                 : 'Chưa có dữ liệu nào được trích xuất.';
             el('ttResultsBody').innerHTML = `<tr><td colspan="8" class="text-center text-muted py-5">${emptyMsg}</td></tr>`;
             return;
@@ -159,6 +232,7 @@
         el('ttResultsBody').replaceChildren();
         for (const item of rows) {
             const tr = document.createElement('tr');
+            if (item.isNoise) tr.className = 'table-warning';
             const ts = item.postedAt ? Date.parse(item.postedAt) : NaN;
             const dateStr = Number.isNaN(ts) ? '' : new Date(ts).toLocaleDateString('vi-VN');
 
@@ -168,10 +242,33 @@
             tdContent.style.maxWidth = '380px';
 
             const metaDiv = document.createElement('div');
-            metaDiv.className = 'small text-muted mb-1';
+            metaDiv.className = 'small text-muted mb-1 d-flex flex-wrap align-items-center gap-1';
             const authorLabel = item.authorName || (item.authorId ? `@${item.authorId}` : 'TikTok');
-            metaDiv.textContent = `${authorLabel}${dateStr ? ' · ' + dateStr : ''} · Xem: ${item.playCount ?? 0}`;
+            const authorSpan = document.createElement('span');
+            authorSpan.textContent = `${authorLabel}${dateStr ? ' · ' + dateStr : ''} · Xem: ${item.playCount ?? 0}`;
+            metaDiv.append(authorSpan);
+
+            const tagBadge = document.createElement('span');
+            const labelCode = (item.contentLabel || (item.isNoise ? 'NOISE' : 'OFFER')).toUpperCase();
+            if (item.isNoise || labelCode === 'NOISE') {
+                tagBadge.className = 'badge bg-warning text-dark border';
+                tagBadge.textContent = labelCode === 'DEMAND' ? 'Nhiễu · Cần mua' : labelCode === 'OFFER' ? 'Nhiễu · Bán' : 'Nhiễu';
+            } else if (labelCode === 'DEMAND') {
+                tagBadge.className = 'badge bg-info text-dark';
+                tagBadge.textContent = 'Cần mua';
+            } else {
+                tagBadge.className = 'badge bg-success-subtle text-success border border-success-subtle';
+                tagBadge.textContent = isRentMode() ? 'Cho thuê' : 'Bán';
+            }
+            metaDiv.append(tagBadge);
             tdContent.append(metaDiv);
+
+            if (item.isNoise && item.noiseReason) {
+                const reasonDiv = document.createElement('div');
+                reasonDiv.className = 'small text-warning-emphasis mb-1';
+                reasonDiv.textContent = `Lý do lọc: ${item.noiseReason}`;
+                tdContent.append(reasonDiv);
+            }
 
             const summaryText = (item.caption || item.transcript || item.text || 'Video BĐS TikTok').trim();
             const details = document.createElement('details');
@@ -283,12 +380,18 @@
 
         el('ttStrictFilter').addEventListener('change', async () => {
             syncPriceToggleStorage(el('ttStrictFilter').checked);
-            if (rawItems.length > 0) {
-                render(rawItems);
-                if (el('ttStrictFilter').checked && !runId && rows.length > 0) {
+            if (rawItems.length > 0 || rawNoiseItems.length > 0) {
+                render(rawItems, rawNoiseItems);
+                if (el('ttStrictFilter').checked && !runId && cleanRows.length > 0) {
                     await saveRowsToDatabase(true);
                 }
             }
+        });
+    }
+
+    if (el('ttShowNoise')) {
+        el('ttShowNoise').addEventListener('change', () => {
+            render(rawItems, rawNoiseItems);
         });
     }
 
@@ -298,7 +401,9 @@
         if (isSavingToDb) return;
         const mustHavePrice = Boolean(el('ttStrictFilter')?.checked);
         syncPriceToggleStorage(mustHavePrice);
-        const itemsToSave = mustHavePrice ? rows.filter(hasExtractedPrice) : rows;
+        const cleanToSave = mustHavePrice ? cleanRows.filter(hasExtractedPrice) : cleanRows;
+        const noiseToSave = noiseRows.slice(0, 25);
+        const itemsToSave = [...cleanToSave, ...noiseToSave];
         if (!itemsToSave.length) {
             if (mustHavePrice && !isAuto) {
                 message('Chế độ chỉ giữ video có Giá đang bật: không có video nào có giá hợp lệ để lưu vào database.');
@@ -325,13 +430,13 @@
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.message || 'Không lưu được vào database.');
-            lastAutoSavedCount = rows.length;
+            lastAutoSavedCount = cleanRows.length;
             message(`Đã lưu nóng ${result.saved} video mới & đồng bộ ${result.duplicate} video sẵn có sang "Dữ liệu đã thu thập" (bỏ qua: ${result.skipped}).`);
         } catch (error) {
             message(`Lỗi lưu database: ${error.message}`);
         } finally {
             isSavingToDb = false;
-            if (saveBtn) saveBtn.disabled = !rows.length;
+            if (saveBtn) saveBtn.disabled = !(cleanRows.length || noiseRows.length);
         }
     }
 
@@ -342,9 +447,8 @@
             const result = await request(`TikTokCrawlStatus?runId=${encodeURIComponent(runId)}`, null, 'GET');
             message(result.message || `Trạng thái: ${result.status}`);
             if (Array.isArray(result.items)) {
-                render(result.items);
-                // Tự động lưu nóng ngay khi có video chuẩn mới (không cần đợi đủ 15 video hay đợi kết thúc)
-                if (result.status === 'RUNNING' && rows.length > lastAutoSavedCount && !isSavingToDb) {
+                render(result.items, result.noiseItems || []);
+                if (result.status === 'RUNNING' && cleanRows.length > lastAutoSavedCount && !isSavingToDb) {
                     saveRowsToDatabase(true);
                 }
             }
@@ -353,7 +457,7 @@
                 runId = null;
                 sessionStorage.removeItem('socialBotTikTokRun');
                 setBusy(false);
-                if ((result.status === 'SUCCEEDED' || result.status === 'ABORTED') && rows.length > 0) {
+                if ((result.status === 'SUCCEEDED' || result.status === 'ABORTED') && (cleanRows.length > 0 || noiseRows.length > 0)) {
                     await saveRowsToDatabase(true);
                 }
                 return;
@@ -373,7 +477,7 @@
         }
         lastAutoSavedCount = 0;
         setBusy(true);
-        render([]);
+        render([], []);
         const region = el('ttRegion')?.value || 'Nghệ An';
         currentKeyword = `${kw} (ở ${region})`;
         sessionStorage.setItem('socialBotTikTokKeyword', currentKeyword);

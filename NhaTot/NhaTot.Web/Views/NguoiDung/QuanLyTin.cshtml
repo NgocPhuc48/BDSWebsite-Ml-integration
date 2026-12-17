@@ -2,16 +2,36 @@
 @using NhaTot.Web.Services
 @{
     ViewData["Title"] = "Quản lý tin đăng";
+    var selectedStatus = (ViewBag.SelectedStatus as string ?? "ALL").ToUpperInvariant();
+    var matchCounts = ViewBag.BuyerMatchCounts as Dictionary<long, int> ?? new Dictionary<long, int>();
 }
 
 <div class="container py-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
             <h3 class="fw-bold mb-1">Quản lý tin đăng của bạn</h3>
-            <p class="text-muted small mb-0">Theo dõi trạng thái, nhu cầu tìm mua phù hợp và thông tin các bất động sản đã đăng</p>
+            <p class="text-muted small mb-0">Theo dõi trạng thái duyệt, điều chỉnh giá rao và kích hoạt tìm người mua cho từng tin đăng</p>
         </div>
         <a href="/TinDang/DangTin" class="btn btn-primary fw-semibold rounded-pill px-4">
             <i class="bi bi-plus-lg me-1"></i>Đăng tin mới
+        </a>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <a href="/NguoiDung/QuanLyTin?trangThai=ALL" class="btn btn-sm rounded-pill px-3 @(selectedStatus == "ALL" ? "btn-dark" : "btn-outline-secondary")">
+            Tất cả (@(ViewBag.CountAll ?? 0))
+        </a>
+        <a href="/NguoiDung/QuanLyTin?trangThai=APPROVED" class="btn btn-sm rounded-pill px-3 @(selectedStatus == "APPROVED" ? "btn-success" : "btn-outline-success")">
+            Đã duyệt (@(ViewBag.CountApproved ?? 0))
+        </a>
+        <a href="/NguoiDung/QuanLyTin?trangThai=PENDING" class="btn btn-sm rounded-pill px-3 @(selectedStatus == "PENDING" ? "btn-warning text-dark" : "btn-outline-warning text-dark")">
+            Chờ duyệt (@(ViewBag.CountPending ?? 0))
+        </a>
+        <a href="/NguoiDung/QuanLyTin?trangThai=REJECTED" class="btn btn-sm rounded-pill px-3 @(selectedStatus == "REJECTED" ? "btn-danger" : "btn-outline-danger")">
+            Bị từ chối (@(ViewBag.CountRejected ?? 0))
+        </a>
+        <a href="/NguoiDung/QuanLyTin?trangThai=CLOSED" class="btn btn-sm rounded-pill px-3 @(selectedStatus == "CLOSED" ? "btn-secondary" : "btn-outline-secondary")">
+            Đã đóng (@(ViewBag.CountClosed ?? 0))
         </a>
     </div>
 
@@ -49,9 +69,9 @@
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
-                            <th scope="col" class="ps-4">Tiêu đề</th>
+                            <th scope="col" class="ps-4">Tin đăng</th>
                             <th scope="col">Loại BĐS</th>
-                            <th scope="col">Giá</th>
+                            <th scope="col">Giá rao</th>
                             <th scope="col">Trạng thái</th>
                             <th scope="col">Ngày đăng</th>
                             <th scope="col" class="text-end pe-4">Thao tác</th>
@@ -60,14 +80,27 @@
                     <tbody>
                         @foreach (var item in Model)
                         {
+                            var isApprovedOpen = !item.ClosedAtUtc.HasValue && item.TrangThai == "APPROVED";
+                            var isUnlocked = item.BuyerSearchUnlockedAtUtc.HasValue;
+                            var matchedBuyers = matchCounts.TryGetValue(item.MaTin, out var cnt) ? cnt : 0;
+
                             <tr>
                                 <td class="ps-4">
-                                    <div class="fw-semibold text-truncate" style="max-width: 350px;">
+                                    <a href="/TinDang/ChiTiet/@item.MaTin"
+                                       class="fw-semibold text-dark text-decoration-none d-block text-truncate"
+                                       style="max-width: 360px;"
+                                       title="Xem chi tiết: @item.TieuDe">
                                         @item.TieuDe
-                                    </div>
-                                    <small class="text-muted">
-                                        @(item.MaBdsNavigation?.DiaChiMoTa ?? "")
+                                    </a>
+                                    <small class="text-muted d-block text-truncate" style="max-width: 360px;">
+                                        #@item.MaTin &middot; @(item.MaBdsNavigation?.DiaChiMoTa ?? "Chưa cập nhật địa chỉ")
                                     </small>
+                                    @if (item.TrangThai == "REJECTED" && !string.IsNullOrWhiteSpace(item.LyDoTuChoi))
+                                    {
+                                        <div class="small text-danger bg-danger-subtle border border-danger-subtle rounded-2 px-2 py-1 mt-1" style="max-width: 380px;">
+                                            <i class="bi bi-exclamation-circle-fill me-1"></i><strong>Lý do từ chối:</strong> @item.LyDoTuChoi
+                                        </div>
+                                    }
                                 </td>
                                 <td>@(item.MaBdsNavigation?.MaLoaiBdsNavigation?.TenLoaiBds ?? "BĐS")</td>
                                 <td>
@@ -89,6 +122,12 @@
                                     else if (item.TrangThai == "APPROVED")
                                     {
                                         <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">Đã duyệt</span>
+                                        @if (isUnlocked)
+                                        {
+                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1 ms-1" title="Đã mở khóa Tìm người mua">
+                                                <i class="bi bi-unlock-fill"></i> Đã mở tìm khách
+                                            </span>
+                                        }
                                     }
                                     else if (item.TrangThai == "REJECTED")
                                     {
@@ -102,19 +141,44 @@
                                 <td>@(item.NgayDang?.ToString("dd/MM/yyyy") ?? "--")</td>
                                 <td class="text-end pe-4 text-nowrap">
                                     <div class="d-inline-flex align-items-center justify-content-end gap-1">
-                                        <a href="/TinDang/ChiTiet/@item.MaTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
-                                            Xem
-                                        </a>
-                                        <a href="/TinDang/NhuCau/@item.MaTin" class="btn btn-sm btn-outline-primary rounded-pill px-3">
-                                            Nhu cầu
-                                        </a>
-                                        @if (!item.ClosedAtUtc.HasValue)
+                                        @if (isApprovedOpen)
                                         {
-                                            <div class="dropdown d-inline-block">
-                                                <button type="button" class="btn btn-sm btn-outline-dark rounded-pill px-2" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Tùy chọn tin đăng">
-                                                    ⋯
-                                                </button>
-                                                <ul class="dropdown-menu dropdown-menu-end shadow-sm border">
+                                            <a href="/TinDang/NhuCau/@item.MaTin"
+                                               class="btn btn-sm @(isUnlocked ? "btn-primary" : "btn-outline-primary") rounded-pill px-3 fw-semibold"
+                                               title="@(isUnlocked ? "Đã mở khóa — Xem & tự bấm quét người mua" : "Mở khóa để xem SĐT & tự bấm quét người mua trên MXH")">
+                                                <i class="bi @(isUnlocked ? "bi-people-fill" : "bi-lock-fill") me-1"></i>Tìm người mua@(matchedBuyers > 0 ? $" ({matchedBuyers})" : "")
+                                            </a>
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-success rounded-pill px-2 btn-open-price-modal"
+                                                    data-id="@item.MaTin"
+                                                    data-title="@item.TieuDe"
+                                                    data-price="@((item.GiaRaoVnd ?? 0m).ToString("0", System.Globalization.CultureInfo.InvariantCulture))">
+                                                <i class="bi bi-tag me-1"></i>Đổi giá
+                                            </button>
+                                        }
+                                        <a href="/TinDang/ChinhSua/@item.MaTin" class="btn btn-sm @(item.TrangThai == "REJECTED" ? "btn-danger" : "btn-outline-dark") rounded-pill px-2">
+                                            <i class="bi bi-pencil-square me-1"></i>@(item.TrangThai == "REJECTED" ? "Sửa & Gửi lại" : "Sửa")
+                                        </a>
+                                        <div class="dropdown d-inline-block">
+                                            <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Tùy chọn khác">
+                                                ⋯
+                                            </button>
+                                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border">
+                                                <li>
+                                                    <a class="dropdown-item small" href="/TinDang/ChiTiet/@item.MaTin">
+                                                        <i class="bi bi-box-arrow-up-right text-secondary me-2"></i>Xem trang chi tiết tin
+                                                    </a>
+                                                </li>
+                                                @if (!isApprovedOpen)
+                                                {
+                                                    <li>
+                                                        <a class="dropdown-item small" href="/TinDang/NhuCau/@item.MaTin">
+                                                            <i class="bi bi-people text-primary me-2"></i>Tìm người mua (chờ tin duyệt)
+                                                        </a>
+                                                    </li>
+                                                }
+                                                @if (!item.ClosedAtUtc.HasValue)
+                                                {
                                                     <li>
                                                         <form asp-controller="TinDang" asp-action="ToggleReceiveDemand" asp-route-id="@item.MaTin" method="post">
                                                             @Html.AntiForgeryToken()
@@ -134,9 +198,21 @@
                                                             </button>
                                                         </form>
                                                     </li>
-                                                </ul>
-                                            </div>
-                                        }
+                                                }
+                                                else
+                                                {
+                                                    <li><hr class="dropdown-divider my-1" /></li>
+                                                    <li>
+                                                        <form asp-controller="TinDang" asp-action="ReopenListing" asp-route-id="@item.MaTin" method="post">
+                                                            @Html.AntiForgeryToken()
+                                                            <button type="submit" class="dropdown-item small text-success">
+                                                                <i class="bi bi-arrow-clockwise me-2"></i>Mở lại tin đăng
+                                                            </button>
+                                                        </form>
+                                                    </li>
+                                                }
+                                            </ul>
+                                        </div>
                                     </div>
                                 </td>
                             </tr>
@@ -149,3 +225,54 @@
         @await Html.PartialAsync("_Pagination", ViewBag.Pagination as NhaTot.Web.Models.PaginationViewModel)
     }
 </div>
+
+<!-- Modal Đổi Giá Nhanh (Ghi LichSuGiaTin + Kích hoạt Bẫy Giá) -->
+<div class="modal fade" id="quickPriceModal" tabindex="-1" aria-labelledby="quickPriceModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <form id="quickPriceForm" method="post" action="/TinDang/CapNhatGia/0">
+                @Html.AntiForgeryToken()
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold" id="quickPriceModalLabel"><i class="bi bi-tag-fill text-success me-2"></i>Cập nhật giá rao bán</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-2" id="quickPriceTitle">-</div>
+                    <div class="mb-3">
+                        <label for="quickPriceInput" class="form-label small fw-semibold">Giá rao mới (VNĐ) <span class="text-danger">*</span></label>
+                        <input type="number" id="quickPriceInput" name="giaMoiVnd" min="100000" step="any" class="form-control form-control-lg fw-bold text-danger" required />
+                        <div class="form-text small">Hệ thống sẽ lưu vào <strong>Lịch sử điều chỉnh giá</strong> trên trang Chi tiết và tự quét khớp cho khách đang đặt Bẫy Giá.</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Hủy</button>
+                    <button type="submit" class="btn btn-sm btn-success rounded-pill px-4 fw-semibold">Lưu giá mới</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const modalEl = document.getElementById('quickPriceModal');
+            const formEl = document.getElementById('quickPriceForm');
+            const titleEl = document.getElementById('quickPriceTitle');
+            const inputEl = document.getElementById('quickPriceInput');
+            document.querySelectorAll('.btn-open-price-modal').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const id = btn.getAttribute('data-id');
+                    const title = btn.getAttribute('data-title') || '';
+                    const price = btn.getAttribute('data-price') || '';
+                    formEl.action = '/TinDang/CapNhatGia/' + encodeURIComponent(id);
+                    titleEl.textContent = 'Tin #' + id + ': ' + title;
+                    inputEl.value = price;
+                    if (modalEl && window.bootstrap && bootstrap.Modal) {
+                        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                    }
+                });
+            });
+        })();
+    </script>
+}

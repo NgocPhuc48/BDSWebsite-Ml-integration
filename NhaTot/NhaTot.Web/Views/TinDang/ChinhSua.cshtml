@@ -1,0 +1,255 @@
+@model NhaTot.Web.Models.ChinhSuaTinViewModel
+@{
+    ViewData["Title"] = $"Chỉnh sửa tin đăng #{Model.MaTin}";
+    var dsLoai = ViewBag.DanhSachLoaiBds as List<NhaTot.Domain.Entities.LoaiBd> ?? new();
+    var dsTinh = ViewBag.DanhSachTinhThanh as List<NhaTot.Domain.Entities.TinhThanh> ?? new();
+}
+
+<div class="container py-4" style="max-width: 960px;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h3 class="fw-bold text-dark mb-1">
+                <i class="bi bi-pencil-square text-primary me-2"></i>Chỉnh sửa tin đăng #@Model.MaTin
+            </h3>
+            <p class="text-muted small mb-0">Cập nhật thông tin chính xác giúp tin được duyệt nhanh hơn và khớp đúng khách cần mua.</p>
+        </div>
+        <a href="/NguoiDung/QuanLyTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+            <i class="bi bi-arrow-left me-1"></i>Quay lại Quản lý tin
+        </a>
+    </div>
+
+    @if (Model.TrangThaiHienTai == "REJECTED" && !string.IsNullOrWhiteSpace(Model.LyDoTuChoi))
+    {
+        <div class="alert alert-danger rounded-4 shadow-sm mb-4">
+            <div class="fw-bold mb-1"><i class="bi bi-exclamation-octagon-fill me-2"></i>Tin trước đó bị từ chối với lý do:</div>
+            <div>@Model.LyDoTuChoi</div>
+            <div class="small text-muted mt-1">Sau khi sửa và bấm Lưu, tin sẽ tự động gửi kiểm duyệt lại.</div>
+        </div>
+    }
+
+    <form asp-controller="TinDang" asp-action="ChinhSua" asp-route-id="@Model.MaTin" method="post" enctype="multipart/form-data">
+        @Html.AntiForgeryToken()
+        <input type="hidden" asp-for="MaTin" />
+        <div asp-validation-summary="ModelOnly" class="alert alert-danger rounded-3"></div>
+
+        <!-- 1. Thông tin cơ bản -->
+        <div class="card border-0 shadow-sm rounded-4 mb-4">
+            <div class="card-header bg-white py-3 border-bottom fw-bold">
+                <i class="bi bi-card-heading text-primary me-2"></i>1. Thông tin tin rao &amp; Giá
+            </div>
+            <div class="card-body p-4 row g-3">
+                <div class="col-md-4">
+                    <label asp-for="LoaiGiaoDich" class="form-label small fw-semibold">Hình thức giao dịch</label>
+                    <select asp-for="LoaiGiaoDich" class="form-select">
+                        <option value="BAN">Bán bất động sản</option>
+                        <option value="CHO_THUE">Cho thuê bất động sản</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="MaLoaiBds" class="form-label small fw-semibold">Loại bất động sản <span class="text-danger">*</span></label>
+                    <select asp-for="MaLoaiBds" class="form-select" required>
+                        @foreach (var l in dsLoai)
+                        {
+                            <option value="@l.MaLoaiBds">@l.TenLoaiBds</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="GiaRaoVnd" class="form-label small fw-semibold">Giá rao (VNĐ) <span class="text-danger">*</span></label>
+                    <input asp-for="GiaRaoVnd" value="@Model.GiaRaoVnd.ToString("0", System.Globalization.CultureInfo.InvariantCulture)" type="number" step="any" min="100000" class="form-control fw-bold text-danger" required />
+                    <span asp-validation-for="GiaRaoVnd" class="text-danger small"></span>
+                </div>
+
+                <div class="col-12">
+                    <label asp-for="TieuDe" class="form-label small fw-semibold">Tiêu đề tin đăng <span class="text-danger">*</span></label>
+                    <input asp-for="TieuDe" class="form-control" required maxlength="250" />
+                    <span asp-validation-for="TieuDe" class="text-danger small"></span>
+                </div>
+
+                <div class="col-12">
+                    <label asp-for="MoTa" class="form-label small fw-semibold">Mô tả chi tiết <span class="text-danger">*</span></label>
+                    <textarea asp-for="MoTa" rows="5" class="form-control" required></textarea>
+                    <span asp-validation-for="MoTa" class="text-danger small"></span>
+                </div>
+
+                <div class="col-12">
+                    <div class="form-check form-switch">
+                        <input asp-for="ReceiveDemandNotifications" class="form-check-input" />
+                        <label asp-for="ReceiveDemandNotifications" class="form-check-label small fw-semibold">
+                            Nhận email tự động khi có khách cần mua khớp tin này
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. Vị trí & Thông số BĐS -->
+        <div class="card border-0 shadow-sm rounded-4 mb-4">
+            <div class="card-header bg-white py-3 border-bottom fw-bold">
+                <i class="bi bi-geo-alt-fill text-danger me-2"></i>2. Vị trí &amp; Thông số kỹ thuật
+            </div>
+            <div class="card-body p-4 row g-3">
+                <div class="col-md-4">
+                    <label asp-for="MaTinh" class="form-label small fw-semibold">Tỉnh / Thành</label>
+                    <select asp-for="MaTinh" id="editTinh" class="form-select">
+                        @foreach (var t in dsTinh)
+                        {
+                            <option value="@t.MaTinh">@t.TenTinh</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="MaQuanHuyen" class="form-label small fw-semibold">Quận / Huyện</label>
+                    <select asp-for="MaQuanHuyen" id="editQuan" class="form-select" data-selected="@Model.MaQuanHuyen">
+                        <option value="">-- Chọn quận/huyện --</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="MaPhuongXa" class="form-label small fw-semibold">Phường / Xã <span class="text-danger">*</span></label>
+                    <select asp-for="MaPhuongXa" id="editPhuong" class="form-select" data-selected="@Model.MaPhuongXa" required>
+                        <option value="@Model.MaPhuongXa">Phường/xã hiện tại (#@Model.MaPhuongXa)</option>
+                    </select>
+                </div>
+
+                <div class="col-md-8">
+                    <label asp-for="DiaChiMoTa" class="form-label small fw-semibold">Địa chỉ chi tiết / Đường</label>
+                    <input asp-for="DiaChiMoTa" class="form-control" placeholder="VD: Đường Nguyễn Viết Xuân, gần Đại học Y..." />
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="TenDuAn" class="form-label small fw-semibold">Tên dự án (nếu có)</label>
+                    <input asp-for="TenDuAn" class="form-control" />
+                </div>
+
+                <div class="col-md-3">
+                    <label asp-for="DienTichDatM2" class="form-label small fw-semibold">Diện tích đất (m²) <span class="text-danger">*</span></label>
+                    <input asp-for="DienTichDatM2" value="@Model.DienTichDatM2.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" type="number" step="any" min="0.1" class="form-control" required />
+                    <span asp-validation-for="DienTichDatM2" class="text-danger small"></span>
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="DienTichSuDungM2" class="form-label small fw-semibold">DT sử dụng (m²)</label>
+                    <input asp-for="DienTichSuDungM2" value="@(Model.DienTichSuDungM2?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" type="number" step="any" min="0" class="form-control" />
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="Huong" class="form-label small fw-semibold">Hướng BĐS</label>
+                    <select asp-for="Huong" class="form-select">
+                        <option value="">-- Chọn --</option>
+                        <option value="Đông">Đông</option>
+                        <option value="Tây">Tây</option>
+                        <option value="Nam">Nam</option>
+                        <option value="Bắc">Bắc</option>
+                        <option value="Đông Nam">Đông Nam</option>
+                        <option value="Đông Bắc">Đông Bắc</option>
+                        <option value="Tây Nam">Tây Nam</option>
+                        <option value="Tây Bắc">Tây Bắc</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="PhapLy" class="form-label small fw-semibold">Pháp lý</label>
+                    <input asp-for="PhapLy" class="form-control" placeholder="VD: Sổ đỏ chính chủ" />
+                </div>
+
+                <div class="col-md-3">
+                    <label asp-for="MatTienM" class="form-label small fw-semibold">Mặt tiền (m)</label>
+                    <input asp-for="MatTienM" value="@(Model.MatTienM?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" type="number" step="any" min="0" class="form-control" />
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="DoRongDuongM" class="form-label small fw-semibold">Đường rộng (m)</label>
+                    <input asp-for="DoRongDuongM" value="@(Model.DoRongDuongM?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" type="number" step="any" min="0" class="form-control" />
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="SoTang" class="form-label small fw-semibold">Số tầng</label>
+                    <input asp-for="SoTang" type="number" min="0" class="form-control" />
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="SoPhongNgu" class="form-label small fw-semibold">Số phòng ngủ</label>
+                    <input asp-for="SoPhongNgu" type="number" min="0" class="form-control" />
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. Hình ảnh -->
+        <div class="card border-0 shadow-sm rounded-4 mb-4">
+            <div class="card-header bg-white py-3 border-bottom fw-bold">
+                <i class="bi bi-images text-success me-2"></i>3. Hình ảnh bất động sản
+            </div>
+            <div class="card-body p-4">
+                @if (Model.AnhHienTai.Any())
+                {
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        @foreach (var img in Model.AnhHienTai)
+                        {
+                            <img src="@img" alt="Ảnh hiện tại" class="rounded-3 border" style="width:96px;height:72px;object-fit:cover;" onerror="this.style.display='none';" />
+                        }
+                    </div>
+                    <div class="form-check mb-3">
+                        <input asp-for="GiuAnhCu" class="form-check-input" />
+                        <label asp-for="GiuAnhCu" class="form-check-label small fw-semibold">Giữ lại ảnh hiện tại (bỏ tích nếu muốn thay bằng bộ ảnh mới bên dưới)</label>
+                    </div>
+                }
+                <label asp-for="HinhAnhFiles" class="form-label small fw-semibold">Tải thêm ảnh mới (tùy chọn)</label>
+                <input asp-for="HinhAnhFiles" type="file" multiple accept="image/*" class="form-control" />
+            </div>
+        </div>
+
+        <div class="d-flex justify-content-end gap-2">
+            <a href="/NguoiDung/QuanLyTin" class="btn btn-outline-secondary rounded-pill px-4">Hủy</a>
+            <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm">
+                <i class="bi bi-save me-1"></i>Lưu thay đổi &amp; Gửi duyệt
+            </button>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script>
+        (function () {
+            const ddlTinh = document.getElementById('editTinh');
+            const ddlQuan = document.getElementById('editQuan');
+            const ddlPhuong = document.getElementById('editPhuong');
+            const initQuan = ddlQuan?.getAttribute('data-selected') || '';
+            const initPhuong = ddlPhuong?.getAttribute('data-selected') || '';
+
+            async function loadPhuong(maQuan, selectedPhuong) {
+                if (!maQuan) return;
+                try {
+                    const res = await fetch('/Home/GetPhuongXa?maQuanHuyen=' + encodeURIComponent(maQuan));
+                    const list = await res.json();
+                    ddlPhuong.innerHTML = '<option value="">-- Chọn phường/xã --</option>';
+                    list.forEach(p => {
+                        const opt = document.createElement('option');
+                        opt.value = p.maPhuongXa;
+                        opt.textContent = p.tenPhuongXa;
+                        if (String(p.maPhuongXa) === String(selectedPhuong)) opt.selected = true;
+                        ddlPhuong.appendChild(opt);
+                    });
+                } catch { }
+            }
+
+            async function loadQuan(maTinh, selectedQuan, selectedPhuong) {
+                if (!maTinh) return;
+                try {
+                    const res = await fetch('/Home/GetQuanHuyen?maTinh=' + encodeURIComponent(maTinh));
+                    const list = await res.json();
+                    ddlQuan.innerHTML = '<option value="">-- Chọn quận/huyện --</option>';
+                    list.forEach(q => {
+                        const opt = document.createElement('option');
+                        opt.value = q.maQuanHuyen;
+                        opt.textContent = q.tenQuanHuyen;
+                        if (String(q.maQuanHuyen) === String(selectedQuan)) opt.selected = true;
+                        ddlQuan.appendChild(opt);
+                    });
+                    if (ddlQuan.value) await loadPhuong(ddlQuan.value, selectedPhuong);
+                } catch { }
+            }
+
+            if (ddlTinh) {
+                ddlTinh.addEventListener('change', () => loadQuan(ddlTinh.value, '', ''));
+                if (ddlTinh.value) loadQuan(ddlTinh.value, initQuan, initPhuong);
+            }
+            if (ddlQuan) {
+                ddlQuan.addEventListener('change', () => loadPhuong(ddlQuan.value, ''));
+            }
+        })();
+    </script>
+}

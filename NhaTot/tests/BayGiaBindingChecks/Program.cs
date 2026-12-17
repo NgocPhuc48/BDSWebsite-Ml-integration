@@ -837,4 +837,734 @@ if (!(orderedBatch[0].AssignedCreatedAtUtc > orderedBatch[1].AssignedCreatedAtUt
     throw new Exception("OrderCommentsForBatch must produce strictly descending AssignedCreatedAtUtc.");
 }
 
-Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, SalerDealMatcher, newest-first across all modes, noise toggle rules, all 6 Saler intelligence features, buyer-demand, 3-tier location, price tolerance, and newest-first search/comment ordering checks.");
+// --- Facebook GraphQL post target enrichment & comment extraction checks ---
+var gqlFeedPayload = """
+{"data":{"node":{"permalink_url":"https://www.facebook.com/groups/bds/posts/12345/?__cft__[0]=abc","feedback":{"total_comment_count":0}}}}
+{"data":{"node":{"permalink_url":"https://www.facebook.com/groups/bds/posts/12345/","actors":[{"name":"Nguyễn Môi Giới","url":"https://www.facebook.com/mg1"}],"message":{"text":"Cần mua đất Nghi Kim tài chính 2 tỷ 0912345678\nLiên hệ ngay"},"comet_sections":{"context_layout":{"story":{"creation_time":1796870000}},"feedback":{"story":{"feedback_context":{"feedback_target_with_context":{"ufi_renderer":{"feedback":{"comment_count":{"total_count":7}}}}}}}}}}}
+{"data":{"node":{"permalink_url":"https://www.facebook.com/groups/bds/posts/67890/","message_with_entities":{"text":"Bán đất Hưng Bình 100m2"},"creation_time":1796870900,"feedback":{"total_comment_count":2}}}}
+""";
+var gqlTargets = new List<NhaTot.Web.Services.Crawler.FacebookCommentScannerService.FeedPostTarget>();
+var gqlByUrl = new Dictionary<string, NhaTot.Web.Services.Crawler.FacebookCommentScannerService.FeedPostTarget>(StringComparer.OrdinalIgnoreCase);
+NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ExtractFacebookPostTargetsFromJson(gqlFeedPayload, gqlTargets, gqlByUrl, new object());
+if (gqlTargets.Count != 2)
+    throw new Exception($"Expected 2 deduped FeedPostTarget entries, got {gqlTargets.Count}");
+var enrichedFirst = gqlTargets[0];
+if (enrichedFirst.CommentCount != 7
+    || enrichedFirst.AuthorName != "Nguyễn Môi Giới"
+    || !enrichedFirst.FullMessage.Contains("Cần mua đất Nghi Kim")
+    || !enrichedFirst.PostedAtUtc.HasValue
+    || !SalerDealMatcher.IsGenuineBuyerDemand(enrichedFirst.Title, enrichedFirst.FullMessage))
+{
+    throw new Exception($"FeedPostTarget stub enrichment failed: CommentCount={enrichedFirst.CommentCount}, Author={enrichedFirst.AuthorName}, FullMessage={enrichedFirst.FullMessage}");
+}
+
+var gqlCommentsPayload = """
+{"data":{"comment":{"author":{"id":"1000111222","name":"Trần Văn B"},"body":{"text":"ib giá 0987654321"},"created_time":1796860000}}}
+{"data":{"comment":{"author":{"id":"1000111222","name":"Trần Văn B"},"preferred_body":{"text":"ib giá 0987654321"},"created_time":1796860000}}}
+{"data":{"comment":{"author":{"name":"Lê Thị C","url":"https://www.facebook.com/lethic"},"preferred_body":{"text":"xin vị trí lô này ạ?"},"created_time":1796870000}}}
+{"data":{"post_only":{"author":{"name":"Page Owner"},"message":{"text":"Không phải comment"}}}}
+""";
+var extractedGqlComments = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ExtractFacebookCommentsFromJson(gqlCommentsPayload, new DateTime(2026, 12, 12, 18, 0, 0, DateTimeKind.Utc));
+if (extractedGqlComments.Count != 2
+    || extractedGqlComments[0].CommenterName != "Lê Thị C"
+    || extractedGqlComments[1].CommenterName != "Trần Văn B"
+    || extractedGqlComments[1].CommenterUid != "1000111222")
+{
+    throw new Exception($"ExtractFacebookCommentsFromJson mismatch: count={extractedGqlComments.Count}");
+}
+
+// --- Verify crawled demand & offer timestamps prefer original NgayDangNguon over re-crawl NgayThuThap ---
+var oldPostTime = new DateTime(2026, 10, 1, 8, 0, 0, DateTimeKind.Utc);
+var recentCrawlTime = new DateTime(2026, 12, 12, 18, 0, 0, DateTimeKind.Utc);
+var crawledOfferTimeRow = new NhaTot.Domain.Entities.DuLieuThuThap
+{
+    MaDuLieu = 99001,
+    TieuDe = "Bán đất TP Vinh 100m2 giá 2 tỷ",
+    NoiDungGoc = "Bán đất TP Vinh 100m2 giá 2 tỷ 0912345678",
+    Urltin = "https://www.tiktok.com/@test/video/123",
+    NgayDangNguon = oldPostTime,
+    NgayThuThap = recentCrawlTime
+};
+var mappedCrawledOffer = SalerDealMatcher.BuildOfferFromCrawledPost(crawledOfferTimeRow, ["Nghệ An"], []);
+var mappedCrawledDemand = SalerDealMatcher.BuildBuyerFromDemandPost(new NhaTot.Domain.Entities.DuLieuThuThap
+{
+    MaDuLieu = 99002,
+    TieuDe = "Cần mua đất Vinh tầm 2 tỷ",
+    NoiDungGoc = "Cần mua đất Vinh tầm 2 tỷ 0912345678",
+    NgayDangNguon = oldPostTime,
+    NgayThuThap = recentCrawlTime
+}, ["Nghệ An"], []);
+if (mappedCrawledOffer.CreatedAtUtc != oldPostTime || mappedCrawledOffer.SourceLabel != "Tool Cào TikTok"
+    || mappedCrawledDemand.CreatedAtUtc != oldPostTime)
+{
+    throw new Exception($"SalerDealMatcher must prefer NgayDangNguon over NgayThuThap and keep TikTok SourceLabel fallback: offer={mappedCrawledOffer.CreatedAtUtc:O}/{mappedCrawledOffer.SourceLabel}, demand={mappedCrawledDemand.CreatedAtUtc:O}");
+}
+
+// --- Pay-per-Match Dual Pitch, Blind Sanitization, Competitor Interception, Auth & BayGia Source Binding checks ---
+if (SalerDealMatcher.MaskPhone("0912345678") != "0912***678")
+    throw new Exception($"MaskPhone failed: {SalerDealMatcher.MaskPhone("0912345678")}");
+
+var compBuyer = new SalerBuyerDemandDto
+{
+    DemandKey = "LEAD_888",
+    BuyerName = "Nguyễn Văn Khách",
+    BuyerPhone = "0988777666",
+    Ward = "Phường Hưng Dũng",
+    Province = "Tỉnh Nghệ An",
+    BudgetMaxVnd = 2_600_000_000m,
+    ChannelName = "BĐS Đất Xanh Nghệ An",
+    SummaryText = "ib giá lô này ạ 0988777666"
+};
+var leakyOffer = new SalerSellerOfferDto
+{
+    OfferKey = "CRAWL_777",
+    Title = "Bán đất số nhà 12B ngõ 45 Hưng Dũng 100m2 giá 2.4 tỷ LH 0912345678 https://facebook.com/groups/abc/posts/999",
+    Ward = "Phường Hưng Dũng",
+    District = "Thành phố Vinh",
+    Province = "Tỉnh Nghệ An",
+    PropertyType = "Đất nền",
+    TransactionType = "BAN",
+    Area = 100m,
+    PriceVnd = 2_400_000_000m,
+    PriceDisplay = "2 tỷ 400",
+    IsBargain = true,
+    AiDiffPercent = -12.5,
+    SellerRole = "OWNER",
+    SellerName = "Chủ Nhà Thật",
+    SellerPhone = "0912345678",
+    ListingUrl = "https://facebook.com/groups/abc/posts/999"
+};
+var dualPitch = SalerDealMatcher.BuildStructuredDualPitch(
+    compBuyer,
+    leakyOffer,
+    92,
+    ["Đúng phường/xã (Tầng 1)", "Giá sát ngân sách"],
+    "NT-261216-ABCD");
+
+if (!dualPitch.IsCompetitorInterception || dualPitch.CompetitorChannelName != "BĐS Đất Xanh Nghệ An")
+    throw new Exception("BuildStructuredDualPitch failed competitor channel interception detection.");
+if (dualPitch.BuyerPitch.Contains("0912345678", StringComparison.Ordinal)
+    || dualPitch.BuyerPitch.Contains("facebook.com", StringComparison.OrdinalIgnoreCase)
+    || dualPitch.BuyerPitch.Contains("12B", StringComparison.OrdinalIgnoreCase)
+    || dualPitch.BuyerPitch.Contains("ngõ 45", StringComparison.OrdinalIgnoreCase)
+    || dualPitch.BuyerPitch.Contains("/Keo/", StringComparison.OrdinalIgnoreCase)
+    || !dualPitch.BuyerPitch.Contains("12.5%", StringComparison.Ordinal))
+{
+    throw new Exception($"BuyerPitch leaked sensitive info, contained /Keo/ link, or missed AI insight: {dualPitch.BuyerPitch}");
+}
+if (dualPitch.SellerPitch.Contains("0988777666", StringComparison.Ordinal)
+    || dualPitch.SellerPitch.Contains("Nguyễn Văn Khách", StringComparison.Ordinal)
+    || dualPitch.SellerPitch.Contains("/Keo/", StringComparison.OrdinalIgnoreCase)
+    || !dualPitch.SellerPitch.Contains("NT-261216-ABCD", StringComparison.Ordinal))
+{
+    throw new Exception($"SellerPitch leaked buyer identity, contained /Keo/ link, or missed deal code: {dualPitch.SellerPitch}");
+}
+
+if (Directory.Exists(webRoot))
+{
+    if (File.Exists(Path.Combine(webRoot, "Controllers", "KeoController.cs"))
+        || Directory.Exists(Path.Combine(webRoot, "Views", "Keo")))
+    {
+        throw new Exception("Unrealistic /Keo self-confirmation controller or views must remain removed.");
+    }
+    var saleRadarView = File.ReadAllText(Path.Combine(webRoot, "Views", "SaleRadar", "Index.cshtml"));
+    if (saleRadarView.Contains("/Keo/", StringComparison.OrdinalIgnoreCase)
+        || saleRadarView.Contains("BienBan", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new Exception("SaleRadar/Index.cshtml must not contain /Keo/ or BienBan links.");
+    }
+}
+
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.UnlockMatchedDeal), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.UpdateUnlockedDealStatus), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController), nameof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController.UpdateMatchUnlockFee), typeof(HttpPostAttribute), true, true);
+
+// Verify BayGia TaoMucTieu binds SelectedSources & CustomFacebookUrls cleanly
+{
+    using var scope = provider.CreateScope();
+    var form = new FormCollection(new Dictionary<string, StringValues>
+    {
+        ["FormTao.MaLoaiBds"] = "1",
+        ["FormTao.LoaiGiaoDich"] = "BAN",
+        ["FormTao.NganSachMaxVnd"] = "2000000000",
+        ["FormTao.SelectedSources"] = new StringValues(new[] { "FACEBOOK", "TIKTOK" }),
+        ["FormTao.CustomFacebookUrls"] = "https://www.facebook.com/groups/batdongsannghean247"
+    });
+    var action = new ActionContext(new DefaultHttpContext { RequestServices = scope.ServiceProvider }, new RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
+    var metadata = scope.ServiceProvider.GetRequiredService<IModelMetadataProvider>().GetMetadataForType(typeof(TaoMucTieuBayGiaViewModel));
+    var binder = scope.ServiceProvider.GetRequiredService<IModelBinderFactory>().CreateBinder(new ModelBinderFactoryContext { Metadata = metadata, BindingInfo = binding, CacheToken = parameter });
+    var ctx = DefaultModelBindingContext.CreateBindingContext(action, new FormValueProvider(BindingSource.Form, form, CultureInfo.InvariantCulture), metadata, binding, "FormTao");
+    await binder.BindModelAsync(ctx);
+    var bound = (TaoMucTieuBayGiaViewModel)ctx.Result.Model!;
+    if (bound.SelectedSources == null || bound.SelectedSources.Count != 2
+        || !bound.SelectedSources.Contains("FACEBOOK")
+        || string.IsNullOrWhiteSpace(bound.CustomFacebookUrls))
+    {
+        throw new Exception("TaoMucTieuBayGiaViewModel failed to bind SelectedSources / CustomFacebookUrls.");
+    }
+}
+
+// --- Group 1 User Features: Wallet sign/label helper, Safe role upgrade guard & Auth/CSRF contracts ---
+if (WalletTransactionHelper.GetSignKind("MO_KHOA_KEO_MATCH", 20000m) != "MINUS"
+    || WalletTransactionHelper.GetSignKind("NANG_CAP_PRO", 100000m) != "MINUS"
+    || WalletTransactionHelper.GetSignKind("TAM_GIU_COC", 100000m) != "MINUS"
+    || WalletTransactionHelper.GetSignKind("TRU_DIEM", 50000m) != "MINUS"
+    || WalletTransactionHelper.GetSignKind("NAP_TIEN_QR", 50000m) != "PLUS"
+    || WalletTransactionHelper.GetSignKind("HOAN_COC", 100000m) != "PLUS"
+    || WalletTransactionHelper.GetSignKind("CHO_DUYET_NAP", 100000m) != "PENDING"
+    || WalletTransactionHelper.GetSignKind("TU_CHOI_NAP", 100000m) != "REJECTED"
+    || WalletTransactionHelper.GetLabel("MO_KHOA_KEO_MATCH") != "Mở khóa Kèo Match")
+{
+    throw new Exception("WalletTransactionHelper sign classification or label mapping failed.");
+}
+
+if (NguoiDungController.ResolveSafeRoleTransition(1, true) != 2
+    || NguoiDungController.ResolveSafeRoleTransition(1, false) != 1
+    || NguoiDungController.ResolveSafeRoleTransition(2, true) != 2
+    || NguoiDungController.ResolveSafeRoleTransition(3, true) != 3
+    || NguoiDungController.ResolveSafeRoleTransition(4, true) != 4
+    || NguoiDungController.ResolveSafeRoleTransition(4, false) != 4)
+{
+    throw new Exception("NguoiDungController.ResolveSafeRoleTransition violated privilege escalation guard.");
+}
+
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.HoSo), typeof(HttpGetAttribute), true, false);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.CapNhatHoSo), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.DoiMatKhau), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.NapTienTest), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(TinDangController), nameof(TinDangController.CapNhatGia), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(TinDangController), nameof(TinDangController.ReopenListing), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController), nameof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController.ApproveTopupRequest), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController), nameof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController.RejectTopupRequest), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController), nameof(NhaTot.Web.Areas.Admin.Controllers.QuanLyViController.ToggleAutoApproveDemo), typeof(HttpPostAttribute), true, true);
+
+var editGet = typeof(TinDangController).GetMethod(nameof(TinDangController.ChinhSua), [typeof(long), typeof(CancellationToken)]);
+var editPost = typeof(TinDangController).GetMethod(nameof(TinDangController.ChinhSua), [typeof(long), typeof(ChinhSuaTinViewModel), typeof(CancellationToken)]);
+if (editGet == null || !editGet.GetCustomAttributes(typeof(HttpGetAttribute), false).Any()
+    || editPost == null || !editPost.GetCustomAttributes(typeof(HttpPostAttribute), false).Any()
+    || !editPost.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).Any())
+{
+    throw new Exception("TinDangController.ChinhSua GET/POST auth or CSRF attributes missing.");
+}
+
+// --- Group 2 User Features: UserNotificationHelper deep-links, appointment permission rules & Auth/CSRF contracts ---
+if (UserNotificationHelper.GetMeta("LICH_HEN").DefaultUrl != "/NguoiDung/LichHen"
+    || UserNotificationHelper.GetMeta("VI_DIEM").DefaultUrl != "/NguoiDung/QuanLyVi"
+    || UserNotificationHelper.GetMeta("TIN_DANG").DefaultUrl != "/NguoiDung/QuanLyTin"
+    || UserNotificationHelper.GetMeta("BAY_GIA").DefaultUrl != "/BayGia"
+    || UserNotificationHelper.GetMeta("KEO_MATCH").DefaultUrl != "/SaleRadar"
+    || UserNotificationHelper.GetMeta("UNKNOWN_KIND").DefaultUrl != "/NguoiDung/ThongBao")
+{
+    throw new Exception("UserNotificationHelper.GetMeta default URL mapping failed.");
+}
+
+if (UserNotificationHelper.ResolveTargetUrl("BAY_GIA", "Bẫy Giá tìm thấy 2 tin", "Mục tiêu #88 vừa khớp 2 tin mới.") != "/BayGia/ChiTiet/88"
+    || UserNotificationHelper.ResolveTargetUrl("NHU_CAU", "Có 3 khách mua khớp tin #412", "Chi tiết") != "/TinDang/NhuCau/412"
+    || UserNotificationHelper.ResolveTargetUrl("TIN_DANG", "Tin đăng #501 đã được duyệt hiển thị", "Chi tiết") != "/TinDang/ChiTiet/501"
+    || UserNotificationHelper.ResolveTargetUrl("TIN_DANG", "Tin đăng #501 bị từ chối kiểm duyệt", "Lý do: thiếu ảnh") != "/NguoiDung/QuanLyTin?status=REJECTED"
+    || UserNotificationHelper.ResolveTargetUrl("LICH_HEN", "Khách hẹn xem BĐS #501", "Chi tiết") != "/NguoiDung/LichHen?scope=HOSTED"
+    || UserNotificationHelper.ResolveTargetUrl("LICH_HEN", "Lịch hẹn #10 đã được Chủ tin xác nhận!", "Chi tiết") != "/NguoiDung/LichHen")
+{
+    throw new Exception("UserNotificationHelper.ResolveTargetUrl smart deep-link resolution failed.");
+}
+
+var refNow = new DateTime(2026, 12, 16, 12, 0, 0);
+if (UserNotificationHelper.FormatRelativeTime(refNow.AddSeconds(-15), refNow) != "Vừa xong"
+    || UserNotificationHelper.FormatRelativeTime(refNow.AddMinutes(-8), refNow) != "8 phút trước"
+    || UserNotificationHelper.FormatRelativeTime(refNow.AddHours(-3), refNow) != "3 giờ trước")
+{
+    throw new Exception("UserNotificationHelper.FormatRelativeTime failed.");
+}
+
+// Verify listing owner CAN cancel, confirm, and complete appointments, while strangers cannot
+if (!UserNotificationHelper.CanUserCancelAppointment(userId: 20, maNguoiTao: 10, maNguoiGuiYeuCau: 10, maChuTin: 20, status: "CHO_XAC_NHAN")
+    || !UserNotificationHelper.CanUserCancelAppointment(userId: 10, maNguoiTao: 10, maNguoiGuiYeuCau: 10, maChuTin: 20, status: "DA_XAC_NHAN")
+    || UserNotificationHelper.CanUserCancelAppointment(userId: 99, maNguoiTao: 10, maNguoiGuiYeuCau: 10, maChuTin: 20, status: "CHO_XAC_NHAN")
+    || UserNotificationHelper.CanUserCancelAppointment(userId: 20, maNguoiTao: 10, maNguoiGuiYeuCau: 10, maChuTin: 20, status: "DA_XEM_NHA")
+    || UserNotificationHelper.CanUserCancelAppointment(userId: 20, maNguoiTao: 10, maNguoiGuiYeuCau: 10, maChuTin: 20, status: "DA_HUY"))
+{
+    throw new Exception("UserNotificationHelper.CanUserCancelAppointment authorization or state rule failed.");
+}
+
+if (!UserNotificationHelper.CanOwnerConfirmAppointment(userId: 20, maChuTin: 20, status: "CHO_XAC_NHAN")
+    || UserNotificationHelper.CanOwnerConfirmAppointment(userId: 10, maChuTin: 20, status: "CHO_XAC_NHAN")
+    || UserNotificationHelper.CanOwnerConfirmAppointment(userId: 20, maChuTin: 20, status: "DA_XAC_NHAN")
+    || !UserNotificationHelper.CanOwnerCompleteAppointment(userId: 20, maChuTin: 20, status: "DA_XAC_NHAN")
+    || UserNotificationHelper.CanOwnerCompleteAppointment(userId: 10, maChuTin: 20, status: "DA_XAC_NHAN")
+    || UserNotificationHelper.CanOwnerCompleteAppointment(userId: 20, maChuTin: 20, status: "CHO_XAC_NHAN"))
+{
+    throw new Exception("UserNotificationHelper owner confirm/complete rules failed.");
+}
+
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.XacNhanLichHen), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.HoanThanhLichHen), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.HuyLichHen), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.ThongBao), typeof(HttpGetAttribute), true, false);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.MoThongBao), typeof(HttpGetAttribute), true, false);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.DanhDauDaDoc), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.DanhDauDaDocTatCa), typeof(HttpPostAttribute), true, true);
+AssertAction(typeof(NguoiDungController), nameof(NguoiDungController.BoLuuTin), typeof(HttpPostAttribute), true, true);
+
+// --- Gmail OTP Password Reset, Pay-per-Match Saler Gmail Digest Masking & Channel Email Toggle checks ---
+{
+    var otpSvc = new NhaTot.Web.Services.Email.PasswordResetOtpService();
+    var t0 = new DateTime(2026, 12, 16, 10, 0, 0, DateTimeKind.Utc);
+    var issued = otpSvc.IssueOtp("TestUser@gmail.com", t0);
+    if (!issued.Allowed || string.IsNullOrEmpty(issued.OtpCode) || issued.OtpCode.Length != 6)
+        throw new Exception("PasswordResetOtpService failed to issue 6-digit OTP.");
+
+    var cooldownHit = otpSvc.IssueOtp("testuser@gmail.com", t0.AddSeconds(10));
+    if (cooldownHit.Allowed || cooldownHit.CooldownRemainingSeconds <= 0)
+        throw new Exception("PasswordResetOtpService failed to enforce resend cooldown.");
+
+    var wrongOtp = otpSvc.VerifyAndConsume("testuser@gmail.com", "000000", t0.AddSeconds(15));
+    if (wrongOtp.Valid && issued.OtpCode != "000000")
+        throw new Exception("PasswordResetOtpService accepted wrong OTP.");
+
+    var okVerify = otpSvc.VerifyAndConsume("testuser@gmail.com", issued.OtpCode, t0.AddSeconds(20));
+    if (!okVerify.Valid)
+        throw new Exception($"PasswordResetOtpService rejected valid OTP: {okVerify.ErrorMessage}");
+
+    var replayVerify = otpSvc.VerifyAndConsume("testuser@gmail.com", issued.OtpCode, t0.AddSeconds(25));
+    if (replayVerify.Valid)
+        throw new Exception("PasswordResetOtpService allowed single-use OTP replay!");
+
+    // 5-attempt brute-force lockout
+    var issued2 = otpSvc.IssueOtp("lockout@gmail.com", t0);
+    var badCode = issued2.OtpCode == "111111" ? "222222" : "111111";
+    for (int i = 0; i < 5; i++)
+    {
+        otpSvc.VerifyAndConsume("lockout@gmail.com", badCode, t0.AddMinutes(1));
+    }
+    var afterLockout = otpSvc.VerifyAndConsume("lockout@gmail.com", issued2.OtpCode, t0.AddMinutes(1));
+    if (afterLockout.Valid)
+        throw new Exception("PasswordResetOtpService failed to invalidate OTP after 5 failed attempts.");
+
+    // Saler Gmail Digest MUST mask phone numbers & strip raw contact to protect Pay-per-Match
+    var sampleLead = new NhaTot.Domain.Entities.SocialCommentLead
+    {
+        CommenterName = "Nguyễn Khách Nóng",
+        PhoneNumber = "0912888999",
+        CommentText = "Tôi cần mua lô này, gọi tôi 0912888999 hoặc kết bạn https://facebook.com/khachnong",
+        IntentScore = 92m,
+        PostTitle = "Đất nền Đất Xanh TP Vinh"
+    };
+    var digestHtml = NhaTot.Web.Services.Email.TransactionalEmailService.BuildSalerRadarDigestHtml(
+        "Trần Saler",
+        "Fanpage Đất Xanh Nghệ An",
+        77,
+        [sampleLead],
+        "http://localhost:5000");
+
+    if (digestHtml.Contains("0912888999", StringComparison.Ordinal)
+        || digestHtml.Contains("facebook.com/khachnong", StringComparison.Ordinal)
+        || !digestHtml.Contains("0912***999", StringComparison.Ordinal)
+        || !digestHtml.Contains("channelId=77", StringComparison.Ordinal))
+    {
+        throw new Exception("BuildSalerRadarDigestHtml leaked raw phone/profile URL or missed channel deep-link!");
+    }
+}
+
+AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.ToggleChannelEmail), typeof(HttpPostAttribute), true, true);
+var qmkPost = typeof(TaiKhoanController).GetMethod(nameof(TaiKhoanController.QuenMatKhau), [typeof(QuenMatKhauViewModel)]);
+var dlmkPost = typeof(TaiKhoanController).GetMethod(nameof(TaiKhoanController.DatLaiMatKhau), [typeof(DatLaiMatKhauViewModel)]);
+if (qmkPost == null || !qmkPost.GetCustomAttributes(typeof(HttpPostAttribute), false).Any() || !qmkPost.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).Any()
+    || dlmkPost == null || !dlmkPost.GetCustomAttributes(typeof(HttpPostAttribute), false).Any() || !dlmkPost.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).Any())
+{
+    throw new Exception("TaiKhoanController QuenMatKhau / DatLaiMatKhau POST CSRF attributes missing.");
+}
+
+// --- Admin Overhaul: Consult status normalization, Admin self-lockout guard & Zero-Mojibake static regression check ---
+if (!UserNotificationHelper.IsConsultPending("CHO_XU_LY")
+    || !UserNotificationHelper.IsConsultPending("MOI")
+    || !UserNotificationHelper.IsConsultPending("PENDING")
+    || !UserNotificationHelper.IsConsultPending(null)
+    || !UserNotificationHelper.IsConsultInProgress("DANG_TU_VAN")
+    || !UserNotificationHelper.IsConsultInProgress("IN_PROGRESS")
+    || !UserNotificationHelper.IsConsultClosed("DA_XU_LY")
+    || !UserNotificationHelper.IsConsultClosed("DA_HUY")
+    || !UserNotificationHelper.IsConsultClosed("CLOSED"))
+{
+    throw new Exception("UserNotificationHelper consult status normalization failed.");
+}
+
+if (!NhaTot.Web.Areas.Admin.Controllers.NguoiDungController.IsSelfAdminLockOrDemote(1, 1, isLockToggle: true)
+    || !NhaTot.Web.Areas.Admin.Controllers.NguoiDungController.IsSelfAdminLockOrDemote(1, 1, newRole: 2)
+    || NhaTot.Web.Areas.Admin.Controllers.NguoiDungController.IsSelfAdminLockOrDemote(1, 1, newRole: 4)
+    || NhaTot.Web.Areas.Admin.Controllers.NguoiDungController.IsSelfAdminLockOrDemote(1, 2, isLockToggle: true)
+    || NhaTot.Web.Areas.Admin.Controllers.NguoiDungController.IsSelfAdminLockOrDemote(1, 2, newRole: 1))
+{
+    throw new Exception("Admin NguoiDungController.IsSelfAdminLockOrDemote guard failed.");
+}
+
+{
+    var adminRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "NhaTot.Web", "Areas", "Admin"));
+    if (Directory.Exists(adminRoot))
+    {
+        var mojibakeTokens = new[] { "KhÃ´ng", "Lá»—i", "ThÃªm", "Cáº­p", "Ä‘Äƒng", "Ä Ã£", "PhÆ°á»", "Quáº­n" };
+        foreach (var file in Directory.EnumerateFiles(adminRoot, "*.*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase)))
+        {
+            var text = File.ReadAllText(file);
+            foreach (var bad in mojibakeTokens)
+            {
+                if (text.Contains(bad, StringComparison.Ordinal))
+                    throw new Exception($"Mojibake token '{bad}' detected in {file}!");
+            }
+        }
+    }
+}
+
+// --- Equivalent Property Type Group & Canonical Dropdown Deduplication checks ---
+{
+    var sampleTypes = new[]
+    {
+        (Id: 1, Name: "Đất nền / Đất thổ cư"),
+        (Id: 2, Name: "Nhà phố / Nhà riêng"),
+        (Id: 3, Name: "Căn hộ chung cư"),
+        (Id: 4, Name: "Biệt thự / Liền kề"),
+        (Id: 5, Name: "Mặt bằng / Cửa hàng cho thuê"),
+        (Id: 6, Name: "Nhà"),
+        (Id: 7, Name: "Căn hộ"),
+        (Id: 8, Name: "Chung cư"),
+        (Id: 9, Name: "Đất nền"),
+        (Id: 10, Name: "Biệt thự")
+    };
+
+    if (!BayGiaRecommendationEngine.AreEquivalentTypes(1, "Đất nền / Đất thổ cư", 9, "Đất nền")
+        || !BayGiaRecommendationEngine.AreEquivalentTypes(3, "Căn hộ chung cư", 7, "Căn hộ")
+        || !BayGiaRecommendationEngine.AreEquivalentTypes(3, "Căn hộ chung cư", 8, "Chung cư")
+        || BayGiaRecommendationEngine.AreEquivalentTypes(5, "Mặt bằng / Cửa hàng cho thuê", 6, "Nhà")
+        || BayGiaRecommendationEngine.AreEquivalentTypes(1, "Đất nền / Đất thổ cư", 6, "Nhà"))
+    {
+        throw new Exception("BayGiaRecommendationEngine.AreEquivalentTypes failed group equivalence checks.");
+    }
+
+    var datEquivIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(sampleTypes, 1, null, x => x.Id, x => x.Name);
+    if (!datEquivIds.Contains(1) || !datEquivIds.Contains(9) || datEquivIds.Length != 2)
+        throw new Exception($"Expected equivalent DAT IDs {{1, 9}}, got [{string.Join(", ", datEquivIds)}]");
+
+    var canHoEquivIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(sampleTypes, 3, null, x => x.Id, x => x.Name);
+    if (!canHoEquivIds.Contains(3) || !canHoEquivIds.Contains(7) || !canHoEquivIds.Contains(8) || canHoEquivIds.Length != 3)
+        throw new Exception($"Expected equivalent CAN_HO IDs {{3, 7, 8}}, got [{string.Join(", ", canHoEquivIds)}]");
+
+    var canonical = BayGiaRecommendationEngine.SelectCanonicalPropertyTypes(sampleTypes, x => x.Id, x => x.Name);
+    if (canonical.Count != 5
+        || canonical[0].Id != 9
+        || canonical[1].Id != 6
+        || canonical[2].Id != 7
+        || canonical[3].Id != 10
+        || canonical[4].Id != 5)
+    {
+        throw new Exception($"SelectCanonicalPropertyTypes unexpected order/count: [{string.Join(", ", canonical.Select(c => $"{c.Id}:{c.Name}"))}]");
+    }
+}
+
+// --- SaleRadar Cohesion, Comment Dedupe Without Phone/Ward & Multi-Source/Province/Token Filter checks ---
+{
+    AssertAction(typeof(SaleRadarController), nameof(SaleRadarController.CauHinhExtension), typeof(HttpGetAttribute), true, false);
+
+    var dupCmt1 = new SalerBuyerDemandDto
+    {
+        DemandKey = "COMMENT_43",
+        LeadId = 43,
+        ChannelId = 8,
+        BuyerName = "Duyên Hồ",
+        FacebookProfileUrl = "https://www.facebook.com/duyen.ho.120047",
+        OriginalPostUrl = "https://www.facebook.com/groups/batdongsannghean247/posts/40664507706530417",
+        SummaryText = "Lô sát Lucky Arita này giá thương lượng còn bớt được không anh chị?",
+        IntentScore = 78m,
+        Status = "NEW",
+        CreatedAtUtc = refTs.AddMinutes(-20)
+    };
+    var dupCmt2 = new SalerBuyerDemandDto
+    {
+        DemandKey = "COMMENT_44",
+        LeadId = 44,
+        ChannelId = 8,
+        BuyerName = "Duyên Hồ",
+        FacebookProfileUrl = "https://www.facebook.com/duyen.ho.120047",
+        OriginalPostUrl = "https://www.facebook.com/groups/batdongsannghean247/permalink/40664507706530417",
+        SummaryText = "Lô sát Lucky Arita này giá thương lượng còn bớt được không anh chị?",
+        IntentScore = 82m,
+        Status = "NEW",
+        CreatedAtUtc = refTs.AddMinutes(-5)
+    };
+    var distinctCmt = new SalerBuyerDemandDto
+    {
+        DemandKey = "COMMENT_45",
+        LeadId = 45,
+        ChannelId = 8,
+        BuyerName = "Hoàng Tuấn",
+        SummaryText = "Lô sát Lucky Arita này giá thương lượng còn bớt được không anh chị?",
+        IntentScore = 80m,
+        Status = "NEW",
+        CreatedAtUtc = refTs.AddMinutes(-3)
+    };
+    var dedupedCmts = SalerDealMatcher.DeduplicateBuyers([dupCmt1, dupCmt2, distinctCmt]);
+    if (dedupedCmts.Count != 2 || dedupedCmts.Count(x => x.BuyerName == "Duyên Hồ") != 1)
+        throw new Exception($"DeduplicateBuyers failed to merge identical unkeyed comments: count={dedupedCmts.Count}");
+
+    if (SaleRadarController.NormalizeOfferSourceFilter("nhatot, batdongsan, INVALID") != "NHATOT,BATDONGSAN"
+        || SaleRadarController.NormalizeProvinceFilter("Nghệ An") != "NGHE_AN"
+        || SaleRadarController.NormalizeProvinceFilter("Tỉnh Hà Tĩnh") != "HA_TINH")
+    {
+        throw new Exception("SaleRadarController source/province filter normalization failed.");
+    }
+
+    var nhatotOffer = new SalerSellerOfferDto { OfferKey = "CRAWL_1", SourceDataId = 1, SourceLabel = "NhaTot.com (Playwright)", Title = "Bán lô góc mặt đường Nguyễn Văn Cừ", Ward = "Phường Hưng Bình", Province = "Tỉnh Nghệ An", PropertyType = "Đất nền" };
+    var fbOffer = new SalerSellerOfferDto { OfferKey = "CRAWL_2", SourceDataId = 2, SourceLabel = "Facebook (Playwright)", Title = "Đất Hưng Bình chính chủ", Ward = "Phường Hưng Bình", Province = "Tỉnh Nghệ An", PropertyType = "Đất nền" };
+
+    if (!SaleRadarController.MatchesSourceFilterSet("NHATOT,BATDONGSAN", SaleRadarController.ResolveOfferPlatformCode(nhatotOffer), true)
+        || SaleRadarController.MatchesSourceFilterSet("NHATOT,BATDONGSAN", SaleRadarController.ResolveOfferPlatformCode(fbOffer), true))
+    {
+        throw new Exception("SaleRadarController.MatchesSourceFilterSet failed multi-source crawl filter check.");
+    }
+
+    var normHungBinh = SalerDealMatcher.NormalizeKey("đất Hưng Bình");
+    if (!SaleRadarController.MatchesTokenizedQuery(normHungBinh, $"{nhatotOffer.Title} {nhatotOffer.Ward} {nhatotOffer.PropertyType}")
+        || SaleRadarController.MatchesTokenizedQuery(normHungBinh, "Căn hộ chung cư Phường Trường Thi Tỉnh Nghệ An"))
+    {
+        throw new Exception("SaleRadarController.MatchesTokenizedQuery failed non-contiguous token matching.");
+    }
+
+    if (!SaleRadarController.MatchesProvinceCode("NGHE_AN", "Tỉnh Nghệ An", null, "Phường Hưng Bình")
+        || SaleRadarController.MatchesProvinceCode("HA_TINH", "Tỉnh Nghệ An", null, "Phường Hưng Bình")
+        || !SaleRadarController.MatchesProvinceCode("HA_TINH", null, null, "Huyện Nghi Xuân"))
+    {
+        throw new Exception("SaleRadarController.MatchesProvinceCode failed province isolation checks.");
+    }
+
+    // --- Part VIII: Paid Seller Buyer Discovery (MoKhoaTimNguoiMua, TimNguoiMuaMxh, MoiKhachBayGiaXemTin) ---
+    AssertAction(typeof(TinDangController), nameof(TinDangController.MoKhoaTimNguoiMua), typeof(HttpPostAttribute), true, true);
+    AssertAction(typeof(TinDangController), nameof(TinDangController.TimNguoiMuaMxh), typeof(HttpPostAttribute), true, true);
+    AssertAction(typeof(TinDangController), nameof(TinDangController.MoiKhachBayGiaXemTin), typeof(HttpPostAttribute), true, true);
+
+    if (WalletTransactionHelper.GetSignKind(WalletTransactionHelper.TypeUnlockBuyerSearch) != "MINUS"
+        || WalletTransactionHelper.GetLabel(WalletTransactionHelper.TypeUnlockBuyerSearch) != "Mở khóa Tìm người mua")
+    {
+        throw new Exception("WalletTransactionHelper MO_TIM_NGUOI_MUA sign/label check failed.");
+    }
+
+    if (UserNotificationHelper.ResolveTargetUrl("GOI_Y_TIN_DANG", "Chủ nhà mời bạn xem tin #2214", "Chi tiết tại /TinDang/ChiTiet/2214") != "/TinDang/ChiTiet/2214")
+    {
+        throw new Exception("UserNotificationHelper GOI_Y_TIN_DANG target URL resolution failed.");
+    }
+
+    if (SellerBuyerDiscoveryService.CanListingUseBuyerDiscovery(new NhaTot.Domain.Entities.TinDang { TrangThai = "PENDING" }, out var pendingReason)
+        || string.IsNullOrWhiteSpace(pendingReason)
+        || SellerBuyerDiscoveryService.CanListingUseBuyerDiscovery(new NhaTot.Domain.Entities.TinDang { TrangThai = "REJECTED" }, out _)
+        || SellerBuyerDiscoveryService.CanListingUseBuyerDiscovery(new NhaTot.Domain.Entities.TinDang { TrangThai = "APPROVED", ClosedAtUtc = DateTime.UtcNow }, out _)
+        || !SellerBuyerDiscoveryService.CanListingUseBuyerDiscovery(new NhaTot.Domain.Entities.TinDang { TrangThai = "APPROVED", ClosedAtUtc = null }, out _))
+    {
+        throw new Exception("SellerBuyerDiscoveryService.CanListingUseBuyerDiscovery status guard failed.");
+    }
+
+    var tier1 = SellerBuyerDiscoveryService.EvaluateLocationTier(122, "hung binh", 1, "vinh", 1, "nghe an", 122, "hung binh", 1, "vinh", 1, "nghe an");
+    var tier2 = SellerBuyerDiscoveryService.EvaluateLocationTier(122, "hung binh", 1, "vinh", 1, "nghe an", 123, "hung dung", 1, "vinh", 1, "nghe an");
+    var tier3 = SellerBuyerDiscoveryService.EvaluateLocationTier(122, "hung binh", 1, "vinh", 1, "nghe an", null, "", 2, "nghi loc", 1, "nghe an");
+    var tierOtherProv = SellerBuyerDiscoveryService.EvaluateLocationTier(122, "hung binh", 1, "vinh", 1, "nghe an", null, "", 10, "ha tinh", 2, "ha tinh");
+    if (tier1.Tier != 1 || tier2.Tier != 2 || tier3.Tier != 3 || tierOtherProv.Tier != 0)
+    {
+        throw new Exception($"SellerBuyerDiscoveryService.EvaluateLocationTier failed: t1={tier1.Tier}, t2={tier2.Tier}, t3={tier3.Tier}, other={tierOtherProv.Tier}");
+    }
+
+    if (!SellerBuyerDiscoveryService.EvaluateBudgetCompatibility(3_600_000_000m, 4_000_000_000m, 4_000_000_000m).IsCompatible
+        || !SellerBuyerDiscoveryService.EvaluateBudgetCompatibility(4_400_000_000m, 4_000_000_000m, 4_000_000_000m).IsCompatible
+        || SellerBuyerDiscoveryService.EvaluateBudgetCompatibility(7_000_000_000m, 4_000_000_000m, 4_000_000_000m).IsCompatible
+        || SellerBuyerDiscoveryService.EvaluateBudgetCompatibility(1_500_000_000m, 4_000_000_000m, 4_000_000_000m).IsCompatible)
+    {
+        throw new Exception("SellerBuyerDiscoveryService.EvaluateBudgetCompatibility tolerance check failed.");
+    }
+
+    if (SellerBuyerDiscoveryService.MaskPhoneForPreview("0923268682") != "0923***682")
+    {
+        throw new Exception("SellerBuyerDiscoveryService.MaskPhoneForPreview failed.");
+    }
+
+    // --- Part IX: Full-System Multi-Actor Cross-Flow & Real-Data Hygiene Guards (BUG-01..BUG-06) ---
+    {
+        // BUG-01: HuggingFace static training rows excluded from CrawlSuggestionService & Admin BayGia
+        var dummyService = new CrawlSuggestionService(null!);
+        var demandProfile = new BayGiaDemandProfile("BAN", 9, "Đất nền", 1, 1, 122, 1_500_000_000m, 3_500_000_000m, 80m, null, null, null, null);
+        var hfPost = new NhaTot.Domain.Entities.DuLieuThuThap
+        {
+            MaDuLieu = 99001,
+            TrangThaiXuLy = "APPROVED",
+            LoaiNoiDungDaDuyet = "OFFER",
+            LoaiGiaoDichDaDuyet = "BAN",
+            MaLoaiBdsDaDuyet = 9,
+            MaPhuongXaDaDuyet = 122,
+            GiaRaoVnd = "2500000000",
+            DienTich = 100m,
+            TieuDe = "Bán đất Hưng Bình mẫu tĩnh",
+            MaNguonNavigation = new NhaTot.Domain.Entities.NguonDuLieu { TenNguon = "HuggingFace vietnam-real-estates-2" }
+        };
+        if (dummyService.EvaluateCrawlDataForDemand(demandProfile, hfPost, "Đất nền", 1, 1, "TP Vinh", "Phường Hưng Bình", "Nghệ An") != null)
+        {
+            throw new Exception("BUG-01 regression: HuggingFace static row must be excluded from EvaluateCrawlDataForDemand.");
+        }
+
+        var realCrawlPost = new NhaTot.Domain.Entities.DuLieuThuThap
+        {
+            MaDuLieu = 99002,
+            TrangThaiXuLy = "APPROVED",
+            LoaiNoiDungDaDuyet = "OFFER",
+            LoaiGiaoDichDaDuyet = "BAN",
+            MaLoaiBdsDaDuyet = 9,
+            MaPhuongXaDaDuyet = 122,
+            GiaRaoVnd = "2500000000",
+            DienTich = 100m,
+            TieuDe = "Bán đất Hưng Bình chính chủ",
+            MaNguonNavigation = new NhaTot.Domain.Entities.NguonDuLieu { TenNguon = "NhaTot.com" }
+        };
+        if (dummyService.EvaluateCrawlDataForDemand(demandProfile, realCrawlPost, "Đất nền", 1, 1, "TP Vinh", "Phường Hưng Bình", "Nghệ An") == null)
+        {
+            throw new Exception("BUG-01 regression: Real NhaTot.com crawled row must still qualify in EvaluateCrawlDataForDemand.");
+        }
+
+        // BUG-02: Unapproved / closed listing visibility protection
+        if (!UserNotificationHelper.CanViewListingDetail("APPROVED", null, 10, null, false)
+            || UserNotificationHelper.CanViewListingDetail("PENDING", null, 10, null, false)
+            || UserNotificationHelper.CanViewListingDetail("PENDING", null, 10, 99, false)
+            || !UserNotificationHelper.CanViewListingDetail("PENDING", null, 10, 10, false)
+            || !UserNotificationHelper.CanViewListingDetail("PENDING", null, 10, 5, true)
+            || UserNotificationHelper.CanViewListingDetail("APPROVED", DateTime.UtcNow, 10, null, false)
+            || !UserNotificationHelper.CanViewListingDetail("APPROVED", DateTime.UtcNow, 10, 10, false))
+        {
+            throw new Exception("BUG-02 regression: UserNotificationHelper.CanViewListingDetail visibility guard failed.");
+        }
+
+        // BUG-03 & BUG-04: Consultation contact fallback & TU_VAN notification routing
+        if (UserNotificationHelper.GetMeta("TU_VAN").Label != "Tư vấn BĐS"
+            || UserNotificationHelper.ResolveTargetUrl("TU_VAN", "Chuyên viên tiếp nhận yêu cầu", "Tư vấn tin #2214 — Nguyễn Văn A") != "/TinDang/ChiTiet/2214"
+            || UserNotificationHelper.ResolveTargetUrl("TU_VAN", "Cập nhật tiến độ", "Yêu cầu #18 đang được xử lý") != "/NguoiDung/LichHen")
+        {
+            throw new Exception("BUG-03 regression: TU_VAN notification meta/URL resolution failed.");
+        }
+
+        var guestParsed = UserNotificationHelper.ResolveConsultationContact(
+            null,
+            null,
+            "Chuyên viên Tư vấn",
+            "0900111222",
+            "[Yêu cầu tư vấn tin #2214 - Họ tên: Trần Khách Vãng Lai - SĐT: 0912345678]: Cần xem đất chiều nay",
+            "Tư vấn tin #2214 — Trần Khách Vãng Lai",
+            creatorVaiTro: 3);
+        if (guestParsed.Name != "Trần Khách Vãng Lai" || guestParsed.Phone != "0912345678")
+        {
+            throw new Exception($"BUG-03 regression: Guest contact extraction failed: Name='{guestParsed.Name}', Phone='{guestParsed.Phone}'");
+        }
+
+        var directBuyerAppt = UserNotificationHelper.ResolveConsultationContact(
+            null,
+            null,
+            "Lê Người Mua",
+            "0987654321",
+            "Xem thực địa buổi sáng",
+            null,
+            creatorVaiTro: 1);
+        if (directBuyerAppt.Name != "Lê Người Mua" || directBuyerAppt.Phone != "0987654321")
+        {
+            throw new Exception($"BUG-04 regression: Direct buyer appointment contact fallback failed: Name='{directBuyerAppt.Name}', Phone='{directBuyerAppt.Phone}'");
+        }
+
+        if (!UserNotificationHelper.IsConsultClosed("DA_HOAN_THANH") || !UserNotificationHelper.IsConsultClosed("DA_DONG"))
+        {
+            throw new Exception("BUG-03 regression: IsConsultClosed must recognize DA_HOAN_THANH and DA_DONG.");
+        }
+
+        // BUG-05 & BUG-06 static source assertions
+        if (Directory.Exists(webRoot))
+        {
+            var homeCs = File.ReadAllText(Path.Combine(webRoot, "Controllers", "HomeController.cs"));
+            if (!homeCs.Contains("SelectCanonicalPropertyTypes", StringComparison.Ordinal)
+                || !homeCs.Contains("WhereTypeIdIn", StringComparison.Ordinal))
+            {
+                throw new Exception("BUG-05 regression: HomeController must use canonical property types and WhereTypeIdIn.");
+            }
+
+            var consultantYcCs = File.ReadAllText(Path.Combine(webRoot, "Areas", "Consultant", "Controllers", "YeuCauTuVanController.cs"));
+            if (!consultantYcCs.Contains("ClosedAtUtc == null", StringComparison.Ordinal)
+                || !consultantYcCs.Contains("WhereTypeIdIn", StringComparison.Ordinal)
+                || !consultantYcCs.Contains("ResolveConsultationContact", StringComparison.Ordinal))
+            {
+                throw new Exception("BUG-03/05 regression: Consultant YeuCauTuVanController missing ClosedAtUtc/WhereTypeIdIn/ResolveConsultationContact.");
+            }
+
+            var dashboardCs = File.ReadAllText(Path.Combine(webRoot, "Areas", "Admin", "Controllers", "DashboardController.cs"));
+            if (!dashboardCs.Contains("TypeUnlockBuyerSearch", StringComparison.Ordinal)
+                || !dashboardCs.Contains("NANG_CAP_PRO", StringComparison.Ordinal)
+                || !dashboardCs.Contains("TongDoanhThuDichVu", StringComparison.Ordinal))
+            {
+                throw new Exception("BUG-06 regression: Admin DashboardController missing full platform service revenue aggregation.");
+            }
+
+            var schemaInitCs = File.ReadAllText(Path.Combine(webRoot, "Services", "SocialBotSchemaInitializer.cs"));
+            if (!schemaInitCs.Contains("READ_COMMITTED_SNAPSHOT ON", StringComparison.Ordinal)
+                || !schemaInitCs.Contains("IX_TinDang_Status_Open_Newest", StringComparison.Ordinal)
+                || !schemaInitCs.Contains("IX_DuLieuThuThap_Admin_Sort", StringComparison.Ordinal))
+            {
+                throw new Exception("BUG-07/09 regression: SocialBotSchemaInitializer missing READ_COMMITTED_SNAPSHOT ON or covering indexes.");
+            }
+
+            var extractionCtrlCs = File.ReadAllText(Path.Combine(webRoot, "Areas", "Admin", "Controllers", "SocialBotExtractionController.cs"));
+            if (!extractionCtrlCs.Contains("Select(x => x.MaDuLieu)", StringComparison.Ordinal)
+                || !extractionCtrlCs.Contains("showNoise", StringComparison.Ordinal))
+            {
+                throw new Exception("BUG-09/Noise regression: SocialBotExtractionController.DuLieu must use ID-first pagination and support showNoise.");
+            }
+
+            // TikTok Snowflake true-date extraction & anti-2025 checks
+            var snowUrlUtc = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc(
+                "https://www.tiktok.com/@thuythaohandan/video/7391066544064744705");
+            var snowIdUtc = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.TryExtractTikTokSnowflakeUtc("7391066544064744705");
+            if (!snowUrlUtc.HasValue || !snowIdUtc.HasValue || snowUrlUtc.Value.Year != 2024 || snowUrlUtc != snowIdUtc)
+            {
+                throw new Exception($"TryExtractTikTokSnowflakeUtc failed to decode true creation date from Snowflake ID: got {snowUrlUtc:O}");
+            }
+
+            var refDec2026 = new DateTime(2026, 12, 17, 3, 0, 0, DateTimeKind.Utc);
+            var parsedUnixStr = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("1797200000", refDec2026);
+            var parsedLoose2025 = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("2025-8-14", refDec2026);
+            var parsedShortMd = NhaTot.Web.Services.Crawler.FacebookCommentScannerService.ParseSocialTimestampUtc("12-16", refDec2026);
+            if (!parsedUnixStr.HasValue || parsedUnixStr.Value.Year != 2026
+                || !parsedLoose2025.HasValue || parsedLoose2025.Value.Year != 2025
+                || !parsedShortMd.HasValue || parsedShortMd.Value.Year != 2026)
+            {
+                throw new Exception($"ParseSocialTimestampUtc failed Unix/loose-YMD/short-MD parsing: unix={parsedUnixStr:O}, y2025={parsedLoose2025:O}, md={parsedShortMd:O}");
+            }
+
+            // Multi-source quota & showNoise presence across all 5 crawler pages
+            var multiCrawlerCs = File.ReadAllText(Path.Combine(webRoot, "Services", "Crawler", "MultiSourcePlaywrightCrawler.cs"));
+            if (multiCrawlerCs.Contains("items.Count >= 3", StringComparison.Ordinal)
+                || !multiCrawlerCs.Contains("BuildExpandedTikTokQueries", StringComparison.Ordinal)
+                || !multiCrawlerCs.Contains("autoPages", StringComparison.Ordinal))
+            {
+                throw new Exception("Crawler quota regression: MultiSourcePlaywrightCrawler must expand TikTok sub-queries and Batdongsan/NhaTot pages up to MaxItemsPerSource.");
+            }
+
+            string[] crawlerViewsRequiringNoiseToggle =
+            [
+                Path.Combine(webRoot, "Views", "SaleRadar", "Index.cshtml"),
+                Path.Combine(webRoot, "Views", "TinDang", "NhuCau.cshtml"),
+                Path.Combine(webRoot, "Views", "BayGia", "ChiTiet.cshtml"),
+                Path.Combine(webRoot, "Areas", "Admin", "Views", "SocialBot", "DuLieu.cshtml"),
+                Path.Combine(webRoot, "Areas", "Admin", "Views", "SocialBot", "ToolCaoDuLieu.cshtml"),
+                Path.Combine(webRoot, "Areas", "Admin", "Views", "SocialBot", "ToolCaoTikTok.cshtml")
+            ];
+            foreach (var viewPath in crawlerViewsRequiringNoiseToggle)
+            {
+                var viewSrc = File.ReadAllText(viewPath);
+                if (!viewSrc.Contains("Hiện nhiễu", StringComparison.Ordinal))
+                    throw new Exception($"Missing 'Hiện nhiễu' toggle in crawler view: {Path.GetFileName(viewPath)}");
+            }
+
+            var duyetViewSrc = File.ReadAllText(Path.Combine(webRoot, "Areas", "Admin", "Views", "SocialBot", "Duyet.cshtml"));
+            if (!duyetViewSrc.Contains("value=\"NOISE\"", StringComparison.Ordinal))
+                throw new Exception("Missing NOISE option in Admin SocialBot Duyet.cshtml.");
+        }
+    }
+}
+
+Console.WriteLine("Passed SaleRadar comment intent, UID+PostUrl dedupe, Dual-Quota limits, SaleRadarController auth, SalerDealMatcher, newest-first across all modes, noise toggle rules, all 6 Saler intelligence features, buyer-demand, 3-tier location, price tolerance, newest-first search/comment/GraphQL extraction, Pay-per-Match dual-pitch/auth, BayGia source-selection, Group-1 user profile/wallet/listing-edit, Group-2 2-way appointments/notifications/saved-listings, Gmail OTP/Saler-Digest/Appointment-Email, Admin overhaul/zero-mojibake, equivalent LoaiBds group, SaleRadar cohesion/live-filter, Paid Seller Buyer Discovery, and Full-System Multi-Actor BUG-01..BUG-06 checks.");

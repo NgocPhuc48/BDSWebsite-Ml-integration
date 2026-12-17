@@ -1,24 +1,22 @@
 @model NhaTot.Web.Models.SellerDemandListViewModel
 @using NhaTot.Web.Services
 @{
-    ViewData["Title"] = $"Nhu cầu mua phù hợp - Tin #{Model.MaTin}";
+    ViewData["Title"] = $"Tìm người mua - Tin #{Model.MaTin}";
     var isClosed = Model.ClosedAtUtc.HasValue;
+    var fbChecked = Model.ActiveSources == null || Model.ActiveSources.Length == 0 || Model.ActiveSources.Contains("FACEBOOK", StringComparer.OrdinalIgnoreCase);
+    var ttChecked = Model.ActiveSources != null && Model.ActiveSources.Contains("TIKTOK", StringComparer.OrdinalIgnoreCase);
+    var currentNhuCauUrl = $"/TinDang/NhuCau/{Model.MaTin}";
 }
 
 <div class="container py-4">
+    <!-- Thanh điều hướng gọn 1 dòng -->
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <a href="/NguoiDung/QuanLyTin" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
             <i class="bi bi-arrow-left me-1"></i>Quay lại quản lý tin
         </a>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <form asp-controller="TinDang" asp-action="TimNguoiMuaMxh" asp-route-id="@Model.MaTin" method="post" class="d-inline" id="demandSearchForm">
-                @Html.AntiForgeryToken()
-                <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3" id="btnDemandSearch">
-                    <i class="bi bi-search me-1"></i>Tìm người cần mua trên MXH (FB / TikTok)
-                </button>
-            </form>
-            <a href="/TinDang/ChiTiet/@Model.MaTin" class="btn btn-sm btn-outline-primary rounded-pill px-3">
-                Xem tin đăng
+            <a href="/TinDang/ChiTiet/@Model.MaTin" class="btn btn-sm btn-outline-dark rounded-pill px-3">
+                <i class="bi bi-box-arrow-up-right me-1"></i>Xem trang tin đăng
             </a>
         </div>
     </div>
@@ -45,10 +43,12 @@
         </div>
     }
 
-    <div class="card border shadow-sm rounded-4 p-4 mb-4 bg-white">
+    <!-- Khối 1: Tóm tắt Tin đăng (1 thẻ sáng, rõ ràng) -->
+    <div class="card border shadow-sm rounded-4 p-3 p-md-4 mb-4 bg-white">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
             <div>
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <span class="badge bg-light text-secondary border rounded-pill">#@Model.MaTin</span>
                     <h4 class="fw-bold text-dark mb-0">@Model.TieuDeTin</h4>
                     @if (isClosed)
                     {
@@ -58,168 +58,544 @@
                     {
                         <span class="badge bg-success-subtle text-success border rounded-pill">Đang hiển thị</span>
                     }
+                    else if (Model.TrangThaiTin == "REJECTED")
+                    {
+                        <span class="badge bg-danger-subtle text-danger border rounded-pill">Bị từ chối</span>
+                    }
                     else
                     {
-                        <span class="badge bg-warning-subtle text-warning border rounded-pill">@Model.TrangThaiTin</span>
+                        <span class="badge bg-warning-subtle text-warning border rounded-pill">Chờ duyệt</span>
+                    }
+
+                    @if (Model.IsUnlocked)
+                    {
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill">
+                            <i class="bi bi-unlock-fill me-1"></i>Đã mở khóa Tìm người mua
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill">
+                            <i class="bi bi-lock-fill me-1"></i>Chưa mở khóa
+                        </span>
                     }
                 </div>
                 <div class="text-muted small">
-                    @(Model.TenLoaiBds ?? "Bất động sản") &middot;
+                    <i class="bi bi-geo-alt me-1"></i>@(Model.TenLoaiBds ?? "Bất động sản") &middot;
                     @(Model.LoaiGiaoDich == "CHO_THUE" ? "Cho thuê" : "Mua bán") &middot;
                     @(Model.TenKhuVuc ?? "Nghệ An / Hà Tĩnh")
                 </div>
             </div>
+
             <div class="text-md-end">
-                <div class="fw-bold text-danger fs-5">
-                    @(Model.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(Model.GiaRaoVnd.Value) : "Liên hệ")
+                <div class="fw-bold text-danger fs-5 mb-1">
+                    @(Model.GiaRaoVnd is > 0 ? RealEstateTextExtractor.FormatVndReadable(Model.GiaRaoVnd.Value) : "Thỏa thuận")
                 </div>
-                <span class="badge rounded-pill @(Model.ReceiveDemandNotifications ? "bg-success-subtle text-success" : "bg-light text-secondary border")">
-                    @(Model.ReceiveDemandNotifications ? "Nhận email nhu cầu: Bật" : "Nhận email nhu cầu: Tắt")
-                </span>
+                @if (!isClosed)
+                {
+                    <form asp-controller="TinDang" asp-action="ToggleReceiveDemand" asp-route-id="@Model.MaTin" method="post" class="d-inline">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="enabled" value="@(Model.ReceiveDemandNotifications ? "false" : "true")" />
+                        <input type="hidden" name="returnUrl" value="@currentNhuCauUrl" />
+                        <button type="submit" class="btn btn-sm rounded-pill px-3 @(Model.ReceiveDemandNotifications ? "btn-outline-success" : "btn-outline-secondary")">
+                            <i class="bi @(Model.ReceiveDemandNotifications ? "bi-bell-fill" : "bi-bell-slash") me-1"></i>
+                            Email báo khách mới: @(Model.ReceiveDemandNotifications ? "Đang bật" : "Đang tắt")
+                        </button>
+                    </form>
+                }
             </div>
         </div>
     </div>
 
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <h5 class="fw-bold text-dark mb-0">
-            <i class="bi bi-people-fill text-primary me-2"></i>Danh sách nhu cầu tìm mua phù hợp
-            <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">@Model.TongNhuCau</span>
-        </h5>
-        @if (Model.TongNhuCau > 0)
+    @if (!Model.IsUnlocked)
+    {
+        <!-- TRẠNG THÁI A: CHƯA MỞ KHÓA (Paywall minh bạch + Xem trước khách khớp đã che SĐT/link) -->
+        <div class="card border-primary border-opacity-25 shadow-sm rounded-4 p-4 mb-4 bg-white" id="paywallUnlockCard">
+            <div class="row g-4 align-items-center">
+                <div class="col-lg-7">
+                    <div class="d-inline-flex align-items-center gap-2 badge bg-primary-subtle text-primary rounded-pill px-3 py-2 mb-2">
+                        <i class="bi bi-stars"></i> Dịch vụ Tìm Người Mua Thực Tế theo Tin Đăng
+                    </div>
+                    <h5 class="fw-bold text-dark mb-2">
+                        Hiện có <span class="text-primary">@Model.TongNhuCau người mua tiềm năng</span> phù hợp với tin #@Model.MaTin
+                    </h5>
+                    <ul class="list-unstyled small text-secondary mb-0 d-grid gap-2">
+                        <li>
+                            <i class="bi bi-check-circle-fill text-success me-2"></i>
+                            <strong>Người dùng chủ động tự bấm quét thật</strong> bài đăng &amp; bình luận hỏi mua mới nhất trên Facebook / TikTok (tối đa @Model.DailyScanLimit lượt/ngày/tin).
+                        </li>
+                        <li>
+                            <i class="bi bi-check-circle-fill text-success me-2"></i>
+                            <strong>Mở toàn bộ SĐT, Zalo &amp; Link bài gốc</strong> của khách mua công khai, kèm mẫu lời chào lịch sự dẫn thẳng về tin đăng của bạn.
+                        </li>
+                        <li>
+                            <i class="bi bi-check-circle-fill text-success me-2"></i>
+                            <strong>Kết nối 2 chiều với khách đặt cọc Bẫy Giá</strong> trên sàn qua thông báo mời xem tin (giữ kín SĐT cá nhân).
+                        </li>
+                    </ul>
+                </div>
+
+                <div class="col-lg-5">
+                    <div class="border rounded-4 p-3 p-md-4 bg-light">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small text-muted">Phí mở khóa trọn đời tin đăng</span>
+                            @if (Model.IsProFreeUnlock)
+                            {
+                                <span class="badge bg-success text-white rounded-pill">Đặc quyền Gói Pro / Admin</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-primary-subtle text-primary rounded-pill">Mở 1 lần duy nhất</span>
+                            }
+                        </div>
+
+                        <div class="fs-3 fw-bold text-dark mb-1">
+                            @(Model.IsProFreeUnlock ? "0 đ (Miễn phí)" : $"{Model.UnlockFeePoints:N0} đ")
+                        </div>
+                        <div class="small text-muted mb-3">
+                            Số dư Ví hiện tại: <strong class="text-dark">@Model.WalletBalancePoints.ToString("N0") đ</strong>
+                        </div>
+
+                        @if (!Model.CanUnlockListing)
+                        {
+                            <div class="alert alert-warning small py-2 px-3 rounded-3 mb-2">
+                                <i class="bi bi-shield-exclamation me-1"></i>@Model.UnlockBlockReason
+                            </div>
+                            <button type="button" class="btn btn-secondary rounded-pill w-100 fw-semibold" disabled>
+                                <i class="bi bi-hourglass-split me-1"></i>Chờ tin được duyệt để kích hoạt
+                            </button>
+                        }
+                        else
+                        {
+                            @if (!Model.HasSufficientBalance)
+                            {
+                                <div class="alert alert-warning small py-2 px-3 rounded-3 mb-2">
+                                    Ví còn thiếu <strong>@((Model.UnlockFeePoints - Model.WalletBalancePoints).ToString("N0")) đ</strong> để mở khóa tính năng này.
+                                </div>
+                                <a href="/NguoiDung/QuanLyVi" class="btn btn-warning rounded-pill w-100 fw-semibold mb-2">
+                                    <i class="bi bi-wallet2 me-1"></i>Nạp thêm vào Ví tài khoản
+                                </a>
+                            }
+
+                            <form asp-controller="TinDang" asp-action="MoKhoaTimNguoiMua" asp-route-id="@Model.MaTin" method="post" id="unlockBuyerSearchForm">
+                                @Html.AntiForgeryToken()
+                                <button type="submit"
+                                        id="btnUnlockBuyerSearch"
+                                        class="btn @(Model.HasSufficientBalance ? "btn-primary" : "btn-outline-secondary btn-sm") rounded-pill w-100 fw-semibold py-2">
+                                    <i class="bi bi-unlock-fill me-1"></i>
+                                    @(Model.IsProFreeUnlock
+                                        ? "Kích hoạt miễn phí Tìm Người Mua"
+                                        : $"Thanh toán & Mở khóa ({Model.UnlockFeePoints:N0} đ)")
+                                </button>
+                            </form>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @if (Model.PreviewLeads.Any())
         {
-            <div class="d-flex flex-wrap align-items-center gap-2">
-                <a href="/TinDang/NhuCau/@Model.MaTin?chiCoLink=false&page=1"
-                   class="btn btn-sm rounded-pill px-3 @(!Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
-                    Tất cả (@Model.TongNhuCau)
-                </a>
-                <a href="/TinDang/NhuCau/@Model.MaTin?chiCoLink=true&page=1"
-                   class="btn btn-sm rounded-pill px-3 @(Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
-                    <i class="bi bi-link-45deg me-1"></i>Chỉ nhu cầu có link liên trang (@Model.TongCoLink)
-                </a>
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="fw-bold text-dark mb-0">
+                    <i class="bi bi-eye text-primary me-1"></i>Xem trước khách mua đang khớp (đã ẩn thông tin liên hệ)
+                </h6>
+                <span class="small text-muted">Hiển thị @Model.PreviewLeads.Count / @Model.TongNhuCau khách phù hợp</span>
+            </div>
+            <div class="row g-3 mb-3">
+                @foreach (var lead in Model.PreviewLeads)
+                {
+                    <div class="col-md-6">
+                        <article class="card border shadow-sm rounded-4 h-100 p-3 bg-white">
+                            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                                <div class="d-flex flex-wrap align-items-center gap-1">
+                                    <span class="badge rounded-pill bg-primary-subtle text-primary">@lead.NguonHienThi</span>
+                                    <span class="badge rounded-pill bg-light text-dark border">@lead.LocationTierLabel</span>
+                                    <span class="badge rounded-pill bg-success-subtle text-success">@lead.DoPhuHopPhanTram.ToString("0.#")% phù hợp</span>
+                                </div>
+                                <small class="text-muted">@(lead.NgayTao?.ToString("dd/MM/yyyy HH:mm") ?? "--")</small>
+                            </div>
+                            <h6 class="fw-bold text-dark mb-2">@lead.TenKhachHangHienThi</h6>
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Ngân sách: @lead.NganSachHienThi</span>
+                                @if (!string.IsNullOrWhiteSpace(lead.KhuVucHienThi))
+                                {
+                                    <span class="badge bg-light text-secondary border">@lead.KhuVucHienThi</span>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(lead.NoiDungNhuCau))
+                            {
+                                <p class="small text-secondary mb-2">@lead.NoiDungNhuCau</p>
+                            }
+                            <div class="mt-auto pt-2 border-top d-flex justify-content-between align-items-center">
+                                <span class="small fw-semibold text-secondary">
+                                    <i class="bi bi-lock-fill text-warning me-1"></i>SĐT: @(lead.SoDienThoaiHienThi ?? "Đã ẩn — Mở khóa để xem")
+                                </span>
+                                <span class="small text-muted">
+                                    <i class="bi bi-link-45deg me-1"></i>Link gốc đã khóa
+                                </span>
+                            </div>
+                        </article>
+                    </div>
+                }
             </div>
         }
-    </div>
-
-    @if (!Model.Leads.Any())
-    {
-        <div class="card border shadow-sm rounded-4 p-5 text-center bg-white">
-            <i class="bi bi-search fs-1 text-muted mb-3"></i>
-            @if (Model.ChiCoLink)
-            {
-                <h5 class="fw-bold text-dark">Không có nhu cầu có link liên trang</h5>
-                <p class="text-muted small mb-0">Hiện chưa có nhu cầu tìm mua nào kèm URL bài gốc. Bạn có thể chuyển về chế độ "Tất cả" để xem toàn bộ danh sách.</p>
-            }
-            else
-            {
-                <h5 class="fw-bold text-dark">Chưa có nhu cầu tìm mua phù hợp</h5>
-                <p class="text-muted small mb-0">Khi có nhu cầu tìm mua đã duyệt khớp loại BĐS, địa bàn và ngân sách, hệ thống sẽ tự động hiển thị tại đây.</p>
-            }
-        </div>
     }
     else
     {
-        <div class="row g-3">
-            @foreach (var lead in Model.Leads)
+        <!-- TRẠNG THÁI B: ĐÃ MỞ KHÓA (Trạm tự bấm quét trực tiếp + Kết quả mới nhất trước) -->
+        <div class="card border shadow-sm rounded-4 p-3 p-md-4 mb-3 bg-white" id="manualBuyerCrawlCard">
+            <form asp-controller="TinDang" asp-action="TimNguoiMuaMxh" asp-route-id="@Model.MaTin" method="post" id="demandSearchForm">
+                @Html.AntiForgeryToken()
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <div class="fw-bold text-dark">
+                        <i class="bi bi-radar text-primary me-1"></i>Tự bấm quét người mua mới nhất trên Mạng xã hội
+                    </div>
+                    <div class="d-flex align-items-center gap-2 small">
+                        <span class="badge bg-light text-dark border rounded-pill px-3 py-1">
+                            Hôm nay: @Model.ScansUsedToday / @Model.DailyScanLimit lượt
+                        </span>
+                        @if (Model.LastScannedAtUtc.HasValue)
+                        {
+                            <span class="text-muted">Lần quét gần nhất: @Model.LastScannedAtUtc.Value.AddHours(7).ToString("dd/MM HH:mm")</span>
+                        }
+                    </div>
+                </div>
+
+                <div class="row g-2 align-items-center">
+                    <div class="col-lg-6">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text bg-light text-secondary"><i class="bi bi-search"></i></span>
+                            <input type="text"
+                                   name="keyword"
+                                   id="buyerCrawlKeyword"
+                                   value="@Model.ActiveKeyword"
+                                   class="form-control"
+                                   placeholder="VD: cần mua đất Hưng Bình Vinh" />
+                        </div>
+                    </div>
+                    <div class="col-lg-3">
+                        <div class="d-flex align-items-center gap-3 px-2 py-1 border rounded-3 bg-light small">
+                            <span class="text-muted fw-semibold">Nguồn:</span>
+                            <div class="form-check form-check-inline mb-0">
+                                <input class="form-check-input" type="checkbox" name="sources" value="FACEBOOK" id="srcFacebook" @(fbChecked ? "checked" : null) />
+                                <label class="form-check-label" for="srcFacebook">Facebook</label>
+                            </div>
+                            <div class="form-check form-check-inline mb-0">
+                                <input class="form-check-input" type="checkbox" name="sources" value="TIKTOK" id="srcTikTok" @(ttChecked ? "checked" : null) />
+                                <label class="form-check-label" for="srcTikTok">TikTok</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-3">
+                        <button type="submit"
+                                class="btn btn-sm btn-primary rounded-pill w-100 fw-semibold py-2"
+                                id="btnDemandSearch"
+                                @(!Model.CanUnlockListing ? "disabled" : null)>
+                            <i class="bi bi-lightning-charge-fill me-1"></i>Quét tìm người mua mới nhất
+                        </button>
+                    </div>
+                </div>
+
+                <details class="mt-2" @(!string.IsNullOrWhiteSpace(Model.ActiveCustomFacebookUrls) ? "open" : null)>
+                    <summary class="small text-primary fw-semibold" style="cursor: pointer;">
+                        Tùy chọn nâng cao: Dán link Group / Fanpage Facebook địa phương cần quét trực tiếp
+                    </summary>
+                    <div class="mt-2">
+                        <input type="text"
+                               name="customFacebookUrls"
+                               id="customFacebookUrlsInput"
+                               value="@Model.ActiveCustomFacebookUrls"
+                               class="form-control form-control-sm"
+                               placeholder="VD: www.facebook.com/groups/batdongsannghean247 (có thể dán nhiều link cách nhau dấu phẩy)" />
+                    </div>
+                </details>
+            </form>
+        </div>
+
+        @if (Model.LastScanSummary is { } scan)
+        {
+            <div class="card border-success border-opacity-25 bg-success-subtle bg-opacity-25 rounded-4 p-3 mb-3" id="buyerScanSummaryBanner">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="small fw-semibold text-dark">
+                        <i class="bi bi-check2-all text-success me-1"></i>
+                        Kết quả phiên quét vừa chạy (<span class="text-primary">@scan.SourcesLabel</span> · từ khóa: <em>"@scan.Keyword"</em>):
+                    </div>
+                    <div class="d-flex flex-wrap gap-2 small">
+                        <span class="badge bg-white text-dark border">Đọc trực tiếp: @scan.RawPostsRead bài/bình luận</span>
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Tín hiệu cần mua: @scan.BuyerCandidatesFound</span>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle">Mới lưu: @scan.NewLeadsInserted</span>
+                        <span class="badge bg-light text-secondary border">Đã có: @scan.DuplicateSkipped</span>
+                    </div>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(scan.Note))
+                {
+                    <div class="small text-muted mt-1">@scan.Note</div>
+                }
+            </div>
+        }
+
+        <!-- Thanh lọc gọn 1 dòng -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h5 class="fw-bold text-dark mb-0 d-inline-flex align-items-center">
+                    <i class="bi bi-people-fill text-primary me-2"></i>Người mua phù hợp
+                    <span class="badge bg-primary-subtle text-primary rounded-pill ms-2">@Model.TongNhuCau</span>
+                </h5>
+                <span class="small text-muted ms-2">Sắp xếp: Mới nhất lên đầu</span>
+            </div>
+
+            @if (Model.TongNhuCau > 0 || Model.TongBaiNhieu > 0 || Model.ShowNoise)
             {
-                var score = lead.DoPhuHopPhanTram;
-                var scoreBadgeClass = score >= 90 ? "bg-success-subtle text-success"
-                    : score >= 80 ? "bg-primary-subtle text-primary"
-                    : "bg-info-subtle text-info-emphasis";
-                var scoreBarClass = score >= 90 ? "bg-success" : score >= 80 ? "bg-primary" : "bg-info";
-                <div class="col-md-6">
-                    <article class="card border shadow-sm rounded-4 h-100 p-3 bg-white d-flex flex-column">
-                        <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                            <div class="d-flex flex-wrap align-items-center gap-1">
-                                <span class="badge rounded-pill bg-primary-subtle text-primary">
-                                    @lead.NguonHienThi
-                                </span>
-                                <span class="badge rounded-pill fw-semibold @scoreBadgeClass">
-                                    @score.ToString("0.#")% phù hợp
-                                </span>
-                            </div>
-                            <small class="text-muted">@(lead.NgayTao?.ToString("dd/MM/yyyy HH:mm") ?? "--")</small>
-                        </div>
-                        <div class="progress mb-2" style="height: 4px;">
-                            <div class="progress-bar @scoreBarClass" style="width: @(Math.Clamp(score, 0, 100))%"></div>
-                        </div>
-
-                        <h6 class="fw-bold text-dark mb-2">@lead.TenKhachHangHienThi</h6>
-
-                        <div class="d-flex flex-wrap gap-2 mb-2">
-                            @if (!string.IsNullOrWhiteSpace(lead.NganSachHienThi))
-                            {
-                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
-                                    Ngân sách: @lead.NganSachHienThi
-                                </span>
-                            }
-                            @if (!string.IsNullOrWhiteSpace(lead.DienTichHienThi))
-                            {
-                                <span class="badge bg-light text-dark border">
-                                    Diện tích: @lead.DienTichHienThi
-                                </span>
-                            }
-                        </div>
-
-                        @if (!string.IsNullOrWhiteSpace(lead.NoiDungNhuCau))
-                        {
-                            <p class="small text-dark mb-2">@lead.NoiDungNhuCau</p>
-                        }
-
-                        @if (!string.IsNullOrWhiteSpace(lead.LyDoKhop))
-                        {
-                            <p class="small text-muted mb-2"><i class="bi bi-check2-circle text-success me-1"></i>@lead.LyDoKhop</p>
-                        }
-
-                        <div class="mt-auto pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
-                            <div>
-                                @if (lead.AllowContactShare && !string.IsNullOrWhiteSpace(lead.SoDienThoaiHienThi))
-                                {
-                                    <a href="tel:@lead.SoDienThoaiHienThi" class="btn btn-sm btn-success rounded-pill px-3">
-                                        <i class="bi bi-telephone-fill me-1"></i>@lead.SoDienThoaiHienThi
-                                    </a>
-                                }
-                                else if (!lead.AllowContactShare)
-                                {
-                                    <span class="small text-muted">
-                                        <i class="bi bi-shield-lock me-1"></i>Người mua chưa chia sẻ SĐT trực tiếp
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span class="small text-muted">Chưa có SĐT</span>
-                                }
-                            </div>
-                            <div>
-                                @if (!string.IsNullOrWhiteSpace(lead.UrlNguon))
-                                {
-                                    <a href="@lead.UrlNguon" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill px-3">
-                                        <i class="bi bi-box-arrow-up-right me-1"></i>Xem bài gốc
-                                    </a>
-                                }
-                                else
-                                {
-                                    <span class="small text-muted">Chưa có URL nguồn</span>
-                                }
-                            </div>
-                        </div>
-                    </article>
+                var noiseParam = Model.ShowNoise ? "true" : "false";
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                    <a href="/TinDang/NhuCau/@Model.MaTin?tier=0&onlyContactable=false&chiCoLink=false&showNoise=@noiseParam&page=1"
+                       class="btn btn-sm rounded-pill px-3 @(Model.SelectedTier == 0 && !Model.OnlyContactable && !Model.ChiCoLink ? "btn-dark" : "btn-outline-secondary")">
+                        Tất cả (@Model.TongNhuCau)
+                    </a>
+                    @if (Model.TongTang1 > 0)
+                    {
+                        <a href="/TinDang/NhuCau/@Model.MaTin?tier=1&onlyContactable=@(Model.OnlyContactable ? "true" : "false")&chiCoLink=@(Model.ChiCoLink ? "true" : "false")&showNoise=@noiseParam&page=1"
+                           class="btn btn-sm rounded-pill px-3 @(Model.SelectedTier == 1 ? "btn-success" : "btn-outline-success")">
+                            Đúng xã/phường (@Model.TongTang1)
+                        </a>
+                    }
+                    @if (Model.TongTang2 > 0)
+                    {
+                        <a href="/TinDang/NhuCau/@Model.MaTin?tier=2&onlyContactable=@(Model.OnlyContactable ? "true" : "false")&chiCoLink=@(Model.ChiCoLink ? "true" : "false")&showNoise=@noiseParam&page=1"
+                           class="btn btn-sm rounded-pill px-3 @(Model.SelectedTier == 2 ? "btn-primary" : "btn-outline-primary")">
+                            Cùng quận/huyện (@Model.TongTang2)
+                        </a>
+                    }
+                    @if (Model.TongTang3 > 0)
+                    {
+                        <a href="/TinDang/NhuCau/@Model.MaTin?tier=3&onlyContactable=@(Model.OnlyContactable ? "true" : "false")&chiCoLink=@(Model.ChiCoLink ? "true" : "false")&showNoise=@noiseParam&page=1"
+                           class="btn btn-sm rounded-pill px-3 @(Model.SelectedTier == 3 ? "btn-secondary" : "btn-outline-secondary")">
+                            Cùng tỉnh (@Model.TongTang3)
+                        </a>
+                    }
+                    <a href="/TinDang/NhuCau/@Model.MaTin?tier=@Model.SelectedTier&onlyContactable=@(!Model.OnlyContactable ? "true" : "false")&chiCoLink=false&showNoise=@noiseParam&page=1"
+                       class="btn btn-sm rounded-pill px-3 @(Model.OnlyContactable ? "btn-primary" : "btn-outline-secondary")">
+                        <i class="bi bi-telephone me-1"></i>Có liên hệ (@Model.TongCoLienHe)
+                    </a>
+                    <a href="/TinDang/NhuCau/@Model.MaTin?tier=@Model.SelectedTier&onlyContactable=false&chiCoLink=@(!Model.ChiCoLink ? "true" : "false")&showNoise=@noiseParam&page=1"
+                       class="btn btn-sm rounded-pill px-3 @(Model.ChiCoLink ? "btn-primary" : "btn-outline-secondary")">
+                        <i class="bi bi-link-45deg me-1"></i>Có link gốc (@Model.TongCoLink)
+                    </a>
+                    <a href="/TinDang/NhuCau/@Model.MaTin?tier=@Model.SelectedTier&onlyContactable=@(Model.OnlyContactable ? "true" : "false")&chiCoLink=@(Model.ChiCoLink ? "true" : "false")&showNoise=@(!Model.ShowNoise ? "true" : "false")&page=1"
+                       id="btnToggleNhuCauNoise"
+                       class="btn btn-sm rounded-pill px-3 @(Model.ShowNoise ? "btn-warning text-dark fw-semibold" : "btn-outline-warning text-dark")"
+                       title="Bật để xem cả bài nghi nhiễu hoặc bài bị gán nhầm nhãn Bán/Nhiễu khi quét">
+                        <i class="bi bi-funnel me-1"></i>Hiện nhiễu (@Model.TongBaiNhieu)
+                    </a>
                 </div>
             }
         </div>
-        @await Html.PartialAsync("_Pagination", Model.Pagination)
+
+        @if (!Model.Leads.Any())
+        {
+            <div class="card border shadow-sm rounded-4 p-5 text-center bg-white">
+                <i class="bi bi-search fs-1 text-muted mb-3"></i>
+                <h5 class="fw-bold text-dark">Chưa có người mua khớp bộ lọc hiện tại</h5>
+                <p class="text-muted small mb-0">
+                    Bạn có thể chọn bộ lọc <strong>"Tất cả"</strong> hoặc bấm nút <strong>"Quét tìm người mua mới nhất"</strong> phía trên để cào trực tiếp từ các hội nhóm Facebook / TikTok địa phương.
+                </p>
+            </div>
+        }
+        else
+        {
+            <div class="row g-3" id="matchedBuyerCardsGrid">
+                @foreach (var lead in Model.Leads)
+                {
+                    var score = lead.DoPhuHopPhanTram;
+                    var scoreBadgeClass = score >= 88 ? "bg-success-subtle text-success"
+                        : score >= 75 ? "bg-primary-subtle text-primary"
+                        : "bg-info-subtle text-info-emphasis";
+                    var tierBadgeClass = lead.LocationTier == 1
+                        ? "bg-success-subtle text-success border border-success-subtle"
+                        : lead.LocationTier == 2
+                            ? "bg-primary-subtle text-primary border border-primary-subtle"
+                            : "bg-light text-secondary border";
+
+                    var intentBadgeLabel = lead.ContentLabel switch
+                    {
+                        "OFFER" => "Gán nhãn: Bán",
+                        "NOISE" => "Gán nhãn: Nhiễu",
+                        _ => Model.LoaiGiaoDich == "CHO_THUE" ? "Cần thuê" : "Cần mua"
+                    };
+                    var intentBadgeClass = lead.IsNoise
+                        ? "bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                        : "bg-success-subtle text-success border border-success-subtle";
+
+                    <div class="col-md-6">
+                        <article class="card @(lead.IsNoise ? "border-warning" : "border") shadow-sm rounded-4 h-100 p-3 bg-white d-flex flex-column buyer-lead-card" data-demand-key="@lead.DemandKey">
+                            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                                <div class="d-flex flex-wrap align-items-center gap-1">
+                                    <span class="badge rounded-pill bg-primary-subtle text-primary">@lead.NguonHienThi</span>
+                                    <span class="badge rounded-pill @intentBadgeClass">@intentBadgeLabel</span>
+                                    <span class="badge rounded-pill @tierBadgeClass">@lead.LocationTierLabel</span>
+                                    @if (!lead.IsNoise)
+                                    {
+                                        <span class="badge rounded-pill fw-semibold @scoreBadgeClass">@score.ToString("0.#")% phù hợp</span>
+                                    }
+                                </div>
+                                <small class="text-muted text-nowrap">@(lead.NgayTao?.ToString("dd/MM/yyyy HH:mm") ?? "--")</small>
+                            </div>
+
+                            <h6 class="fw-bold text-dark mb-2">@lead.TenKhachHangHienThi</h6>
+
+                            <div class="d-flex flex-wrap gap-1 mb-2">
+                                @if (!string.IsNullOrWhiteSpace(lead.NganSachHienThi))
+                                {
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+                                        Ngân sách: @lead.NganSachHienThi
+                                    </span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(lead.DienTichHienThi))
+                                {
+                                    <span class="badge bg-light text-dark border">
+                                        Diện tích: @lead.DienTichHienThi
+                                    </span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(lead.KhuVucHienThi))
+                                {
+                                    <span class="badge bg-light text-secondary border">
+                                        <i class="bi bi-geo-alt me-1"></i>@lead.KhuVucHienThi
+                                    </span>
+                                }
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(lead.NoiDungNhuCau))
+                            {
+                                <p class="small text-dark mb-2">@lead.NoiDungNhuCau</p>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(lead.LyDoKhop))
+                            {
+                                <p class="small text-muted mb-2">
+                                    <i class="bi bi-check2-circle text-success me-1"></i>@lead.LyDoKhop
+                                </p>
+                            }
+
+                            <div class="mt-auto pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                @if (lead.SourceKind == "BAY_GIA" && lead.BayGiaTargetId.HasValue)
+                                {
+                                    <span class="small text-muted">
+                                        <i class="bi bi-shield-lock text-success me-1"></i>Bảo mật SĐT nhà đầu tư Bẫy Giá
+                                    </span>
+                                    @if (lead.AlreadyInvited)
+                                    {
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2">
+                                            <i class="bi bi-check2 me-1"></i>Đã gửi lời mời xem tin
+                                        </span>
+                                    }
+                                    else if (lead.CanSendPlatformInvite)
+                                    {
+                                        <form asp-controller="TinDang" asp-action="MoiKhachBayGiaXemTin" asp-route-id="@Model.MaTin" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="targetId" value="@lead.BayGiaTargetId.Value" />
+                                            <button type="submit" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold btn-invite-baygia">
+                                                <i class="bi bi-send me-1"></i>Mời xem tin
+                                            </button>
+                                        </form>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="d-flex flex-wrap align-items-center gap-1">
+                                        @if (lead.AllowContactShare && !string.IsNullOrWhiteSpace(lead.SoDienThoaiHienThi))
+                                        {
+                                            <a href="tel:@lead.SoDienThoaiHienThi" class="btn btn-sm btn-success rounded-pill px-3">
+                                                <i class="bi bi-telephone-fill me-1"></i>@lead.SoDienThoaiHienThi
+                                            </a>
+                                            @if (!string.IsNullOrWhiteSpace(lead.ZaloUrl))
+                                            {
+                                                <a href="@lead.ZaloUrl" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill px-2">
+                                                    Zalo
+                                                </a>
+                                            }
+                                        }
+                                        else if (!lead.AllowContactShare)
+                                        {
+                                            <span class="small text-muted">
+                                                <i class="bi bi-shield-lock me-1"></i>Người mua chưa chia sẻ SĐT trực tiếp
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <span class="small text-muted">Nhắn trực tiếp qua bài MXH</span>
+                                        }
+                                    </div>
+
+                                    <div class="d-flex flex-wrap align-items-center gap-1">
+                                        @if (!string.IsNullOrWhiteSpace(lead.OutreachMessage))
+                                        {
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-dark rounded-pill px-2 btn-copy-outreach"
+                                                    data-message="@lead.OutreachMessage">
+                                                <i class="bi bi-clipboard me-1"></i>Copy lời chào
+                                            </button>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(lead.UrlNguon))
+                                        {
+                                            <a href="@lead.UrlNguon" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill px-2">
+                                                <i class="bi bi-box-arrow-up-right me-1"></i>Bài gốc
+                                            </a>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </article>
+                    </div>
+                }
+            </div>
+            @await Html.PartialAsync("_Pagination", Model.Pagination)
+        }
     }
 </div>
 
 @section Scripts {
     <script>
-        document.getElementById('demandSearchForm')?.addEventListener('submit', function () {
-            const btn = document.getElementById('btnDemandSearch');
-            if (btn) {
-                setTimeout(() => {
-                    btn.disabled = true;
-                    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang quét MXH...';
-                }, 0);
-            }
-        });
+        (function () {
+            document.getElementById('demandSearchForm')?.addEventListener('submit', function () {
+                const btn = document.getElementById('btnDemandSearch');
+                if (btn) {
+                    setTimeout(function () {
+                        btn.disabled = true;
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang quét trực tiếp MXH...';
+                    }, 0);
+                }
+            });
+
+            document.querySelectorAll('.btn-copy-outreach').forEach(function (btn) {
+                btn.addEventListener('click', async function () {
+                    const msg = btn.getAttribute('data-message') || '';
+                    if (!msg) return;
+                    const originalHtml = btn.innerHTML;
+                    try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            await navigator.clipboard.writeText(msg);
+                        } else {
+                            const ta = document.createElement('textarea');
+                            ta.value = msg;
+                            document.body.appendChild(ta);
+                            ta.select();
+                            document.execCommand('copy');
+                            document.body.removeChild(ta);
+                        }
+                        btn.classList.remove('btn-outline-dark');
+                        btn.classList.add('btn-success');
+                        btn.innerHTML = '<i class="bi bi-check2 me-1"></i>Đã copy lời chào';
+                        setTimeout(function () {
+                            btn.classList.remove('btn-success');
+                            btn.classList.add('btn-outline-dark');
+                            btn.innerHTML = originalHtml;
+                        }, 2200);
+                    } catch (e) {
+                        console.warn('Clipboard fallback error', e);
+                    }
+                });
+            });
+        })();
     </script>
 }

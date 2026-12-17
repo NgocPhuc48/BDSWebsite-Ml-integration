@@ -4,6 +4,8 @@
     var nc = Model.NhuCau;
     var kh = Model.KhachHang;
     var y = Model.YeuCau;
+    var resolvedContact = NhaTot.Web.Services.UserNotificationHelper.ResolveConsultationContact(
+        kh?.HoTen, kh?.SoDienThoai, null, null, y.NoiDung, y.TieuDe);
 }
 
 <!-- Breadcrumb & Back -->
@@ -59,14 +61,14 @@
                 <div class="row g-3">
                     <div class="col-md-6">
                         <span class="text-muted d-block small">Họ và tên khách hàng:</span>
-                        <strong class="fs-6 text-dark">@(kh?.HoTen ?? "Khách hàng")</strong>
+                        <strong class="fs-6 text-dark">@resolvedContact.Name</strong>
                     </div>
                     <div class="col-md-6">
                         <span class="text-muted d-block small">Số điện thoại liên hệ:</span>
-                        @if (!string.IsNullOrEmpty(kh?.SoDienThoai))
+                        @if (!string.IsNullOrEmpty(resolvedContact.Phone))
                         {
-                            <a href="tel:@kh.SoDienThoai" class="fs-6 fw-bold text-success text-decoration-none">
-                                <i class="bi bi-telephone-fill me-1"></i>@kh.SoDienThoai
+                            <a href="tel:@resolvedContact.Phone" class="fs-6 fw-bold text-success text-decoration-none">
+                                <i class="bi bi-telephone-fill me-1"></i>@resolvedContact.Phone
                             </a>
                         }
                         else
@@ -94,7 +96,7 @@
             <div class="card-body p-4">
                 <div class="mb-3">
                     <span class="text-muted d-block small">Tiêu đề yêu cầu:</span>
-                    <h5 class="fw-bold text-primary mb-1">@y.TieuDe</h5>
+                    <h5 class="fw-bold text-primary mb-1">@(string.IsNullOrWhiteSpace(y.TieuDe) ? $"Yêu cầu tư vấn #{y.MaYeuCau}" : y.TieuDe)</h5>
                     @if (!string.IsNullOrEmpty(y.NoiDung))
                     {
                         <p class="text-muted mb-0 small" style="white-space: pre-line;">@y.NoiDung</p>

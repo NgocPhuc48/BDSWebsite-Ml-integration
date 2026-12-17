@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
+using NhaTot.Web.Services;
 
 namespace NhaTot.Web.Areas.Consultant.Controllers
 {
@@ -52,6 +53,7 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
 
             // Hiển thị lịch do chính tư vấn viên tạo HOẶC thuộc yêu cầu tư vấn đã phân công cho tư vấn viên HOẶC các lịch hẹn mới từ khách đặt trên tin đăng (chưa phân công hoặc phân công cho mình)
             var query = _context.LichHens
+                .Include(l => l.MaNguoiTaoNavigation)
                 .Include(l => l.MaYeuCauNavigation)
                     .ThenInclude(y => y!.MaNguoiGuiNavigation)
                 .Include(l => l.MaTinNavigation)
@@ -90,23 +92,38 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
                 }
             }
 
-            var list = await query
+            var rawRows = await query
                 .OrderByDescending(l => l.ThoiGianHen)
-                .Select(l => new LichHenItemDto
+                .ToListAsync();
+
+            var list = rawRows.Select(l =>
+            {
+                var contact = UserNotificationHelper.ResolveConsultationContact(
+                    l.MaYeuCauNavigation?.MaNguoiGuiNavigation?.HoTen,
+                    l.MaYeuCauNavigation?.MaNguoiGuiNavigation?.SoDienThoai,
+                    l.MaNguoiTaoNavigation?.HoTen,
+                    l.MaNguoiTaoNavigation?.SoDienThoai,
+                    $"{l.MaYeuCauNavigation?.NoiDung} {l.GhiChu}",
+                    l.MaYeuCauNavigation?.TieuDe,
+                    l.MaNguoiTaoNavigation?.VaiTro);
+
+                return new LichHenItemDto
                 {
                     MaLichHen = l.MaLichHen,
                     MaYeuCau = l.MaYeuCau,
-                    TieuDeYeuCau = l.MaYeuCauNavigation != null ? l.MaYeuCauNavigation.TieuDe : "",
-                    TenKhachHang = l.MaYeuCauNavigation != null && l.MaYeuCauNavigation.MaNguoiGuiNavigation != null ? l.MaYeuCauNavigation.MaNguoiGuiNavigation.HoTen : "Khách hàng",
-                    SoDienThoaiKhach = l.MaYeuCauNavigation != null && l.MaYeuCauNavigation.MaNguoiGuiNavigation != null ? l.MaYeuCauNavigation.MaNguoiGuiNavigation.SoDienThoai : "",
+                    TieuDeYeuCau = l.MaYeuCauNavigation != null
+                        ? (string.IsNullOrWhiteSpace(l.MaYeuCauNavigation.TieuDe) ? $"Yêu cầu tư vấn #{l.MaYeuCauNavigation.MaYeuCau}" : l.MaYeuCauNavigation.TieuDe)
+                        : "",
+                    TenKhachHang = contact.Name,
+                    SoDienThoaiKhach = contact.Phone ?? "",
                     MaTin = l.MaTin,
                     TieuDeTinDang = l.MaTinNavigation != null ? l.MaTinNavigation.TieuDe : "",
                     ThoiGianHen = l.ThoiGianHen,
                     DiaDiem = l.DiaDiem,
                     TrangThai = l.TrangThai ?? "SAP_DIEN_RA",
                     GhiChu = l.GhiChu
-                })
-                .ToListAsync();
+                };
+            }).ToList();
 
             var vm = new LichHenIndexViewModel
             {

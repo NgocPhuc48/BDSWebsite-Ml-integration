@@ -42,6 +42,8 @@ public partial class NhaTotDbContext : DbContext
 
     public virtual DbSet<UserExtensionApiKey> UserExtensionApiKeys { get; set; }
 
+    public virtual DbSet<SaleDealReferral> SaleDealReferrals { get; set; }
+
     public virtual DbSet<GoiDichVuNguoiDung> GoiDichVuNguoiDungs { get; set; }
 
     public virtual DbSet<KetQuaDanhGiaMoHinh> KetQuaDanhGiaMoHinhs { get; set; }
@@ -1089,6 +1091,52 @@ public partial class NhaTotDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_UserExtensionApiKey_NguoiDung");
+        });
+
+        modelBuilder.Entity<SaleDealReferral>(entity =>
+        {
+            entity.ToTable("SaleDealReferral");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.DealCode).HasMaxLength(24).IsUnicode(false).IsRequired();
+            entity.Property(e => e.PairDedupeKey).HasMaxLength(160).IsUnicode(false).IsRequired();
+            entity.Property(e => e.UnlockFeePoints).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.DemandKey).HasMaxLength(80).IsUnicode(false).IsRequired();
+            entity.Property(e => e.BuyerName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.BuyerPhone).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.BuyerBudgetDisplay).HasMaxLength(150);
+            entity.Property(e => e.BuyerNeedSummary).HasMaxLength(1000);
+            entity.Property(e => e.CompetitorChannelName).HasMaxLength(200);
+            entity.Property(e => e.CompetitorPostTitle).HasMaxLength(500);
+            entity.Property(e => e.OfferKey).HasMaxLength(80).IsUnicode(false).IsRequired();
+            entity.Property(e => e.OfferTitle).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.PropertyType).HasMaxLength(100);
+            entity.Property(e => e.TransactionType).HasMaxLength(20).IsUnicode(false).IsRequired();
+            entity.Property(e => e.Ward).HasMaxLength(150);
+            entity.Property(e => e.District).HasMaxLength(150);
+            entity.Property(e => e.Province).HasMaxLength(150);
+            entity.Property(e => e.AreaM2).HasColumnType("decimal(12, 2)");
+            entity.Property(e => e.AskingPriceVnd).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.AskingPriceDisplay).HasMaxLength(150);
+            entity.Property(e => e.SellerName).HasMaxLength(200);
+            entity.Property(e => e.SellerPhone).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.OriginalOfferUrl).HasMaxLength(1000);
+            entity.Property(e => e.CommissionPercent).HasColumnType("decimal(5, 2)");
+            entity.Property(e => e.BuyerPitchText).HasMaxLength(2500);
+            entity.Property(e => e.SellerPitchText).HasMaxLength(2500);
+            entity.Property(e => e.SellerConfirmedPhoneLast4).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.SellerConfirmedIp).HasMaxLength(64).IsUnicode(false);
+            entity.Property(e => e.SellerCommitmentNote).HasMaxLength(500);
+            entity.Property(e => e.BuyerConfirmedPhoneLast4).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.BuyerConfirmedIp).HasMaxLength(64).IsUnicode(false);
+            entity.Property(e => e.BuyerConfirmNote).HasMaxLength(500);
+            entity.Property(e => e.Status).HasMaxLength(30).IsUnicode(false).IsRequired();
+            entity.HasIndex(e => e.DealCode).IsUnique().HasDatabaseName("UX_SaleDealReferral_DealCode");
+            entity.HasIndex(e => new { e.BrokerUserId, e.PairDedupeKey }).IsUnique().HasDatabaseName("UX_SaleDealReferral_Broker_Pair");
+            entity.HasIndex(e => new { e.BrokerUserId, e.CreatedAtUtc }).HasDatabaseName("IX_SaleDealReferral_Broker_Created");
+            entity.HasOne(d => d.BrokerUserNavigation).WithMany()
+                .HasForeignKey(d => d.BrokerUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_SaleDealReferral_NguoiDung");
         });
 
         OnModelCreatingPartial(modelBuilder);

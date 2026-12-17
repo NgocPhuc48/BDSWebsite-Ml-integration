@@ -49,11 +49,51 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         return !string.IsNullOrEmpty(tNorm) && !string.IsNullOrEmpty(sNorm) && (tNorm.Contains(sNorm) || sNorm.Contains(tNorm));
     }
 
+    public async Task<(int[] TypeIds, string? ResolvedTypeName)> ResolveEquivalentTypesWithNameAsync(
+        int? typeId,
+        string? typeName = null,
+        CancellationToken ct = default)
+    {
+        if ((typeId is null or <= 0) && string.IsNullOrWhiteSpace(typeName))
+            return ([], typeName);
+
+        var allTypes = await context.LoaiBds.AsNoTracking()
+            .Where(l => l.TrangThai == true)
+            .Select(l => new { l.MaLoaiBds, l.TenLoaiBds })
+            .ToListAsync(ct);
+
+        var resolvedName = typeName;
+        if (string.IsNullOrWhiteSpace(resolvedName) && typeId is > 0)
+        {
+            resolvedName = allTypes.FirstOrDefault(x => x.MaLoaiBds == typeId.Value)?.TenLoaiBds;
+        }
+
+        var ids = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(
+            allTypes,
+            typeId,
+            resolvedName,
+            x => x.MaLoaiBds,
+            x => x.TenLoaiBds);
+
+        return (ids, resolvedName);
+    }
+
+    public async Task<int[]> ResolveEquivalentTypeIdsAsync(
+        int? typeId,
+        string? typeName = null,
+        CancellationToken ct = default)
+    {
+        var (ids, _) = await ResolveEquivalentTypesWithNameAsync(typeId, typeName, ct);
+        return ids;
+    }
+
     public async Task<List<KetQuaKhopItemDto>> FindListingsAsync(int? districtId, int? wardId, int? typeId,
         string transaction, decimal? minimumPrice, decimal? maximumPrice, decimal? minimumArea,
         int? provinceId, IReadOnlyCollection<long> matchedListingIds)
     {
         if (typeId is null or <= 0) return [];
+        var typeIds = await ResolveEquivalentTypeIdsAsync(typeId);
+        if (typeIds.Length == 0) return [];
         var now = DateTime.Now;
         var query = from post in context.TinDangs.AsNoTracking()
                     join property in context.BatDongSans on post.MaBds equals property.MaBds
@@ -61,9 +101,10 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
                     join type in context.LoaiBds on property.MaLoaiBds equals type.MaLoaiBds
                     where post.TrangThai == "APPROVED" && post.ClosedAtUtc == null
                         && (!post.NgayHetHan.HasValue || post.NgayHetHan > now)
-                        && post.LoaiGiaoDich == transaction && property.MaLoaiBds == typeId
+                        && post.LoaiGiaoDich == transaction
                         && ward.TrangThai == true && type.TrangThai == true
                     select new { Post = post, Property = property, Ward = ward, Type = type };
+        query = BayGiaRecommendationEngine.WhereTypeIdIn(query, x => x.Property.MaLoaiBds, typeIds);
         if (wardId is > 0) query = query.Where(x => x.Ward.MaPhuongXa == wardId);
         else if (districtId is > 0) query = query.Where(x => x.Ward.MaQuanHuyen == districtId);
         else if (provinceId is > 0) query = query.Where(x => x.Ward.MaQuanHuyenNavigation != null && x.Ward.MaQuanHuyenNavigation.MaTinh == provinceId);
@@ -91,17 +132,23 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         string transaction, decimal? minimumPrice, decimal? maximumPrice, decimal? minimumArea, int? provinceId)
     {
         if (typeId is null or <= 0) return [];
+        var typeIds = await ResolveEquivalentTypeIdsAsync(typeId);
+        if (typeIds.Length == 0) return [];
         string? provinceName = provinceId is > 0
             ? await context.TinhThanhs.AsNoTracking().Where(t => t.MaTinh == provinceId).Select(t => t.TenTinh).FirstOrDefaultAsync()
             : null;
+        var crawlFreshnessCutoffUtc = DateTime.UtcNow.AddDays(-180);
         var query = from post in context.DuLieuThuThaps.AsNoTracking()
                     join type in context.LoaiBds on post.MaLoaiBdsDaDuyet equals type.MaLoaiBds
                     join w in context.PhuongXas on post.MaPhuongXaDaDuyet equals w.MaPhuongXa into wardGroup
                     from ward in wardGroup.DefaultIfEmpty()
                     where post.TrangThaiXuLy == "APPROVED" && post.LoaiNoiDungDaDuyet == "OFFER"
-                        && post.LoaiGiaoDichDaDuyet == transaction && post.MaLoaiBdsDaDuyet == typeId
+                        && post.LoaiGiaoDichDaDuyet == transaction
+                        && (post.NgayDangNguon ?? post.NgayThuThap) >= crawlFreshnessCutoffUtc
+                        && (post.MaNguonNavigation == null || post.MaNguonNavigation.TenNguon == null || !post.MaNguonNavigation.TenNguon.Contains("HuggingFace"))
                         && (ward == null || ward.TrangThai == true) && type.TrangThai == true
                     select new { Post = post, Ward = ward, Type = type };
+        query = BayGiaRecommendationEngine.WhereTypeIdIn(query, x => x.Post.MaLoaiBdsDaDuyet, typeIds);
         if (wardId is > 0) query = query.Where(x => x.Ward != null && x.Ward.MaPhuongXa == wardId);
         else if (districtId is > 0) query = query.Where(x => x.Ward != null && x.Ward.MaQuanHuyen == districtId);
         else if (provinceId is > 0) query = query.Where(x =>
@@ -154,7 +201,9 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         if (!string.Equals(t.LoaiGiaoDich, demand.TransactionType, StringComparison.OrdinalIgnoreCase))
             return null;
         var b = t.MaBdsNavigation;
-        if (b == null || b.MaLoaiBds != demand.PropertyTypeId) return null;
+        if (b == null || !BayGiaRecommendationEngine.AreEquivalentTypes(
+                demand.PropertyTypeId, demand.PropertyTypeName, b.MaLoaiBds, b.MaLoaiBdsNavigation?.TenLoaiBds))
+            return null;
 
         var ward = b.MaPhuongXaNavigation;
         var dist = ward?.MaQuanHuyenNavigation;
@@ -238,8 +287,13 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         if (demand.PropertyTypeId <= 0 || demand.MaxPrice is <= 0) return null;
         if (demand.MinPrice.HasValue && demand.MaxPrice.HasValue && demand.MinPrice > demand.MaxPrice) return null;
         if (post.TrangThaiXuLy != "APPROVED" || post.LoaiNoiDungDaDuyet != "OFFER") return null;
+        if (post.MaNguonNavigation?.TenNguon != null
+            && post.MaNguonNavigation.TenNguon.Contains("HuggingFace", StringComparison.OrdinalIgnoreCase))
+            return null;
         if (!string.Equals(post.LoaiGiaoDichDaDuyet, demand.TransactionType, StringComparison.OrdinalIgnoreCase)) return null;
-        if (post.MaLoaiBdsDaDuyet != demand.PropertyTypeId) return null;
+        if (!BayGiaRecommendationEngine.AreEquivalentTypes(
+                demand.PropertyTypeId, demand.PropertyTypeName, post.MaLoaiBdsDaDuyet, typeName))
+            return null;
 
         if (demand.WardId is > 0 && demand.WardId != post.MaPhuongXaDaDuyet) return null;
         if (demand.DistrictId is > 0 && demand.DistrictId != districtId) return null;
@@ -329,26 +383,33 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         if (demand.PropertyTypeId <= 0 || demand.MaxPrice is <= 0) return ([], []);
         if (demand.MinPrice.HasValue && demand.MaxPrice.HasValue && demand.MinPrice > demand.MaxPrice) return ([], []);
 
+        var (typeIds, resolvedTypeName) = await ResolveEquivalentTypesWithNameAsync(demand.PropertyTypeId, demand.PropertyTypeName);
+        if (typeIds.Length == 0) return ([], []);
+        var effectiveDemand = string.IsNullOrWhiteSpace(demand.PropertyTypeName) && !string.IsNullOrWhiteSpace(resolvedTypeName)
+            ? demand with { PropertyTypeName = resolvedTypeName }
+            : demand;
+
         var excluded = excludeListingIds ?? Array.Empty<long>();
         var now = DateTime.Now;
-        var demandProvinceName = demand.ProvinceId is > 0
-            ? await context.TinhThanhs.AsNoTracking().Where(t => t.MaTinh == demand.ProvinceId).Select(t => t.TenTinh).FirstOrDefaultAsync()
+        var demandProvinceName = effectiveDemand.ProvinceId is > 0
+            ? await context.TinhThanhs.AsNoTracking().Where(t => t.MaTinh == effectiveDemand.ProvinceId).Select(t => t.TenTinh).FirstOrDefaultAsync()
             : null;
 
         // 1. Nguồn TinDang đã duyệt (ưu tiên cùng giao dịch & tỉnh/huyện/xã, không giới hạn Take)
         var tinQuery = context.TinDangs.AsNoTracking()
+            .AsSplitQuery()
             .Include(t => t.MaNguoiDangNavigation)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaLoaiBdsNavigation)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.MaPhuongXaNavigation!).ThenInclude(w => w.MaQuanHuyenNavigation)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.ChiTietNhas)
             .Include(t => t.MaBdsNavigation!).ThenInclude(b => b.ChiTietDats)
             .Where(t => t.TrangThai == "APPROVED"
-                && t.LoaiGiaoDich == demand.TransactionType
+                && t.LoaiGiaoDich == effectiveDemand.TransactionType
                 && t.MaBdsNavigation != null
                 && t.ClosedAtUtc == null
                 && (t.NgayHetHan == null || t.NgayHetHan > now)
-                && t.MaBdsNavigation.MaLoaiBds == demand.PropertyTypeId
                 && t.GiaRaoVnd != null && t.GiaRaoVnd > 0);
+        tinQuery = BayGiaRecommendationEngine.WhereTypeIdIn(tinQuery, t => t.MaBdsNavigation!.MaLoaiBds, typeIds);
 
         if (demand.WardId is > 0)
         {
@@ -381,7 +442,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         foreach (var t in tinRows)
         {
             if (excluded.Contains(t.MaTin)) continue;
-            var dto = EvaluateListingForDemand(demand, t, minSimilarityPercent);
+            var dto = EvaluateListingForDemand(effectiveDemand, t, minSimilarityPercent);
             if (dto != null) tinResults.Add(dto);
         }
         tinResults = tinResults
@@ -391,14 +452,16 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             .ToList();
 
         // 2. Nguồn DuLieuThuThap đã duyệt (web công khai + MXH, không lọc theo domain hay Take)
+        var crawlFreshnessCutoffUtc = DateTime.UtcNow.AddDays(-180);
         var socialQuery = from post in context.DuLieuThuThaps.AsNoTracking()
                           join type in context.LoaiBds on post.MaLoaiBdsDaDuyet equals type.MaLoaiBds
                           join w in context.PhuongXas on post.MaPhuongXaDaDuyet equals w.MaPhuongXa into wardGroup
                           from ward in wardGroup.DefaultIfEmpty()
                           where post.TrangThaiXuLy == "APPROVED"
                               && post.LoaiNoiDungDaDuyet == "OFFER"
-                              && post.LoaiGiaoDichDaDuyet == demand.TransactionType
-                              && post.MaLoaiBdsDaDuyet == demand.PropertyTypeId
+                              && post.LoaiGiaoDichDaDuyet == effectiveDemand.TransactionType
+                              && (post.NgayDangNguon ?? post.NgayThuThap) >= crawlFreshnessCutoffUtc
+                              && (post.MaNguonNavigation == null || post.MaNguonNavigation.TenNguon == null || !post.MaNguonNavigation.TenNguon.Contains("HuggingFace"))
                           orderby post.NgayDangNguon ?? post.NgayThuThap descending
                           select new
                           {
@@ -410,6 +473,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
                               DistrictName = ward != null && ward.MaQuanHuyenNavigation != null ? ward.MaQuanHuyenNavigation.TenQuanHuyen : null,
                               ProvinceId = ward != null && ward.MaQuanHuyenNavigation != null ? ward.MaQuanHuyenNavigation.MaTinh : null
                           };
+        socialQuery = BayGiaRecommendationEngine.WhereTypeIdIn(socialQuery, x => x.Post.MaLoaiBdsDaDuyet, typeIds);
 
         if (demand.WardId is > 0)
             socialQuery = socialQuery.Where(x => x.WardId == demand.WardId);
@@ -423,7 +487,7 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
         foreach (var x in socialRows)
         {
             var dto = EvaluateCrawlDataForDemand(
-                demand,
+                effectiveDemand,
                 x.Post,
                 x.TypeName,
                 x.ProvinceId,
@@ -441,6 +505,96 @@ public sealed class CrawlSuggestionService(NhaTotDbContext context)
             .ToList();
 
         return (tinResults, fbResults);
+    }
+
+    public async Task<List<KetQuaKhopItemDto>> FindCrawledNoiseForDemandAsync(
+        BayGiaDemandProfile demand,
+        IReadOnlyCollection<long>? excludeCrawlIds = null,
+        int maxItems = 30)
+    {
+        var excluded = (excludeCrawlIds ?? Array.Empty<long>()).ToHashSet();
+        var crawlFreshnessCutoffUtc = DateTime.UtcNow.AddDays(-180);
+        var demandProvinceName = demand.ProvinceId is > 0
+            ? await context.TinhThanhs.AsNoTracking().Where(t => t.MaTinh == demand.ProvinceId).Select(t => t.TenTinh).FirstOrDefaultAsync()
+            : null;
+        var provHint = demandProvinceName?.Contains("Hà Tĩnh", StringComparison.OrdinalIgnoreCase) == true ? "Hà Tĩnh" : "Nghệ An";
+
+        var rows = await (from post in context.DuLieuThuThaps.AsNoTracking()
+                          join t in context.LoaiBds on post.MaLoaiBdsDaDuyet equals t.MaLoaiBds into typeGroup
+                          from type in typeGroup.DefaultIfEmpty()
+                          join w in context.PhuongXas on post.MaPhuongXaDaDuyet equals w.MaPhuongXa into wardGroup
+                          from ward in wardGroup.DefaultIfEmpty()
+                          where post.TrangThaiXuLy != "REJECTED"
+                              && (post.NgayDangNguon ?? post.NgayThuThap) >= crawlFreshnessCutoffUtc
+                              && (post.MaNguonNavigation == null || post.MaNguonNavigation!.TenNguon == null || !post.MaNguonNavigation.TenNguon.Contains("HuggingFace"))
+                              && (post.LoaiNoiDungDaDuyet == "NOISE"
+                                  || post.LoaiNoiDungDaDuyet == "DEMAND"
+                                  || post.TrangThaiXuLy != "APPROVED")
+                              && ((ward != null && ward.MaQuanHuyenNavigation != null && demand.ProvinceId.HasValue && ward.MaQuanHuyenNavigation.MaTinh == demand.ProvinceId.Value)
+                                  || (post.TinhNguon != null && post.TinhNguon!.Contains(provHint)))
+                          orderby post.NgayDangNguon ?? post.NgayThuThap descending
+                          select new
+                          {
+                              Post = post,
+                              TypeName = type != null ? type.TenLoaiBds : post.LoaiBdsnguon,
+                              WardName = ward != null ? ward.TenPhuongXa : post.PhuongXaNguon,
+                              DistrictName = ward != null && ward.MaQuanHuyenNavigation != null ? ward.MaQuanHuyenNavigation.TenQuanHuyen : null
+                          })
+                          .Take(maxItems * 2)
+                          .ToListAsync();
+
+        var results = new List<KetQuaKhopItemDto>();
+        foreach (var x in rows)
+        {
+            if (excluded.Contains(x.Post.MaDuLieu))
+                continue;
+
+            var post = x.Post;
+            TryNormalizeHttpUrl(post.Urltin, out var normalizedUrl, out var isSocialHost);
+            var parsedGia = RealEstateTextExtractor.TryParseGiaRaoVnd(post.GiaRaoVnd);
+            var priceLabel = parsedGia.HasValue
+                ? RealEstateTextExtractor.FormatVndReadable(parsedGia.Value)
+                : (!string.IsNullOrWhiteSpace(post.GiaRaoVnd)
+                    ? post.GiaRaoVnd.Trim()
+                    : (post.GiaMinVnd.HasValue || post.GiaMaxVnd.HasValue)
+                        ? RealEstateTextExtractor.FormatPriceRange(post.GiaMinVnd, post.GiaMaxVnd)
+                        : "Chưa rõ giá");
+            var label = string.IsNullOrWhiteSpace(post.LoaiNoiDungDaDuyet) ? "NOISE" : post.LoaiNoiDungDaDuyet.ToUpperInvariant();
+            var reasonText = label switch
+            {
+                "DEMAND" => "Đang gán nhãn Cần mua (DEMAND) — bật Hiện nhiễu để rà nếu gán nhầm tin Bán",
+                "OFFER" => "Đang chờ kiểm duyệt / dưới ngưỡng tương đồng 80%",
+                _ => "Phân loại tự động: Nhiễu (NOISE) — bật Hiện nhiễu để rà lại"
+            };
+            var areaLabel = !string.IsNullOrWhiteSpace(x.WardName)
+                ? $"{x.WardName}, {x.DistrictName ?? post.TinhNguon ?? provHint}"
+                : (post.TinhNguon ?? provHint);
+
+            results.Add(new KetQuaKhopItemDto
+            {
+                Id = post.MaDuLieu,
+                NguonTin = "CrawlNoise",
+                LoaiGiaoDich = string.IsNullOrWhiteSpace(post.LoaiGiaoDichDaDuyet) ? demand.TransactionType : post.LoaiGiaoDichDaDuyet,
+                TieuDe = string.IsNullOrWhiteSpace(post.TieuDe) ? "Bài thu thập cần rà lại" : post.TieuDe,
+                GiaRaoVnd = parsedGia ?? post.GiaMinVnd,
+                GiaHienThi = priceLabel,
+                DienTich = post.DienTich,
+                TenLoaiBds = x.TypeName,
+                TenKhuVuc = areaLabel,
+                UrlTinGoc = normalizedUrl,
+                CoLinkMxh = isSocialHost,
+                NgayDang = post.NgayDangNguon ?? post.NgayThuThap,
+                IsNoise = true,
+                ContentLabel = label,
+                NoiseReason = reasonText,
+                LyDoTuongDong = [reasonText]
+            });
+
+            if (results.Count >= maxItems)
+                break;
+        }
+
+        return results;
     }
 
     /// <summary>

@@ -1,6 +1,31 @@
+@using Microsoft.EntityFrameworkCore
+@using NhaTot.Web.Services
 @{
     var currentController = ViewContext.RouteData.Values["controller"]?.ToString() ?? string.Empty;
     var isSocialBotController = currentController.StartsWith("SocialBot", StringComparison.OrdinalIgnoreCase);
+    var isGeoSubController = currentController is "TinhThanh" or "QuanHuyen" or "PhuongXa";
+    var adminDisplayName = !string.IsNullOrWhiteSpace(User?.Identity?.Name) ? User.Identity.Name : "Quản trị viên";
+
+    int pendingListingsCount = 0;
+    int pendingReportsCount = 0;
+    int pendingTopupsCount = 0;
+    int pendingConsultsCount = 0;
+
+    try
+    {
+        if (Context?.RequestServices?.GetService(typeof(NhaTot.Domain.Entities.NhaTotDbContext)) is NhaTot.Domain.Entities.NhaTotDbContext adminDb)
+        {
+            pendingListingsCount = adminDb.TinDangs.AsNoTracking().Count(t => t.TrangThai == "PENDING");
+            pendingReportsCount = adminDb.BaoCaoTinDangs.AsNoTracking().Count(b => b.TrangThai == "PENDING");
+            pendingTopupsCount = adminDb.LichSuGiaoDiches.AsNoTracking().Count(g => g.LoaiGiaoDich == WalletTransactionHelper.TypePendingTopup);
+            pendingConsultsCount = adminDb.YeuCauTuVans.AsNoTracking().Count(y =>
+                y.TrangThai == null || y.TrangThai == "" || y.TrangThai == "PENDING" || y.TrangThai == "CHO_XU_LY" || y.TrangThai == "MOI");
+        }
+    }
+    catch
+    {
+        // Bảo vệ layout tuyệt đối nếu DB bận thoáng qua hoặc chạy trong test render view độc lập
+    }
 }
 <!DOCTYPE html>
 <html lang="vi">
@@ -75,16 +100,24 @@
         </div>
 
         <div class="header-nav ms-auto">
-            <ul class="d-flex align-items-center mb-0">
-                <li class="nav-item pe-3">
-                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2">
-                        <i class="bi bi-person-circle me-1"></i>Quản trị viên
+            <ul class="d-flex align-items-center mb-0 gap-2 pe-3">
+                <li class="nav-item">
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2" id="adminHeaderUserBadge">
+                        <i class="bi bi-person-circle me-1"></i>@adminDisplayName
                     </span>
                 </li>
                 <li class="nav-item">
-                    <a asp-area="" asp-controller="Home" asp-action="Index" class="nav-link nav-icon" title="Về trang khách" aria-label="Về trang khách">
-                        <i class="bi bi-box-arrow-up-right"></i>
+                    <a asp-area="" asp-controller="Home" asp-action="Index" class="btn btn-sm btn-outline-secondary rounded-pill px-3" title="Về trang khách" aria-label="Về trang khách">
+                        <i class="bi bi-box-arrow-up-right me-1"></i><span class="d-none d-md-inline">Trang khách</span>
                     </a>
+                </li>
+                <li class="nav-item">
+                    <form method="post" action="/TaiKhoan/DangXuat" class="m-0">
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3" id="adminLogoutBtn" title="Đăng xuất">
+                            <i class="bi bi-box-arrow-right me-1"></i><span class="d-none d-md-inline">Đăng xuất</span>
+                        </button>
+                    </form>
                 </li>
             </ul>
         </div>
@@ -106,35 +139,50 @@
                 </a>
             </li>
             <li class="nav-item">
-                <a asp-area="Admin" asp-controller="TinhThanh" asp-action="Index" class="nav-link @(currentController == "TinhThanh" ? "" : "collapsed")">
-                    <i class="bi bi-map"></i><span>Tỉnh / Thành phố</span>
-                </a>
-            </li>
-            <li class="nav-item">
-                <a asp-area="Admin" asp-controller="QuanHuyen" asp-action="Index" class="nav-link @(currentController == "QuanHuyen" ? "" : "collapsed")">
-                    <i class="bi bi-geo-alt-fill"></i><span>Quận / Huyện / Thị xã</span>
-                </a>
-            </li>
-            <li class="nav-item">
-                <a asp-area="Admin" asp-controller="PhuongXa" asp-action="Index" class="nav-link @(currentController == "PhuongXa" ? "" : "collapsed")">
-                    <i class="bi bi-pin-map-fill"></i><span>Phường / Xã / Thị trấn</span>
-                </a>
-            </li>
-            <li class="nav-item">
                 <a asp-area="Admin" asp-controller="DiaChinh" asp-action="Index" class="nav-link @(currentController == "DiaChinh" ? "" : "collapsed")">
                     <i class="bi bi-globe-asia-australia"></i><span>Quản lý địa chính</span>
                 </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link @(isGeoSubController ? "" : "collapsed")" data-bs-target="#geo-sub-nav" data-bs-toggle="collapse" href="#">
+                    <i class="bi bi-map"></i><span>Danh mục hành chính</span><i class="bi bi-chevron-down ms-auto"></i>
+                </a>
+                <ul id="geo-sub-nav" class="nav-content collapse @(isGeoSubController ? "show" : "")" data-bs-parent="#sidebar-nav">
+                    <li>
+                        <a asp-area="Admin" asp-controller="TinhThanh" asp-action="Index" class="@(currentController == "TinhThanh" ? "active" : "")">
+                            <i class="bi bi-circle"></i><span>Tỉnh / Thành phố</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a asp-area="Admin" asp-controller="QuanHuyen" asp-action="Index" class="@(currentController == "QuanHuyen" ? "active" : "")">
+                            <i class="bi bi-circle"></i><span>Quận / Huyện / Thị xã</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a asp-area="Admin" asp-controller="PhuongXa" asp-action="Index" class="@(currentController == "PhuongXa" ? "active" : "")">
+                            <i class="bi bi-circle"></i><span>Phường / Xã / Thị trấn</span>
+                        </a>
+                    </li>
+                </ul>
             </li>
 
             <li class="nav-heading">Tin đăng &amp; rao bán</li>
             <li class="nav-item">
                 <a asp-area="Admin" asp-controller="KiemDuyetTin" asp-action="Index" class="nav-link @(currentController == "KiemDuyetTin" ? "" : "collapsed")">
                     <i class="bi bi-shield-check"></i><span>Kiểm duyệt tin đăng</span>
+                    @if (pendingListingsCount > 0)
+                    {
+                        <span class="badge bg-warning text-dark rounded-pill ms-auto">@pendingListingsCount</span>
+                    }
                 </a>
             </li>
             <li class="nav-item">
                 <a asp-area="Admin" asp-controller="BaoCaoTinDang" asp-action="Index" class="nav-link @(currentController == "BaoCaoTinDang" ? "" : "collapsed")">
                     <i class="bi bi-exclamation-triangle-fill"></i><span>Xử lý báo cáo</span>
+                    @if (pendingReportsCount > 0)
+                    {
+                        <span class="badge bg-danger rounded-pill ms-auto">@pendingReportsCount</span>
+                    }
                 </a>
             </li>
 
@@ -147,6 +195,10 @@
             <li class="nav-item">
                 <a asp-area="Admin" asp-controller="QuanLyVi" asp-action="Index" class="nav-link @(currentController == "QuanLyVi" ? "" : "collapsed")">
                     <i class="bi bi-wallet2"></i><span>Ví điểm &amp; giao dịch</span>
+                    @if (pendingTopupsCount > 0)
+                    {
+                        <span class="badge bg-danger rounded-pill ms-auto" title="Yêu cầu nạp VietQR chờ đối soát">@pendingTopupsCount</span>
+                    }
                 </a>
             </li>
 
@@ -159,6 +211,10 @@
             <li class="nav-item">
                 <a asp-area="Admin" asp-controller="PhanCongTuVan" asp-action="Index" class="nav-link @(currentController == "PhanCongTuVan" ? "" : "collapsed")">
                     <i class="bi bi-headset"></i><span>Phân công tư vấn</span>
+                    @if (pendingConsultsCount > 0)
+                    {
+                        <span class="badge bg-warning text-dark rounded-pill ms-auto" id="sidebarPendingConsults">@pendingConsultsCount</span>
+                    }
                 </a>
             </li>
 

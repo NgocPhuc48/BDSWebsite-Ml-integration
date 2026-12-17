@@ -49,6 +49,10 @@ namespace NhaTot.Web.Models
         public decimal NganSachMaxVnd { get; set; }
 
         public string? GhiChuTieuChi { get; set; }
+
+        // --- Tùy chọn nguồn quét & link nhóm/trang Facebook cụ thể ---
+        public List<string>? SelectedSources { get; set; }
+        public string? CustomFacebookUrls { get; set; }
     }
 
     public class TieuChiBayGiaDetailDto
@@ -74,6 +78,8 @@ namespace NhaTot.Web.Models
         public string? NoiThat { get; set; }
 
         public string? GhiChu { get; set; }
+        public List<string>? SelectedSources { get; set; }
+        public string? CustomFacebookUrls { get; set; }
     }
 
     public class KetQuaKhopItemDto
@@ -100,6 +106,9 @@ namespace NhaTot.Web.Models
         public DateTime? ApprovedAtUtc { get; set; }
         public double? DoTuongDongPhanTram { get; set; }
         public List<string> LyDoTuongDong { get; set; } = new List<string>();
+        public bool IsNoise { get; set; }
+        public string ContentLabel { get; set; } = "OFFER";
+        public string? NoiseReason { get; set; }
     }
 
     public class MucTieuTheoDoiChiTietDto
@@ -147,8 +156,10 @@ namespace NhaTot.Web.Models
         public decimal SoDuViHienTai { get; set; }
         public string ActiveTab { get; set; } = "tindang";
         public bool ChiCoLink { get; set; }
+        public bool ShowNoise { get; set; }
         public int TongTinDang { get; set; }
         public int TongTinMxh { get; set; }
+        public int TongTinNhieu { get; set; }
         public int TongTinMxhCoLink { get; set; }
         public PaginationViewModel TinDangPagination { get; set; } = new(1, 9, 0);
         public PaginationViewModel TinMxhPagination { get; set; } = new(1, 9, 0);

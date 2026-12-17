@@ -25,7 +25,7 @@ public class PhuongXaController : Controller
             .ThenInclude(q => q!.MaTinhNavigation)
             .AsQueryable();
 
-        // Lá»c danh sÃ¡ch theo Quáº­n/Huyá»‡n náº¿u ngÆ°á»i dÃ¹ng chá»n bá»™ lá»c
+        // Lọc danh sách theo Quận/Huyện nếu người dùng chọn bộ lọc
         if (maQuanHuyen.HasValue && maQuanHuyen > 0)
         {
             query = query.Where(p => p.MaQuanHuyen == maQuanHuyen);
@@ -42,7 +42,7 @@ public class PhuongXaController : Controller
             .Take(pageSize)
             .ToListAsync();
 
-        // Láº¥y danh sÃ¡ch Quáº­n/Huyá»‡n cho Dropdown lá»c vÃ  Modal ThÃªm/Sá»­a
+        // Lấy danh sách Quận/Huyện cho Dropdown lọc và Modal Thêm/Sửa
         ViewBag.QuanHuyens = await _context.QuanHuyens
             .Include(q => q.MaTinhNavigation)
             .Where(q => q.TrangThai == true)
@@ -54,45 +54,45 @@ public class PhuongXaController : Controller
         return View(list);
     }
 
-    // GET: Admin/PhuongXa/GetById/5 (Láº¥y dá»¯ liá»‡u Ä‘á»• vÃ o Modal Sá»­a)
+    // GET: Admin/PhuongXa/GetById/5 (Lấy dữ liệu đổ vào Modal Sửa)
     [HttpGet]
     public async Task<IActionResult> GetById(int id)
     {
         var item = await _context.PhuongXas.FindAsync(id);
         if (item == null)
-            return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y dá»¯ liá»‡u PhÆ°á»ng / XÃ£!" });
+            return Json(new { success = false, message = "Không tìm thấy dữ liệu Phường / Xã!" });
 
         return Json(new { success = true, data = item });
     }
 
-    // POST: Admin/PhuongXa/Save (LÆ°u ThÃªm má»›i / Cáº­p nháº­t qua AJAX)
+    // POST: Admin/PhuongXa/Save (Lưu Thêm mới / Cập nhật qua AJAX)
     [HttpPost]
     public async Task<IActionResult> Save([FromBody] PhuongXa model)
     {
         if (string.IsNullOrWhiteSpace(model.TenPhuongXa))
         {
-            return Json(new { success = false, message = "TÃªn PhÆ°á»ng / XÃ£ khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng!" });
+            return Json(new { success = false, message = "Tên Phường / Xã không được để trống!" });
         }
 
         if (model.MaQuanHuyen == null || model.MaQuanHuyen <= 0)
         {
-            return Json(new { success = false, message = "Vui lÃ²ng chá»n Quáº­n / Huyá»‡n thuá»™c vá»!" });
+            return Json(new { success = false, message = "Vui lòng chọn Quận / Huyện thuộc về!" });
         }
 
         try
         {
-            if (model.MaPhuongXa == 0) // ThÃªm má»›i
+            if (model.MaPhuongXa == 0) // Thêm mới
             {
                 model.TrangThai = model.TrangThai ?? true;
                 _context.PhuongXas.Add(model);
                 await _context.SaveChangesAsync();
-                return Json(new { success = true, message = "ThÃªm má»›i PhÆ°á»ng / XÃ£ thÃ nh cÃ´ng!" });
+                return Json(new { success = true, message = "Thêm mới Phường / Xã thành công!" });
             }
-            else // Cáº­p nháº­t
+            else // Cập nhật
             {
                 var existing = await _context.PhuongXas.FindAsync(model.MaPhuongXa);
                 if (existing == null)
-                    return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y báº£n ghi Ä‘á»ƒ cáº­p nháº­t!" });
+                    return Json(new { success = false, message = "Không tìm thấy bản ghi để cập nhật!" });
 
                 existing.MaQuanHuyen = model.MaQuanHuyen;
                 existing.TenPhuongXa = model.TenPhuongXa;
@@ -101,16 +101,16 @@ public class PhuongXaController : Controller
 
                 _context.PhuongXas.Update(existing);
                 await _context.SaveChangesAsync();
-                return Json(new { success = true, message = "Cáº­p nháº­t PhÆ°á»ng / XÃ£ thÃ nh cÃ´ng!" });
+                return Json(new { success = true, message = "Cập nhật Phường / Xã thành công!" });
             }
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i há»‡ thá»‘ng: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi hệ thống: " + ex.Message });
         }
     }
 
-    // POST: Admin/PhuongXa/Delete/5 (XÃ³a qua AJAX)
+    // POST: Admin/PhuongXa/Delete/5 (Xóa qua AJAX)
     [HttpPost]
     public async Task<IActionResult> Delete(int id)
     {
@@ -118,22 +118,22 @@ public class PhuongXaController : Controller
         {
             var item = await _context.PhuongXas.FindAsync(id);
             if (item == null)
-                return Json(new { success = false, message = "KhÃ´ng tÃ¬m tháº¥y dá»¯ liá»‡u cáº§n xÃ³a!" });
+                return Json(new { success = false, message = "Không tìm thấy dữ liệu cần xóa!" });
 
-            // Kiá»ƒm tra rÃ ng buá»™c dá»¯ liá»‡u: Náº¿u cÃ³ Báº¥t Ä‘á»™ng sáº£n thuá»™c PhÆ°á»ng/XÃ£ nÃ y thÃ¬ khÃ´ng cho xÃ³a
+            // Kiểm tra ràng buộc dữ liệu: Nếu có Bất động sản thuộc Phường/Xã này thì không cho xóa
             bool hasBds = await _context.BatDongSans.AnyAsync(b => b.MaPhuongXa == id);
             if (hasBds)
             {
-                return Json(new { success = false, message = "KhÃ´ng thá»ƒ xÃ³a PhÆ°á»ng / XÃ£ nÃ y vÃ¬ Ä‘ang chá»©a dá»¯ liá»‡u Báº¥t Ä‘á»™ng sáº£n!" });
+                return Json(new { success = false, message = "Không thể xóa Phường / Xã này vì đang chứa dữ liệu Bất động sản!" });
             }
 
             _context.PhuongXas.Remove(item);
             await _context.SaveChangesAsync();
-            return Json(new { success = true, message = "XÃ³a PhÆ°á»ng / XÃ£ thÃ nh cÃ´ng!" });
+            return Json(new { success = true, message = "Xóa Phường / Xã thành công!" });
         }
         catch (Exception ex)
         {
-            return Json(new { success = false, message = "Lá»—i khi xÃ³a: " + ex.Message });
+            return Json(new { success = false, message = "Lỗi khi xóa: " + ex.Message });
         }
     }
 }

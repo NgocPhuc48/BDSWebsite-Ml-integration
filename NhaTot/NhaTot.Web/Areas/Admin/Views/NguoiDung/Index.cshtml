@@ -4,6 +4,7 @@
     ViewData["Title"] = "Quản lý Tài khoản & Phân quyền";
     int? selectedVaiTro = ViewBag.SelectedVaiTro as int?;
     string? selectedTrangThai = ViewBag.SelectedTrangThai as string;
+    long currentAdminId = ViewBag.CurrentAdminId is long cid ? cid : 0L;
 }
 
 <!-- Header -->
@@ -88,15 +89,38 @@
                                 </td>
                                 <td><small class="text-muted">@item.NgayTao?.ToString("dd/MM/yyyy HH:mm")</small></td>
                                 <td class="text-end">
-                                    <button class="btn btn-sm btn-outline-primary me-1" onclick="openRoleModal(@item.MaNguoiDung, '@item.HoTen', @item.VaiTro)" title="Phân quyền">
+                                    @{
+                                        bool isSelfAdmin = currentAdminId > 0 && item.MaNguoiDung == currentAdminId;
+                                    }
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-primary me-1 btn-open-role"
+                                            data-id="@item.MaNguoiDung"
+                                            data-name="@item.HoTen"
+                                            data-role="@(item.VaiTro ?? 1)"
+                                            title="Phân quyền">
                                         <i class="bi bi-shield-slash"></i> Phân quyền
                                     </button>
-                                    <button class="btn btn-sm btn-outline-warning me-1" onclick="openResetPasswordModal(@item.MaNguoiDung, '@item.HoTen')" title="Đổi mật khẩu">
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-warning me-1 btn-open-pass"
+                                            data-id="@item.MaNguoiDung"
+                                            data-name="@item.HoTen"
+                                            title="Đổi mật khẩu">
                                         <i class="bi bi-key"></i> Pass
                                     </button>
-                                    <button class="btn btn-sm @(item.TrangThai == "ACTIVE" ? "btn-outline-danger" : "btn-outline-success")" onclick="toggleStatus(@item.MaNguoiDung, '@item.HoTen', '@item.TrangThai')">
-                                        <i class="bi @(item.TrangThai == "ACTIVE" ? "bi-lock" : "bi-unlock")"></i> @(item.TrangThai == "ACTIVE" ? "Khóa" : "Mở")
-                                    </button>
+                                    @if (isSelfAdmin)
+                                    {
+                                        <span class="badge bg-light text-muted border px-2 py-2" title="Tài khoản đang đăng nhập">Bạn</span>
+                                    }
+                                    else
+                                    {
+                                        <button type="button"
+                                                class="btn btn-sm @(item.TrangThai == "ACTIVE" ? "btn-outline-danger" : "btn-outline-success") btn-toggle-status"
+                                                data-id="@item.MaNguoiDung"
+                                                data-name="@item.HoTen"
+                                                data-status="@item.TrangThai">
+                                            <i class="bi @(item.TrangThai == "ACTIVE" ? "bi-lock" : "bi-unlock")"></i> @(item.TrangThai == "ACTIVE" ? "Khóa" : "Mở")
+                                        </button>
+                                    }
                                 </td>
                             </tr>
                         }
@@ -244,10 +268,26 @@
                 });
                 const result = await res.json();
                 if (result.success) {
-                    alert('Đặt lại mật khẩu thành công!');
+                    alert(result.message || 'Đặt lại mật khẩu thành công!');
                     resetPasswordModal.hide();
                 } else { alert(result.message); }
             } catch (e) { alert('Lỗi kết nối máy chủ!'); }
         }
+
+        document.querySelectorAll('.btn-open-role').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                openRoleModal(btn.getAttribute('data-id'), btn.getAttribute('data-name') || '', btn.getAttribute('data-role') || '1');
+            });
+        });
+        document.querySelectorAll('.btn-open-pass').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                openResetPasswordModal(btn.getAttribute('data-id'), btn.getAttribute('data-name') || '');
+            });
+        });
+        document.querySelectorAll('.btn-toggle-status').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                toggleStatus(btn.getAttribute('data-id'), btn.getAttribute('data-name') || '', btn.getAttribute('data-status') || '');
+            });
+        });
     </script>
 }

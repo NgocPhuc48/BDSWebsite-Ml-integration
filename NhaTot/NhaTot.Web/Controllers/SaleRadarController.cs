@@ -17,7 +17,8 @@ public sealed class SaleRadarController(
     SubscriptionService subscription,
     ISaleRadarService saleRadar,
     IMultiSourcePlaywrightCrawler crawler,
-    ValuationTrainingService valuation) : Controller
+    ValuationTrainingService valuation,
+    SaleDealUnlockService dealUnlock) : Controller
 {
     private const int PageSize = 15;
     private static readonly object _geoCacheLock = new();
@@ -278,12 +279,13 @@ public sealed class SaleRadarController(
         bool expandedForSearch = false)
     {
         var commentTake = expandedForSearch ? 300 : 120;
-        var demandTake = expandedForSearch ? 200 : 60;
+        var demandTake = expandedForSearch ? 220 : 80;
+        var crawlFreshnessCutoffUtc = DateTime.UtcNow.AddDays(-180);
 
         var commentLeads = await db.SocialCommentLeads
             .AsNoTracking()
             .Include(l => l.ChannelNavigation)
-            .Where(l => l.OwnerUserId == userId)
+            .Where(l => l.OwnerUserId == userId && l.CreatedAtUtc >= crawlFreshnessCutoffUtc)
             .OrderByDescending(l => l.CreatedAtUtc)
             .ThenByDescending(l => l.IntentScore)
             .Take(commentTake)
@@ -291,7 +293,10 @@ public sealed class SaleRadarController(
 
         var demandIds = await db.DuLieuThuThaps
             .AsNoTracking()
-            .Where(d => d.TrangThaiXuLy != "REJECTED" && d.LoaiNoiDungDaDuyet == "DEMAND")
+            .Where(d => d.TrangThaiXuLy != "REJECTED"
+                && (d.LoaiNoiDungDaDuyet == "DEMAND" || d.LoaiNoiDungDaDuyet == "NOISE")
+                && (d.NgayDangNguon ?? d.NgayThuThap) >= crawlFreshnessCutoffUtc
+                && (d.MaNguonNavigation == null || d.MaNguonNavigation.TenNguon == null || !d.MaNguonNavigation.TenNguon.Contains("HuggingFace")))
             .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
             .ThenByDescending(d => d.NgayThuThap)
             .ThenByDescending(d => d.MaDuLieu)
@@ -320,6 +325,7 @@ public sealed class SaleRadarController(
                     MaLoaiBdsDaDuyet = d.MaLoaiBdsDaDuyet,
                     MaPhuongXaDaDuyet = d.MaPhuongXaDaDuyet,
                     LoaiGiaoDichDaDuyet = d.LoaiGiaoDichDaDuyet,
+                    LoaiNoiDungDaDuyet = d.LoaiNoiDungDaDuyet,
                     NgayDangNguon = d.NgayDangNguon,
                     NgayThuThap = d.NgayThuThap,
                     TrangThaiXuLy = d.TrangThaiXuLy,
@@ -328,7 +334,8 @@ public sealed class SaleRadarController(
                         : null
                 })
                 .ToListAsync(ct))
-                .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
+                .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+                .ThenByDescending(d => d.NgayThuThap)
                 .ThenByDescending(d => d.MaDuLieu)
                 .ToList();
 
@@ -367,6 +374,7 @@ public sealed class SaleRadarController(
         }
         foreach (var row in demandPosts)
         {
+            var isStoredNoise = string.Equals(row.LoaiNoiDungDaDuyet, "NOISE", StringComparison.OrdinalIgnoreCase);
             var buyer = SalerDealMatcher.BuildBuyerFromDemandPost(row, provinces, wards);
             if (claimedDemandsById.TryGetValue(row.MaDuLieu, out var crmLead))
             {
@@ -379,18 +387,27 @@ public sealed class SaleRadarController(
                 buyer.LastContactedAtUtc = crmLead.LastContactedAtUtc;
             }
             var (isNoise, reason) = SalerDealMatcher.EvaluateBuyerNoise(buyer);
-            buyer.IsNoise = isNoise;
-            buyer.NoiseReason = reason;
+            if (isStoredNoise)
+            {
+                buyer.IsNoise = true;
+                buyer.NoiseReason = reason ?? "Phân loại tự động: Nhiễu / gán nhãn khác — bật Hiện nhiễu để kiểm tra";
+            }
+            else
+            {
+                buyer.IsNoise = isNoise;
+                buyer.NoiseReason = reason;
+            }
             SalerDealMatcher.ApplyCrmPipelineMetrics(buyer, utcNow);
             buyers.Add(buyer);
         }
         return SalerDealMatcher.DeduplicateBuyers(buyers);
     }
 
-    private async Task<(IReadOnlyList<string> Provinces, IReadOnlyList<WardCandidate> Wards, List<SalerBuyerDemandDto> Buyers, List<SalerSellerOfferDto> Offers, List<SalerDealPairDto> Deals)> LoadSalerWorkspaceDataAsync(
+    private async Task<(IReadOnlyList<string> Provinces, IReadOnlyList<WardCandidate> Wards, List<SalerBuyerDemandDto> Buyers, List<SalerSellerOfferDto> Offers, List<SalerDealPairDto> Deals, Dictionary<string, string?> RawOfferContents)> LoadSalerWorkspaceDataAsync(
         long userId,
         CancellationToken ct,
-        bool expandedForSearch = false)
+        bool expandedForSearch = false,
+        bool includeNoiseInDeals = false)
     {
         var (provinces, wards, wardByKey, distByKey, provByKey) = await GetGeoCatalogFullAsync(ct);
         var benchmark = await GetValuationBenchmarkAsync(ct);
@@ -400,10 +417,13 @@ public sealed class SaleRadarController(
         var offerTake = expandedForSearch ? 600 : 400;
 
         var now = DateTime.UtcNow;
+        var freshnessCutoffUtc = now.AddDays(-180);
+        var listingFreshnessCutoffLocal = DateTime.Now.AddDays(-180);
         var approvedListings = await db.TinDangs
             .AsNoTracking()
             .Where(t => t.TrangThai == "APPROVED"
                 && t.ClosedAtUtc == null
+                && (!t.NgayDang.HasValue || t.NgayDang >= listingFreshnessCutoffLocal)
                 && (!t.NgayHetHan.HasValue || t.NgayHetHan > now))
             .OrderByDescending(t => t.NgayDang)
             .ThenByDescending(t => t.MaTin)
@@ -455,8 +475,11 @@ public sealed class SaleRadarController(
         var offerIds = await db.DuLieuThuThaps
             .AsNoTracking()
             .Where(d => d.TrangThaiXuLy != "REJECTED"
-                && (d.LoaiNoiDungDaDuyet == "OFFER" || string.IsNullOrEmpty(d.LoaiNoiDungDaDuyet)))
-            .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
+                && (d.LoaiNoiDungDaDuyet == "OFFER" || d.LoaiNoiDungDaDuyet == "NOISE" || string.IsNullOrEmpty(d.LoaiNoiDungDaDuyet))
+                && (d.NgayDangNguon ?? d.NgayThuThap) >= freshnessCutoffUtc
+                && (d.MaNguonNavigation == null || d.MaNguonNavigation.TenNguon == null || !d.MaNguonNavigation.TenNguon.Contains("HuggingFace")))
+            .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+            .ThenByDescending(d => d.NgayThuThap)
             .ThenByDescending(d => d.MaDuLieu)
             .Select(d => d.MaDuLieu)
             .Take(offerTake)
@@ -483,6 +506,7 @@ public sealed class SaleRadarController(
                     MaLoaiBdsDaDuyet = d.MaLoaiBdsDaDuyet,
                     MaPhuongXaDaDuyet = d.MaPhuongXaDaDuyet,
                     LoaiGiaoDichDaDuyet = d.LoaiGiaoDichDaDuyet,
+                    LoaiNoiDungDaDuyet = d.LoaiNoiDungDaDuyet,
                     NgayDangNguon = d.NgayDangNguon,
                     NgayThuThap = d.NgayThuThap,
                     TrangThaiXuLy = d.TrangThaiXuLy,
@@ -491,7 +515,8 @@ public sealed class SaleRadarController(
                         : null
                 })
                 .ToListAsync(ct))
-                .OrderByDescending(d => d.NgayThuThap ?? d.NgayDangNguon)
+                .OrderByDescending(d => d.NgayDangNguon ?? d.NgayThuThap)
+                .ThenByDescending(d => d.NgayThuThap)
                 .ThenByDescending(d => d.MaDuLieu)
                 .ToList();
 
@@ -505,16 +530,25 @@ public sealed class SaleRadarController(
         }
         foreach (var row in crawledOffers)
         {
+            var isStoredNoise = string.Equals(row.LoaiNoiDungDaDuyet, "NOISE", StringComparison.OrdinalIgnoreCase);
             var offer = SalerDealMatcher.BuildOfferFromCrawledPost(row, provinces, wards);
             offer.WardId ??= row.MaPhuongXaDaDuyet;
             offer.PropertyTypeId ??= row.MaLoaiBdsDaDuyet;
             var (isNoise, reason) = SalerDealMatcher.EvaluateOfferNoise(offer, row.NoiDungGoc, row.TrangThaiXuLy);
-            offer.IsNoise = isNoise;
-            offer.NoiseReason = reason;
+            if (isStoredNoise)
+            {
+                offer.IsNoise = true;
+                offer.NoiseReason = reason ?? "Phân loại tự động: Nhiễu / gán nhãn khác — bật Hiện nhiễu để kiểm tra";
+            }
+            else
+            {
+                offer.IsNoise = isNoise;
+                offer.NoiseReason = reason;
+            }
             rawContentsByKey[offer.OfferKey] = row.NoiDungGoc;
+            ResolveGeoIds(offer, wardByKey, distByKey, provByKey);
             if (!offer.IsNoise)
             {
-                ResolveGeoIds(offer, wardByKey, distByKey, provByKey);
                 SalerDealMatcher.ApplyAiValuationBenchmark(offer, benchmark);
             }
             offers.Add(offer);
@@ -522,11 +556,148 @@ public sealed class SaleRadarController(
         SalerDealMatcher.AnalyzeOfferOwnershipAndDuplicates(offers, rawContentsByKey);
 
         var activeBuyers = buyers
-            .Where(b => !b.IsNoise && !string.Equals(b.Status, "IGNORED", StringComparison.OrdinalIgnoreCase))
+            .Where(b => (includeNoiseInDeals || !b.IsNoise) && !string.Equals(b.Status, "IGNORED", StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var cleanUniqueOffers = offers.Where(o => !o.IsNoise && !o.IsDuplicateOffer).ToList();
+        var cleanUniqueOffers = offers
+            .Where(o => (includeNoiseInDeals || !o.IsNoise) && !o.IsDuplicateOffer)
+            .ToList();
         var deals = SalerDealMatcher.MatchDeals(activeBuyers, cleanUniqueOffers, minScore: 55, maxOffersPerBuyer: 3);
-        return (provinces, wards, buyers, offers, deals);
+        return (provinces, wards, buyers, offers, deals, rawContentsByKey);
+    }
+
+    public static string NormalizeProvinceFilter(string? raw)
+    {
+        var trimmed = (raw ?? string.Empty).Trim().ToUpperInvariant();
+        if (trimmed is "NGHE_AN" or "HA_TINH")
+            return trimmed;
+        var norm = SalerDealMatcher.NormalizeKey(raw);
+        if (norm.Contains("ha tinh", StringComparison.Ordinal))
+            return "HA_TINH";
+        if (norm.Contains("nghe an", StringComparison.Ordinal))
+            return "NGHE_AN";
+        return "ALL";
+    }
+
+    public static string NormalizeOfferSourceFilter(string? raw)
+    {
+        var trimmed = (raw ?? string.Empty).Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(trimmed) || trimmed == "ALL")
+            return "ALL";
+
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "WEB", "EXTERNAL", "NHATOT", "BATDONGSAN", "FACEBOOK", "TIKTOK"
+        };
+        var parts = trimmed
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(allowed.Contains)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        return parts.Length == 0 ? "ALL" : string.Join(",", parts);
+    }
+
+    public static string ResolveOfferPlatformCode(SalerSellerOfferDto o)
+    {
+        if (o.ListingId.HasValue)
+            return "WEB";
+        var src = $"{o.SourceLabel} {o.ListingUrl}";
+        if (src.Contains("nhatot", StringComparison.OrdinalIgnoreCase))
+            return "NHATOT";
+        if (src.Contains("batdongsan.com", StringComparison.OrdinalIgnoreCase)
+            || o.SourceLabel.Contains("Batdongsan", StringComparison.OrdinalIgnoreCase))
+            return "BATDONGSAN";
+        if (src.Contains("tiktok", StringComparison.OrdinalIgnoreCase))
+            return "TIKTOK";
+        if (src.Contains("facebook", StringComparison.OrdinalIgnoreCase))
+            return "FACEBOOK";
+        return "EXTERNAL";
+    }
+
+    public static string ResolveBuyerPlatformCode(SalerBuyerDemandDto b)
+    {
+        if (b.ChannelId.HasValue)
+            return "FACEBOOK";
+        var src = $"{b.SourceBadge} {b.OriginalPostUrl} {b.FacebookProfileUrl}";
+        if (src.Contains("nhatot", StringComparison.OrdinalIgnoreCase))
+            return "NHATOT";
+        if (src.Contains("batdongsan.com", StringComparison.OrdinalIgnoreCase)
+            || b.SourceBadge.Contains("Batdongsan", StringComparison.OrdinalIgnoreCase))
+            return "BATDONGSAN";
+        if (src.Contains("tiktok", StringComparison.OrdinalIgnoreCase))
+            return "TIKTOK";
+        if (src.Contains("facebook", StringComparison.OrdinalIgnoreCase) || b.LeadId.HasValue)
+            return "FACEBOOK";
+        return "WEB";
+    }
+
+    public static bool MatchesSourceFilterSet(string normalizedSourceFilter, string platformCode, bool isExternalRecord)
+    {
+        if (string.IsNullOrEmpty(normalizedSourceFilter) || normalizedSourceFilter == "ALL")
+            return true;
+        var set = normalizedSourceFilter.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var item in set)
+        {
+            if (item == "EXTERNAL" && isExternalRecord)
+                return true;
+            if (string.Equals(item, platformCode, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    public static bool MatchesProvinceCode(
+        string normalizedProvinceFilter,
+        string? province,
+        string? district,
+        string? ward,
+        string? extraText = null)
+    {
+        if (string.IsNullOrEmpty(normalizedProvinceFilter) || normalizedProvinceFilter == "ALL")
+            return true;
+
+        var provNorm = SalerDealMatcher.NormalizeKey(province);
+        if (!string.IsNullOrEmpty(provNorm))
+        {
+            return normalizedProvinceFilter == "HA_TINH"
+                ? provNorm.Contains("ha tinh", StringComparison.Ordinal)
+                : provNorm.Contains("nghe an", StringComparison.Ordinal);
+        }
+
+        var locNorm = SalerDealMatcher.NormalizeKey($"{district} {ward} {extraText}");
+        if (string.IsNullOrEmpty(locNorm))
+            return false;
+
+        string[] haTinhMarkers =
+        [
+            "ha tinh", "ky anh", "hong linh", "nghi xuan", "cam xuyen",
+            "thach ha", "can loc", "huong son", "huong khe", "duc tho", "loc ha", "vu quang"
+        ];
+        if (normalizedProvinceFilter == "HA_TINH")
+            return haTinhMarkers.Any(m => locNorm.Contains(m, StringComparison.Ordinal));
+
+        if (haTinhMarkers.Any(m => locNorm.Contains(m, StringComparison.Ordinal)))
+            return false;
+
+        string[] ngheAnMarkers =
+        [
+            "nghe an", "tp vinh", "thanh pho vinh", "cua lo", "hung binh", "ha huy tap", "quan bau",
+            "nghi phu", "nghi kim", "nghi lien", "nghi loc", "hung nguyen", "dien chau", "do luong",
+            "thai hoa", "quynh luu", "nam dan", "thanh chuong", "yen thanh", "truong thi", "ben thuy",
+            "hung dung", "le loi", "le mao", "dong vinh", "vinh tan", "cua nam", "trung do", "doi cung"
+        ];
+        return ngheAnMarkers.Any(m => locNorm.Contains(m, StringComparison.Ordinal));
+    }
+
+    public static bool MatchesTokenizedQuery(string normQuery, string haystackRaw)
+    {
+        if (string.IsNullOrWhiteSpace(normQuery))
+            return true;
+        var hay = SalerDealMatcher.NormalizeKey(haystackRaw);
+        if (hay.Contains(normQuery, StringComparison.Ordinal))
+            return true;
+        var tokens = normQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return tokens.Length > 0 && tokens.All(tok => hay.Contains(tok, StringComparison.Ordinal));
     }
 
     [HttpGet]
@@ -536,11 +707,14 @@ public sealed class SaleRadarController(
         string? status = "ALL",
         bool onlyWithPhone = false,
         string? q = null,
+        string? province = "ALL",
         string? offerSource = "ALL",
         bool showNoise = false,
         bool onlyBargain = false,
         string? sellerRole = "ALL",
         bool hideDuplicates = true,
+        string? crawlMode = "offer",
+        long? scanLogId = null,
         int page = 1,
         CancellationToken ct = default)
     {
@@ -555,13 +729,14 @@ public sealed class SaleRadarController(
         if (normalizedStatus is not ("ALL" or "NEW" or "CONTACTED" or "VIEWING" or "CLOSED" or "IGNORED"))
             normalizedStatus = "ALL";
 
-        var normalizedOfferSource = (offerSource ?? "ALL").Trim().ToUpperInvariant();
-        if (normalizedOfferSource is not ("ALL" or "WEB" or "EXTERNAL" or "TIKTOK" or "FACEBOOK"))
-            normalizedOfferSource = "ALL";
+        var normalizedProvince = NormalizeProvinceFilter(province);
+        var normalizedOfferSource = NormalizeOfferSourceFilter(offerSource);
 
         var normalizedSellerRole = (sellerRole ?? "ALL").Trim().ToUpperInvariant();
         if (normalizedSellerRole is not ("ALL" or "OWNER" or "BROKER"))
             normalizedSellerRole = "ALL";
+
+        var normalizedCrawlMode = string.Equals(crawlMode, "demand", StringComparison.OrdinalIgnoreCase) ? "demand" : "offer";
 
         var cleanQuery = (q ?? string.Empty).Trim();
         var normQuery = SalerDealMatcher.NormalizeKey(cleanQuery);
@@ -582,11 +757,58 @@ public sealed class SaleRadarController(
             .Take(10)
             .ToListAsync(ct);
 
-        var apiKey = await saleRadar.TryGetVisibleApiKeyAsync(userId, ct);
+        SaleRadarScanLog? activeScanLog = null;
+        if (scanLogId.HasValue && scanLogId.Value > 0)
+        {
+            activeScanLog = logs.FirstOrDefault(l => l.Id == scanLogId.Value)
+                ?? await db.SaleRadarScanLogs
+                    .AsNoTracking()
+                    .Include(x => x.ChannelNavigation)
+                    .FirstOrDefaultAsync(x => x.Id == scanLogId.Value && x.OwnerUserId == userId, ct);
+        }
 
-        var (_, _, allBuyers, allOffers, allDeals) = await LoadSalerWorkspaceDataAsync(userId, ct, !string.IsNullOrWhiteSpace(cleanQuery));
+        var expandPool = !string.IsNullOrWhiteSpace(cleanQuery)
+            || normalizedProvince != "ALL"
+            || normalizedOfferSource != "ALL"
+            || channelId.HasValue
+            || showNoise;
+        var (_, _, allBuyers, allOffers, allDeals, rawOfferContents) = await LoadSalerWorkspaceDataAsync(userId, ct, expandPool, showNoise);
+
+        var matchUnlockFee = await dealUnlock.GetMatchUnlockFeePointsAsync(ct);
+        var walletBalance = await dealUnlock.GetUserWalletBalanceAsync(userId, ct);
+        var unlockedDeals = await db.SaleDealReferrals
+            .AsNoTracking()
+            .Where(r => r.BrokerUserId == userId)
+            .OrderByDescending(r => r.CreatedAtUtc)
+            .Take(100)
+            .ToListAsync(ct);
+
+        var unlockedByPairKey = unlockedDeals
+            .GroupBy(r => r.PairDedupeKey, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        foreach (var dealPair in allDeals)
+        {
+            foreach (var mo in dealPair.MatchedOffers)
+            {
+                var pairKey = SalerDealMatcher.BuildPairDedupeKey(dealPair.Buyer.DemandKey, mo.Offer.OfferKey);
+                if (unlockedByPairKey.TryGetValue(pairKey, out var unlocked))
+                {
+                    mo.IsUnlocked = true;
+                    mo.UnlockedReferralId = unlocked.Id;
+                    mo.DealCode = unlocked.DealCode;
+                    mo.ReferralStatus = unlocked.Status;
+                    mo.SellerConfirmed = unlocked.SellerConfirmedAtUtc.HasValue;
+                    mo.BuyerConfirmed = unlocked.BuyerConfirmedAtUtc.HasValue;
+                }
+            }
+        }
 
         var matchCounts = allDeals.ToDictionary(d => d.Buyer.DemandKey, d => d.MatchedOffers.Count, StringComparer.Ordinal);
+        var channelLeadCounts = allBuyers
+            .Where(b => b.ChannelId.HasValue && (showNoise || !b.IsNoise))
+            .GroupBy(b => b.ChannelId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
 
         bool MatchesBuyerFilter(SalerBuyerDemandDto b)
         {
@@ -596,12 +818,20 @@ public sealed class SaleRadarController(
                 return false;
             if (normalizedStatus != "ALL" && !string.Equals(b.Status, normalizedStatus, StringComparison.OrdinalIgnoreCase))
                 return false;
+            if (!MatchesProvinceCode(normalizedProvince, b.Province, b.District, b.Ward, $"{b.SummaryText} {b.PostTitle} {b.ChannelName}"))
+                return false;
+            if (activeTab == "buyers" && normalizedOfferSource != "ALL")
+            {
+                var buyerPlatform = ResolveBuyerPlatformCode(b);
+                if (!MatchesSourceFilterSet(normalizedOfferSource, buyerPlatform, b.SourceDataId.HasValue || b.LeadId.HasValue))
+                    return false;
+            }
             if (onlyWithPhone && string.IsNullOrWhiteSpace(b.BuyerPhone))
                 return false;
             if (!string.IsNullOrEmpty(normQuery))
             {
-                var hay = SalerDealMatcher.NormalizeKey($"{b.BuyerName} {b.BuyerPhone} {b.SummaryText} {b.PostTitle} {b.Province} {b.District} {b.Ward} {b.PropertyType} {b.ChannelName} {b.SourceBadge}");
-                if (!hay.Contains(normQuery, StringComparison.Ordinal))
+                var hayRaw = $"{b.BuyerName} {b.BuyerPhone} {b.SummaryText} {b.PostTitle} {b.Province} {b.District} {b.Ward} {b.PropertyType} {b.ChannelName} {b.SourceBadge}";
+                if (!MatchesTokenizedQuery(normQuery, hayRaw))
                     return false;
             }
             return true;
@@ -617,24 +847,18 @@ public sealed class SaleRadarController(
                 return false;
             if (normalizedSellerRole != "ALL" && !string.Equals(o.SellerRole, normalizedSellerRole, StringComparison.OrdinalIgnoreCase))
                 return false;
-            if (normalizedOfferSource == "WEB" && !o.ListingId.HasValue)
+            var rawBody = rawOfferContents.GetValueOrDefault(o.OfferKey);
+            if (!MatchesProvinceCode(normalizedProvince, o.Province, o.District, o.Ward, $"{o.Title} {rawBody}"))
                 return false;
-            if (normalizedOfferSource == "EXTERNAL" && !o.SourceDataId.HasValue)
-                return false;
-            if (normalizedOfferSource == "TIKTOK"
-                && !(o.SourceLabel.Contains("TikTok", StringComparison.OrdinalIgnoreCase)
-                    || (o.ListingUrl != null && o.ListingUrl.Contains("tiktok.com", StringComparison.OrdinalIgnoreCase))))
-                return false;
-            if (normalizedOfferSource == "FACEBOOK"
-                && !(o.SourceLabel.Contains("Facebook", StringComparison.OrdinalIgnoreCase)
-                    || (o.ListingUrl != null && o.ListingUrl.Contains("facebook.com", StringComparison.OrdinalIgnoreCase))))
+            var offerPlatform = ResolveOfferPlatformCode(o);
+            if (!MatchesSourceFilterSet(normalizedOfferSource, offerPlatform, o.SourceDataId.HasValue))
                 return false;
             if (onlyWithPhone && string.IsNullOrWhiteSpace(o.SellerPhone))
                 return false;
             if (!string.IsNullOrEmpty(normQuery))
             {
-                var hay = SalerDealMatcher.NormalizeKey($"{o.Title} {o.SellerName} {o.SellerPhone} {o.Province} {o.District} {o.Ward} {o.PropertyType} {o.SourceLabel}");
-                if (!hay.Contains(normQuery, StringComparison.Ordinal))
+                var hayRaw = $"{o.Title} {rawBody} {o.SellerName} {o.SellerPhone} {o.Province} {o.District} {o.Ward} {o.PropertyType} {o.SourceLabel}";
+                if (!MatchesTokenizedQuery(normQuery, hayRaw))
                     return false;
             }
             return true;
@@ -680,14 +904,6 @@ public sealed class SaleRadarController(
             ? filteredOffers.Skip((currentPage - 1) * PageSize).Take(PageSize).ToList()
             : filteredOffers.Take(PageSize).ToList();
 
-        var legacyLeads = await db.SocialCommentLeads
-            .AsNoTracking()
-            .Include(l => l.ChannelNavigation)
-            .Where(l => l.OwnerUserId == userId)
-            .OrderByDescending(l => l.CreatedAtUtc)
-            .Take(15)
-            .ToListAsync(ct);
-
         var hiddenBuyerNoiseCount = allBuyers.Count(b => b.IsNoise);
         var hiddenOfferNoiseCount = allOffers.Count(o => o.IsNoise);
         var hotLeadsList = allBuyers.Where(b => b.IsHotLead).OrderByDescending(b => b.CreatedAtUtc).Take(12).ToList();
@@ -698,23 +914,44 @@ public sealed class SaleRadarController(
             .Take(12)
             .ToList();
 
+        string? activeCriteriaLabel = null;
+        if (activeScanLog != null)
+        {
+            var criteriaParts = new List<string>();
+            if (channelId.HasValue && channels.FirstOrDefault(c => c.Id == channelId.Value) is { } filteredChannel)
+                criteriaParts.Add($"Kênh: {filteredChannel.ChannelName}");
+            if (!string.IsNullOrWhiteSpace(cleanQuery))
+                criteriaParts.Add($"Từ khóa: \"{cleanQuery}\"");
+            if (normalizedProvince != "ALL")
+                criteriaParts.Add($"Tỉnh: {(normalizedProvince == "HA_TINH" ? "Hà Tĩnh" : "Nghệ An")}");
+            if (normalizedOfferSource != "ALL")
+                criteriaParts.Add($"Nguồn: {normalizedOfferSource.Replace(",", " + ")}");
+            activeCriteriaLabel = criteriaParts.Count > 0 ? string.Join(" · ", criteriaParts) : "Toàn bộ nguồn vừa quét";
+        }
+
         var vm = new SaleRadarIndexViewModel
         {
             PlanStatus = planStatus,
             Channels = channels,
-            Leads = legacyLeads,
+            Leads = new List<SocialCommentLead>(),
             RecentLogs = logs,
-            ExtensionApiKey = User.IsInRole("Admin") ? apiKey : null,
+            ExtensionApiKey = null,
             ActiveTab = activeTab,
             FilterChannelId = channelId,
             FilterStatus = normalizedStatus,
             OnlyWithPhone = onlyWithPhone,
             SearchQuery = cleanQuery,
+            ProvinceFilter = normalizedProvince,
             OfferSourceFilter = normalizedOfferSource,
             ShowNoise = showNoise,
             OnlyBargain = onlyBargain,
             SellerRoleFilter = normalizedSellerRole,
             HideDuplicates = hideDuplicates,
+            CrawlMode = normalizedCrawlMode,
+            ActiveScanLogId = scanLogId,
+            ActiveScanLog = activeScanLog,
+            ActiveScanCriteriaLabel = activeCriteriaLabel,
+            ChannelLeadCounts = channelLeadCounts,
             HiddenBuyerNoiseCount = hiddenBuyerNoiseCount,
             HiddenOfferNoiseCount = hiddenOfferNoiseCount,
             BargainOffersCount = allOffers.Count(o => !o.IsNoise && o.IsBargain),
@@ -737,6 +974,10 @@ public sealed class SaleRadarController(
             BuyerDemands = pagedBuyers,
             SellerOffers = pagedOffers,
             LeadMatchCountByKey = matchCounts,
+            MatchUnlockFeePoints = matchUnlockFee,
+            WalletBalancePoints = walletBalance,
+            UnlockedDealsCount = unlockedDeals.Count,
+            UnlockedDeals = unlockedDeals.Take(30).ToList(),
             Pagination = new PaginationViewModel(currentPage, PageSize, totalItemsForPage)
             {
                 PageParamName = "page",
@@ -747,11 +988,13 @@ public sealed class SaleRadarController(
                     ["status"] = normalizedStatus != "ALL" ? normalizedStatus : "",
                     ["onlyWithPhone"] = onlyWithPhone ? "true" : "",
                     ["q"] = cleanQuery,
+                    ["province"] = normalizedProvince != "ALL" ? normalizedProvince : "",
                     ["offerSource"] = normalizedOfferSource != "ALL" ? normalizedOfferSource : "",
                     ["showNoise"] = showNoise ? "true" : "",
                     ["onlyBargain"] = onlyBargain ? "true" : "",
                     ["sellerRole"] = normalizedSellerRole != "ALL" ? normalizedSellerRole : "",
-                    ["hideDuplicates"] = hideDuplicates ? "" : "false"
+                    ["hideDuplicates"] = hideDuplicates ? "" : "false",
+                    ["scanLogId"] = scanLogId?.ToString() ?? ""
                 }.Where(kv => !string.IsNullOrEmpty(kv.Value))
                  .ToDictionary(kv => kv.Key, kv => kv.Value)
             }
@@ -773,7 +1016,7 @@ public sealed class SaleRadarController(
 
         var normalizedStatus = (status ?? "ALL").Trim().ToUpperInvariant();
         var normQuery = SalerDealMatcher.NormalizeKey(q);
-        var (_, _, allBuyers, _, allDeals) = await LoadSalerWorkspaceDataAsync(userId, ct, !string.IsNullOrWhiteSpace(q));
+        var (_, _, allBuyers, _, allDeals, _) = await LoadSalerWorkspaceDataAsync(userId, ct, !string.IsNullOrWhiteSpace(q));
         var dealMap = allDeals.ToDictionary(d => d.Buyer.DemandKey, d => d, StringComparer.Ordinal);
 
         var rows = allBuyers.Where(b =>
@@ -876,7 +1119,8 @@ public sealed class SaleRadarController(
         if (fbUrls.Length > 0 && !selectedSources.Contains("FACEBOOK"))
             selectedSources = [.. selectedSources, "FACEBOOK"];
 
-        var cleanKeyword = string.IsNullOrWhiteSpace(keyword) ? "nhà đất" : keyword.Trim();
+        var rawUserKeyword = (keyword ?? string.Empty).Trim();
+        var cleanKeyword = string.IsNullOrWhiteSpace(rawUserKeyword) ? "nhà đất" : rawUserKeyword;
         if (demandOnly)
         {
             var kwNorm = RealEstateTextExtractor.Normalize(cleanKeyword);
@@ -954,16 +1198,18 @@ public sealed class SaleRadarController(
                 await Task.Delay(1000, ct);
             }
 
-            var fbItems = fbState.Posts.Values.ToList();
-            if (fbItems.Count > 0)
+            var fbItems = fbState.Posts.Values.Take(limit).ToList();
+            var fbNoiseItems = fbState.NoisePosts.Values.Take(Math.Min(limit, 20)).ToList();
+            var fbCombined = fbItems.Concat(fbNoiseItems).ToList();
+            if (fbCombined.Count > 0)
             {
-                var jsonEl = JsonSerializer.SerializeToElement(fbItems, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var jsonEl = JsonSerializer.SerializeToElement(fbCombined, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 var imported = await importer.ImportKeywordPostsAsync(jsonEl, $"Facebook: {cleanKeyword} (ở {location})", fbState.RunId, ct, requirePrice: false);
                 totalDiscovered += fbItems.Count;
                 totalInserted += imported.Saved;
                 dupCount += imported.Duplicate;
-                totalFilteredOut += imported.Skipped;
-                noteParts.Add($"facebook: {fbItems.Count} ({imported.Saved} mới, {imported.Duplicate} trùng, {imported.Skipped} lọc)");
+                totalFilteredOut += imported.Skipped + fbNoiseItems.Count;
+                noteParts.Add($"facebook: {fbItems.Count} chuẩn (+{fbNoiseItems.Count} dự phòng nhiễu, {imported.Saved} lưu mới, {imported.Duplicate} trùng)");
             }
             else
             {
@@ -995,16 +1241,18 @@ public sealed class SaleRadarController(
                 await Task.Delay(1000, ct);
             }
 
-            var ttItems = ttState.Videos.Values.ToList();
-            if (ttItems.Count > 0)
+            var ttItems = ttState.Videos.Values.Take(limit).ToList();
+            var ttNoiseItems = ttState.NoiseVideos.Values.Take(Math.Min(limit, 20)).ToList();
+            var ttCombined = ttItems.Concat(ttNoiseItems).ToList();
+            if (ttCombined.Count > 0)
             {
-                var jsonEl = JsonSerializer.SerializeToElement(ttItems, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var jsonEl = JsonSerializer.SerializeToElement(ttCombined, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 var imported = await importer.ImportKeywordPostsAsync(jsonEl, $"TikTok: {cleanKeyword} (ở {location})", ttState.RunId, ct, requirePrice: false);
                 totalDiscovered += ttItems.Count;
                 totalInserted += imported.Saved;
                 dupCount += imported.Duplicate;
-                totalFilteredOut += imported.Skipped;
-                noteParts.Add($"tiktok: {ttItems.Count} ({imported.Saved} mới, {imported.Duplicate} trùng, {imported.Skipped} lọc)");
+                totalFilteredOut += imported.Skipped + ttNoiseItems.Count;
+                noteParts.Add($"tiktok: {ttItems.Count} chuẩn (+{ttNoiseItems.Count} dự phòng nhiễu, {imported.Saved} lưu mới, {imported.Duplicate} trùng)");
             }
             else
             {
@@ -1015,7 +1263,7 @@ public sealed class SaleRadarController(
         var perSourceNotes = string.Join(" | ", noteParts);
         var fullSummary = $"Từ khóa '{cleanKeyword}': Phát hiện {totalDiscovered} = Mới {totalInserted} + Trùng {dupCount} + Lọc nhiễu {totalFilteredOut}. [{perSourceNotes}]";
 
-        db.SaleRadarScanLogs.Add(new SaleRadarScanLog
+        var scanLogEntity = new SaleRadarScanLog
         {
             OwnerUserId = userId,
             TriggerType = "SALER_CRAWL",
@@ -1027,11 +1275,39 @@ public sealed class SaleRadarController(
             FilteredOutCount = totalFilteredOut,
             Summary = fullSummary.Length > 490 ? fullSummary[..490] : fullSummary,
             CreatedAtUtc = DateTime.UtcNow
-        });
+        };
+        db.SaleRadarScanLogs.Add(scanLogEntity);
         await db.SaveChangesAsync(ct);
 
-        TempData["SuccessMessage"] = $"Đã quét ({string.Join(", ", selectedSources)}) với từ khóa \"{cleanKeyword}\": Phát hiện {totalDiscovered} tin = Mới {totalInserted} + Trùng {dupCount} + Lọc nhiễu {totalFilteredOut}. Chi tiết: {perSourceNotes}";
-        return RedirectToAction(nameof(Index), new { tab = demandOnly ? "buyers" : "offers" });
+        var filterKeyword = rawUserKeyword;
+        if (demandOnly && !string.IsNullOrWhiteSpace(filterKeyword))
+        {
+            string[] buyerPrefixes = ["cần mua ", "tìm mua ", "muốn mua ", "cần thuê ", "tìm thuê ", "muốn thuê "];
+            foreach (var pref in buyerPrefixes)
+            {
+                if (filterKeyword.StartsWith(pref, StringComparison.OrdinalIgnoreCase))
+                {
+                    filterKeyword = filterKeyword[pref.Length..].Trim();
+                    break;
+                }
+            }
+        }
+        var filterKwNorm = RealEstateTextExtractor.Normalize(filterKeyword);
+        var isGenericFilterKw = string.IsNullOrWhiteSpace(filterKwNorm)
+            || filterKwNorm is "nha dat" or "bat dong san" or "mua ban nha dat" or "can mua nha dat" or "cho thue nha dat";
+
+        var redirectProvince = location == "Hà Tĩnh" ? "HA_TINH" : "NGHE_AN";
+        var redirectSource = string.Join(",", selectedSources);
+
+        TempData["SuccessMessage"] = $"Đã quét ({string.Join(", ", selectedSources)}) tại {location} với từ khóa \"{cleanKeyword}\": Phát hiện {totalDiscovered} tin = Mới {totalInserted} + Trùng {dupCount} + Lọc nhiễu {totalFilteredOut}. Chi tiết: {perSourceNotes}";
+        return RedirectToAction(nameof(Index), new
+        {
+            tab = demandOnly ? "buyers" : "offers",
+            q = isGenericFilterKw ? null : filterKeyword,
+            province = redirectProvince,
+            offerSource = redirectSource,
+            scanLogId = scanLogEntity.Id
+        });
     }
 
     [HttpPost]
@@ -1082,7 +1358,7 @@ public sealed class SaleRadarController(
             ChannelUrl = cleanUrl.Length > 1000 ? cleanUrl[..1000] : cleanUrl,
             WatchMode = cleanMode,
             IntervalMinutes = interval,
-            MaxPostsPerScan = Math.Clamp(maxPostsPerScan, 3, 20),
+            MaxPostsPerScan = Math.Clamp(maxPostsPerScan, 3, 30),
             IsActive = true,
             NotifyByEmail = notifyByEmail,
             NextScanAtUtc = interval > 0 ? DateTime.UtcNow.AddMinutes(interval) : null,
@@ -1115,9 +1391,22 @@ public sealed class SaleRadarController(
 
         var res = await saleRadar.ScanChannelAsync(id, "MANUAL", ct);
         TempData[res.Success ? "SuccessMessage" : "ErrorMessage"] = res.Message;
-        if (res.Success && res.LeadsInserted > 0)
-            return RedirectToAction(nameof(Index), new { tab = "deals", channelId = id });
-        return RedirectToAction(nameof(Index), new { tab = "channels" });
+        var latestLogId = await db.SaleRadarScanLogs
+            .AsNoTracking()
+            .Where(l => l.ChannelId == id)
+            .OrderByDescending(l => l.Id)
+            .Select(l => (long?)l.Id)
+            .FirstOrDefaultAsync(ct);
+
+        if (res.Success)
+        {
+            var (_, _, chBuyers, _, chDeals, _) = await LoadSalerWorkspaceDataAsync(userId, ct, expandedForSearch: true);
+            if (res.LeadsInserted > 0 && chDeals.Any(d => d.Buyer.ChannelId == id && !d.Buyer.IsNoise))
+                return RedirectToAction(nameof(Index), new { tab = "deals", channelId = id, scanLogId = latestLogId });
+            if (chBuyers.Any(b => b.ChannelId == id && !b.IsNoise))
+                return RedirectToAction(nameof(Index), new { tab = "buyers", channelId = id, scanLogId = latestLogId });
+        }
+        return RedirectToAction(nameof(Index), new { tab = "channels", scanLogId = latestLogId });
     }
 
     [HttpPost]
@@ -1137,6 +1426,31 @@ public sealed class SaleRadarController(
         await db.SaveChangesAsync(ct);
 
         TempData["SuccessMessage"] = ch.IsActive ? $"Đã bật theo dõi \"{ch.ChannelName}\"." : $"Đã tạm dừng \"{ch.ChannelName}\".";
+        return RedirectToAction(nameof(Index), new { tab = "channels" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ToggleChannelEmail(long id, CancellationToken ct = default)
+    {
+        var userId = GetCurrentUserId();
+        if (userId <= 0) return Challenge();
+
+        var ch = await db.SaleWatchChannels.FirstOrDefaultAsync(c => c.Id == id, ct);
+        if (ch == null) return NotFound();
+        if (ch.OwnerUserId != userId && !User.IsInRole("Admin")) return Forbid();
+
+        ch.NotifyByEmail = !ch.NotifyByEmail;
+        if (ch.NotifyByEmail)
+        {
+            var account = await db.NguoiDungs.FindAsync([ch.OwnerUserId], ct);
+            if (account != null) account.EmailNotificationsEnabled = true;
+        }
+        await db.SaveChangesAsync(ct);
+
+        TempData["SuccessMessage"] = ch.NotifyByEmail
+            ? $"Đã bật gửi Gmail Digest khi kênh \"{ch.ChannelName}\" có khách mới."
+            : $"Đã tắt gửi Gmail Digest cho kênh \"{ch.ChannelName}\".";
         return RedirectToAction(nameof(Index), new { tab = "channels" });
     }
 
@@ -1634,6 +1948,204 @@ public sealed class SaleRadarController(
         });
     }
 
+    public sealed record UnlockMatchedDealInput(
+        string? DemandKey,
+        string? OfferKey);
+
+    private async Task<SalerBuyerDemandDto?> LoadSingleBuyerByKeyAsync(
+        long userId,
+        string demandKey,
+        IReadOnlyList<string> provinces,
+        IReadOnlyList<WardCandidate> wards,
+        CancellationToken ct)
+    {
+        if ((demandKey.StartsWith("COMMENT_", StringComparison.Ordinal)
+                && long.TryParse(demandKey.AsSpan("COMMENT_".Length), out var leadId))
+            || (demandKey.StartsWith("LEAD_", StringComparison.Ordinal)
+                && long.TryParse(demandKey.AsSpan("LEAD_".Length), out leadId)))
+        {
+            var lead = await db.SocialCommentLeads
+                .AsNoTracking()
+                .Include(l => l.ChannelNavigation)
+                .FirstOrDefaultAsync(l => l.Id == leadId && (l.OwnerUserId == userId || User.IsInRole("Admin")), ct);
+            if (lead == null) return null;
+            return SalerDealMatcher.BuildBuyerFromComment(lead, provinces, wards);
+        }
+
+        if (demandKey.StartsWith("DEMAND_", StringComparison.Ordinal)
+            && long.TryParse(demandKey.AsSpan("DEMAND_".Length), out var demandId))
+        {
+            var row = await db.DuLieuThuThaps
+                .AsNoTracking()
+                .Include(d => d.MaNguonNavigation)
+                .FirstOrDefaultAsync(d => d.MaDuLieu == demandId && d.TrangThaiXuLy != "REJECTED", ct);
+            if (row == null) return null;
+            return SalerDealMatcher.BuildBuyerFromDemandPost(row, provinces, wards);
+        }
+
+        return null;
+    }
+
+    private async Task<SalerSellerOfferDto?> LoadSingleOfferByKeyAsync(
+        string offerKey,
+        IReadOnlyList<string> provinces,
+        IReadOnlyList<WardCandidate> wards,
+        CancellationToken ct)
+    {
+        if (offerKey.StartsWith("LISTING_", StringComparison.Ordinal)
+            && long.TryParse(offerKey.AsSpan("LISTING_".Length), out var listingId))
+        {
+            var listing = await db.TinDangs
+                .AsNoTracking()
+                .Include(t => t.MaBdsNavigation)
+                    .ThenInclude(b => b!.MaLoaiBdsNavigation)
+                .Include(t => t.MaBdsNavigation)
+                    .ThenInclude(b => b!.MaPhuongXaNavigation)
+                        .ThenInclude(p => p!.MaQuanHuyenNavigation)
+                            .ThenInclude(q => q!.MaTinhNavigation)
+                .Include(t => t.MaNguoiDangNavigation)
+                .FirstOrDefaultAsync(t => t.MaTin == listingId, ct);
+            if (listing == null) return null;
+            return SalerDealMatcher.BuildOfferFromListing(listing);
+        }
+
+        if (offerKey.StartsWith("CRAWL_", StringComparison.Ordinal)
+            && long.TryParse(offerKey.AsSpan("CRAWL_".Length), out var crawlId))
+        {
+            var row = await db.DuLieuThuThaps
+                .AsNoTracking()
+                .Include(d => d.MaNguonNavigation)
+                .FirstOrDefaultAsync(d => d.MaDuLieu == crawlId && d.TrangThaiXuLy != "REJECTED", ct);
+            if (row == null) return null;
+            return SalerDealMatcher.BuildOfferFromCrawledPost(row, provinces, wards);
+        }
+
+        return null;
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UnlockMatchedDeal(
+        [FromBody] UnlockMatchedDealInput? input,
+        CancellationToken ct = default)
+    {
+        var userId = GetCurrentUserId();
+        if (userId <= 0) return Challenge();
+
+        var demandKey = (input?.DemandKey ?? string.Empty).Trim();
+        var offerKey = (input?.OfferKey ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(demandKey) || string.IsNullOrEmpty(offerKey))
+            return BadRequest(new { success = false, message = "Thiếu mã cặp kèo cần mở khóa." });
+
+        var (provinces, wards, wardByKey, distByKey, provByKey) = await GetGeoCatalogFullAsync(ct);
+        var benchmark = await GetValuationBenchmarkAsync(ct);
+
+        var buyer = await LoadSingleBuyerByKeyAsync(userId, demandKey, provinces, wards, ct);
+        var offer = await LoadSingleOfferByKeyAsync(offerKey, provinces, wards, ct);
+
+        if (buyer == null || offer == null)
+            return NotFound(new { success = false, message = "Không tìm thấy cặp kèo khớp trong dữ liệu hiện tại." });
+
+        ResolveGeoIds(offer, wardByKey, distByKey, provByKey);
+        SalerDealMatcher.ApplyAiValuationBenchmark(offer, benchmark);
+        var scored = SalerDealMatcher.ScoreMatchDetailed(buyer, offer);
+        var matchScore = scored.Score;
+        IReadOnlyList<string>? reasons = scored.Reasons;
+
+        var res = await dealUnlock.UnlockMatchedDealAsync(
+            userId,
+            User.IsInRole("Admin"),
+            buyer,
+            offer,
+            matchScore,
+            reasons,
+            ct);
+
+        if (!res.Success || res.Referral == null || res.DualPitch == null)
+        {
+            return Json(new
+            {
+                success = false,
+                errorCode = res.ErrorCode,
+                currentBalance = res.CurrentBalance,
+                message = res.Message ?? "Không thể mở khóa kèo match."
+            });
+        }
+
+        var r = res.Referral;
+        return Json(new
+        {
+            success = true,
+            alreadyUnlocked = res.AlreadyUnlocked,
+            feeCharged = res.FeeCharged,
+            currentBalance = res.CurrentBalance,
+            message = res.Message,
+            referralId = r.Id,
+            dealCode = r.DealCode,
+            status = r.Status,
+            buyerName = r.BuyerName,
+            buyerPhone = r.BuyerPhone,
+            buyerZaloUrl = SalerDealMatcher.BuildZaloUrl(r.BuyerPhone),
+            buyerFbUrl = buyer.FacebookProfileUrl,
+            buyerPostUrl = buyer.OriginalPostUrl,
+            sellerName = r.SellerName,
+            sellerPhone = r.SellerPhone,
+            sellerZaloUrl = SalerDealMatcher.BuildZaloUrl(r.SellerPhone),
+            sellerListingUrl = r.OriginalOfferUrl,
+            analysisSummary = res.DualPitch.AnalysisSummary,
+            isCompetitorInterception = res.DualPitch.IsCompetitorInterception,
+            competitorChannelName = res.DualPitch.CompetitorChannelName,
+            sellerPitch = res.DualPitch.SellerPitch,
+            buyerPitch = res.DualPitch.BuyerPitch
+        });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UpdateUnlockedDealStatus(long id, string status, CancellationToken ct = default)
+    {
+        var userId = GetCurrentUserId();
+        if (userId <= 0) return Challenge();
+
+        var referral = await db.SaleDealReferrals.FirstOrDefaultAsync(r => r.Id == id, ct);
+        if (referral == null) return NotFound();
+        if (referral.BrokerUserId != userId && !User.IsInRole("Admin")) return Forbid();
+
+        var normalized = (status ?? "UNLOCKED").Trim().ToUpperInvariant();
+        if (normalized is not ("UNLOCKED" or "CONFIRMED" or "VIEWED" or "CLOSED_WON" or "CANCELLED"))
+            normalized = referral.Status;
+
+        referral.Status = normalized;
+        referral.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        TempData["SuccessMessage"] = $"Đã cập nhật trạng thái kèo {referral.DealCode} → {normalized}.";
+        return RedirectToAction(nameof(Index), new { tab = "deals" });
+    }
+
+    [HttpGet]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> CauHinhExtension(CancellationToken ct = default)
+    {
+        var userId = GetCurrentUserId();
+        if (userId <= 0) return Challenge();
+
+        var apiKey = await saleRadar.TryGetVisibleApiKeyAsync(userId, ct);
+        var channels = await db.SaleWatchChannels
+            .AsNoTracking()
+            .Where(c => c.OwnerUserId == userId)
+            .OrderByDescending(c => c.IsActive)
+            .ThenByDescending(c => c.Id)
+            .ToListAsync(ct);
+
+        var vm = new SaleRadarIndexViewModel
+        {
+            ExtensionApiKey = apiKey,
+            Channels = channels
+        };
+        return View(vm);
+    }
+
     [HttpPost]
     [Authorize(Roles = "Admin")]
     [ValidateAntiForgeryToken]
@@ -1644,6 +2156,12 @@ public sealed class SaleRadarController(
 
         await saleRadar.CreateOrRotateApiKeyAsync(userId, ct);
         TempData["SuccessMessage"] = "Đã tạo API Key mới cho Chrome Extension. Hãy copy và dán vào tiện ích trên trình duyệt Chrome của bạn.";
+        var referer = Request?.Headers.Referer.ToString() ?? string.Empty;
+        if (referer.Contains("CauHinhExtension", StringComparison.OrdinalIgnoreCase)
+            || (Request?.HasFormContentType == true && string.Equals(Request.Form["returnTo"], "extension", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RedirectToAction(nameof(CauHinhExtension));
+        }
         return RedirectToAction(nameof(Index), new { tab = "channels" });
     }
 }

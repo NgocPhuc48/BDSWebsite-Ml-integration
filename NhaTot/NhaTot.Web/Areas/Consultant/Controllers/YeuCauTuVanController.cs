@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NhaTot.Domain.Entities;
 using NhaTot.Web.Models;
+using NhaTot.Web.Services;
 
 namespace NhaTot.Web.Areas.Consultant.Controllers
 {
@@ -73,16 +74,24 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
                     ? $"{nc.MaPhuongXaNavigation.TenPhuongXa}, {nc.MaPhuongXaNavigation.MaQuanHuyenNavigation?.TenQuanHuyen}"
                     : "Toàn tỉnh";
 
+                var contact = UserNotificationHelper.ResolveConsultationContact(
+                    y.MaNguoiGuiNavigation?.HoTen,
+                    y.MaNguoiGuiNavigation?.SoDienThoai,
+                    null,
+                    null,
+                    y.NoiDung,
+                    y.TieuDe);
+
                 return new YeuCauTuVanItemDto
                 {
                     MaYeuCau = y.MaYeuCau,
-                    TieuDe = y.TieuDe ?? $"Yêu cầu tư vấn #{y.MaYeuCau}",
+                    TieuDe = string.IsNullOrWhiteSpace(y.TieuDe) ? $"Yêu cầu tư vấn #{y.MaYeuCau}" : y.TieuDe,
                     NoiDung = y.NoiDung,
                     TrangThai = y.TrangThai ?? "DANG_TU_VAN",
                     MucDoUuTien = y.MucDoUuTien ?? 1,
                     NgayTao = y.NgayTao,
-                    TenKhachHang = y.MaNguoiGuiNavigation?.HoTen ?? "Khách hàng",
-                    SoDienThoai = y.MaNguoiGuiNavigation?.SoDienThoai,
+                    TenKhachHang = contact.Name,
+                    SoDienThoai = contact.Phone,
                     Email = y.MaNguoiGuiNavigation?.Email,
                     TenLoaiBds = nc?.MaLoaiBdsNavigation?.TenLoaiBds ?? "BĐS",
                     KhuVuc = khuVuc,
@@ -116,16 +125,24 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
                     ? $"{nc.MaPhuongXaNavigation.TenPhuongXa}, {nc.MaPhuongXaNavigation.MaQuanHuyenNavigation?.TenQuanHuyen}"
                     : "Toàn tỉnh";
 
+                var contact = UserNotificationHelper.ResolveConsultationContact(
+                    y.MaNguoiGuiNavigation?.HoTen,
+                    y.MaNguoiGuiNavigation?.SoDienThoai,
+                    null,
+                    null,
+                    y.NoiDung,
+                    y.TieuDe);
+
                 return new YeuCauTuVanItemDto
                 {
                     MaYeuCau = y.MaYeuCau,
-                    TieuDe = y.TieuDe ?? $"Yêu cầu tư vấn #{y.MaYeuCau}",
+                    TieuDe = string.IsNullOrWhiteSpace(y.TieuDe) ? $"Yêu cầu tư vấn #{y.MaYeuCau}" : y.TieuDe,
                     NoiDung = y.NoiDung,
                     TrangThai = y.TrangThai ?? "CHO_TIEP_NHAN",
                     MucDoUuTien = y.MucDoUuTien ?? 1,
                     NgayTao = y.NgayTao,
-                    TenKhachHang = y.MaNguoiGuiNavigation?.HoTen ?? "Khách hàng",
-                    SoDienThoai = y.MaNguoiGuiNavigation?.SoDienThoai,
+                    TenKhachHang = contact.Name,
+                    SoDienThoai = contact.Phone,
                     Email = y.MaNguoiGuiNavigation?.Email,
                     TenLoaiBds = nc?.MaLoaiBdsNavigation?.TenLoaiBds ?? "BĐS",
                     KhuVuc = khuVuc,
@@ -137,6 +154,7 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
             // 3. Danh sách lịch hẹn
             var myYeuCauIds = vm.DanhSachYeuCauCuaToi.Select(x => x.MaYeuCau).ToList();
             var lichHens = await _context.LichHens
+                .Include(l => l.MaNguoiTaoNavigation)
                 .Include(l => l.MaYeuCauNavigation)
                     .ThenInclude(y => y!.MaNguoiGuiNavigation)
                 .Include(l => l.MaTinNavigation)
@@ -144,19 +162,31 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
                 .OrderByDescending(l => l.ThoiGianHen)
                 .ToListAsync();
 
-            vm.DanhSachLichHen = lichHens.Select(l => new LichHenItemDto
+            vm.DanhSachLichHen = lichHens.Select(l =>
             {
-                MaLichHen = l.MaLichHen,
-                MaYeuCau = l.MaYeuCau,
-                TieuDeYeuCau = l.MaYeuCauNavigation?.TieuDe,
-                TenKhachHang = l.MaYeuCauNavigation?.MaNguoiGuiNavigation?.HoTen ?? "Khách hàng",
-                SoDienThoaiKhach = l.MaYeuCauNavigation?.MaNguoiGuiNavigation?.SoDienThoai,
-                MaTin = l.MaTin,
-                TieuDeTinDang = l.MaTinNavigation?.TieuDe,
-                ThoiGianHen = l.ThoiGianHen,
-                DiaDiem = l.DiaDiem,
-                TrangThai = l.TrangThai ?? "SCHEDULED",
-                GhiChu = l.GhiChu
+                var contact = UserNotificationHelper.ResolveConsultationContact(
+                    l.MaYeuCauNavigation?.MaNguoiGuiNavigation?.HoTen,
+                    l.MaYeuCauNavigation?.MaNguoiGuiNavigation?.SoDienThoai,
+                    l.MaNguoiTaoNavigation?.HoTen,
+                    l.MaNguoiTaoNavigation?.SoDienThoai,
+                    $"{l.MaYeuCauNavigation?.NoiDung} {l.GhiChu}",
+                    l.MaYeuCauNavigation?.TieuDe,
+                    l.MaNguoiTaoNavigation?.VaiTro);
+
+                return new LichHenItemDto
+                {
+                    MaLichHen = l.MaLichHen,
+                    MaYeuCau = l.MaYeuCau,
+                    TieuDeYeuCau = l.MaYeuCauNavigation?.TieuDe,
+                    TenKhachHang = contact.Name,
+                    SoDienThoaiKhach = contact.Phone,
+                    MaTin = l.MaTin,
+                    TieuDeTinDang = l.MaTinNavigation?.TieuDe,
+                    ThoiGianHen = l.ThoiGianHen,
+                    DiaDiem = l.DiaDiem,
+                    TrangThai = l.TrangThai ?? "SCHEDULED",
+                    GhiChu = l.GhiChu
+                };
             }).ToList();
 
             return View(vm);
@@ -259,22 +289,38 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
                 .OrderByDescending(l => l.ThoiGianHen)
                 .ToListAsync();
 
-            // Lấy danh sách tin đăng gợi ý phù hợp nhất (tối đa 5 tin) từ bảng TinDang
+            // Lấy danh sách tin đăng gợi ý phù hợp nhất (tối đa 5 tin đang mở) từ bảng TinDang
             var nc = yeuCau.MaNhuCauNavigation;
+            var now = DateTime.Now;
+            var allActiveTypes = await _context.LoaiBds.AsNoTracking()
+                .Where(l => l.TrangThai == true)
+                .Select(l => new { l.MaLoaiBds, l.TenLoaiBds })
+                .ToListAsync();
+
             var tinDangQuery = _context.TinDangs
+                .AsNoTracking()
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.MaLoaiBdsNavigation)
                 .Include(t => t.MaBdsNavigation)
                     .ThenInclude(b => b!.MaPhuongXaNavigation)
                         .ThenInclude(px => px!.MaQuanHuyenNavigation)
-                .Where(t => t.TrangThai == "APPROVED");
+                .Where(t => t.TrangThai == "APPROVED"
+                    && t.ClosedAtUtc == null
+                    && (!t.NgayHetHan.HasValue || t.NgayHetHan > now));
 
+            long referencedMaTin = 0;
             if (nc != null)
             {
-                // Khớp Loại BĐS
+                // Khớp nhóm Loại BĐS tương đương
                 if (nc.MaLoaiBds.HasValue && nc.MaLoaiBds.Value > 0)
                 {
-                    tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null && t.MaBdsNavigation.MaLoaiBds == nc.MaLoaiBds);
+                    var equivIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(
+                        allActiveTypes, nc.MaLoaiBds, nc.MaLoaiBdsNavigation?.TenLoaiBds, x => x.MaLoaiBds, x => x.TenLoaiBds);
+                    if (equivIds.Length > 0)
+                    {
+                        tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null);
+                        tinDangQuery = BayGiaRecommendationEngine.WhereTypeIdIn(tinDangQuery, t => t.MaBdsNavigation!.MaLoaiBds, equivIds);
+                    }
                 }
                 // Khớp Khu vực: ưu tiên Phường/Xã hoặc Quận/Huyện
                 if (nc.MaPhuongXa.HasValue && nc.MaPhuongXa.Value > 0)
@@ -297,18 +343,42 @@ namespace NhaTot.Web.Areas.Consultant.Controllers
                     tinDangQuery = tinDangQuery.Where(t => !t.GiaRaoVnd.HasValue || t.GiaRaoVnd >= nc.NganSachMinVnd.Value * 0.85m);
                 }
             }
+            else if (UserNotificationHelper.TryExtractReferencedListingId(yeuCau.TieuDe, yeuCau.NoiDung, out referencedMaTin))
+            {
+                var refListing = await _context.TinDangs.AsNoTracking()
+                    .Where(t => t.MaTin == referencedMaTin && t.MaBdsNavigation != null)
+                    .Select(t => new
+                    {
+                        t.MaBdsNavigation!.MaLoaiBds,
+                        MaQuanHuyen = t.MaBdsNavigation.MaPhuongXaNavigation != null
+                            ? t.MaBdsNavigation.MaPhuongXaNavigation.MaQuanHuyen
+                            : null
+                    })
+                    .FirstOrDefaultAsync();
+                if (refListing?.MaLoaiBds is > 0)
+                {
+                    var equivIds = BayGiaRecommendationEngine.ResolveEquivalentTypeIds(
+                        allActiveTypes, refListing.MaLoaiBds, null, x => x.MaLoaiBds, x => x.TenLoaiBds);
+                    if (equivIds.Length > 0)
+                    {
+                        tinDangQuery = tinDangQuery.Where(t => t.MaBdsNavigation != null);
+                        tinDangQuery = BayGiaRecommendationEngine.WhereTypeIdIn(tinDangQuery, t => t.MaBdsNavigation!.MaLoaiBds, equivIds);
+                    }
+                }
+            }
 
             var tinGoiYs = await tinDangQuery
-                .OrderByDescending(t => t.NgayDang)
+                .OrderByDescending(t => referencedMaTin > 0 && t.MaTin == referencedMaTin ? 1 : 0)
+                .ThenByDescending(t => t.NgayDang)
                 .Take(5) // Tối đa 5 tin phù hợp nhất
                 .Select(t => new TinDangGoiYDto
                 {
                     MaTin = t.MaTin,
                     TieuDe = t.TieuDe ?? "Bất động sản chính chủ",
                     GiaRaoVnd = t.GiaRaoVnd,
-                    DienTichDat = t.MaBdsNavigation != null ? t.MaBdsNavigation.DienTichDat : null,
+                    DienTichDat = t.MaBdsNavigation != null ? (t.MaBdsNavigation.DienTichDat ?? t.MaBdsNavigation.DienTichSuDung) : null,
                     DiaChi = t.MaBdsNavigation != null ? (t.MaBdsNavigation.DiaChiMoTa ?? (t.MaBdsNavigation.MaPhuongXaNavigation != null ? t.MaBdsNavigation.MaPhuongXaNavigation.TenPhuongXa : "")) : "",
-                    TenLoaiBds = t.MaBdsNavigation != null ? t.MaBdsNavigation.MaLoaiBdsNavigation!.TenLoaiBds : "",
+                    TenLoaiBds = t.MaBdsNavigation != null && t.MaBdsNavigation.MaLoaiBdsNavigation != null ? t.MaBdsNavigation.MaLoaiBdsNavigation.TenLoaiBds : "",
                     AnhDaiDien = t.DanhSachAnhDatDai,
                     Huong = t.MaBdsNavigation != null ? t.MaBdsNavigation.Huong : ""
                 })

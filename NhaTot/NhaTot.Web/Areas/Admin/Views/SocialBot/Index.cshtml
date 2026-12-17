@@ -2,6 +2,7 @@
 @{
     Layout = "_AdminLayout";
     ViewData["Title"] = "Quản lý Nguồn Cào Dữ Liệu Công Khai";
+    var countsBySource = ViewBag.CountsBySource as Dictionary<int, int>;
 }
 
 <!-- Header -->
@@ -113,7 +114,7 @@
                                     <span class="badge bg-secondary-subtle text-secondary border">@(item.SourceType ?? "HTML_LISTING")</span>
                                     <div class="small text-muted">@(item.AllowedDomains ?? item.PhamViSuDung ?? "Theo URL gốc") · @(item.MinRequestIntervalSeconds)s</div>
                                 </td>
-                                <td><span class="fw-bold text-primary">@item.DuLieuThuThaps.Count</span> bài</td>
+                                <td><span class="fw-bold text-primary">@(countsBySource != null && countsBySource.TryGetValue(item.MaNguon, out var srcCount) ? srcCount : item.DuLieuThuThaps.Count)</span> bài</td>
                                 <td>
                                     @if (item.TrangThai == "ACTIVE")
                                     {
